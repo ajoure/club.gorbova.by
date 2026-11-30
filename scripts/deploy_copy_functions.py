@@ -10,6 +10,8 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from copy_app_urls import bind_copy_app_urls
 
 TARGET = 'ypwsuumurrtkxatoyqhk'
