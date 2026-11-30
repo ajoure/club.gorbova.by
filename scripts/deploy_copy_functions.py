@@ -120,6 +120,11 @@ def main():
     args = parser.parse_args()
     root = Path(git(Path(__file__).resolve().parent, 'rev-parse', '--show-toplevel').strip())
     plan = manifest(root, args.revision)
+    plan.update(copy_deploy_tool_sha=git(root,'rev-parse','HEAD').strip(),
+                script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                preview_guard_sha256=hashlib.sha256((root/'scripts/copy-runtime/copy-preview-access.ts').read_bytes()).hexdigest(),
+                wrapper_sha256=hashlib.sha256((root/'scripts/wrap_copy_functions.mjs').read_bytes()).hexdigest(),
+                access_mode='server_only')
     count = len(plan['functions'])
     jwt_count = sum(f['verify_jwt'] for f in plan['functions'])
     if (count, jwt_count) != (args.expected_functions, args.expected_jwt):
@@ -141,7 +146,9 @@ def main():
     # Existing locks, even stale ones, must never be removed or bypassed.
     with lock.open('x') as handle:
         handle.write(f'owner=codex\ntask=GORBOVA-COPY-FUNCTIONS-DEPLOY\nsince={stamp}\npurpose=exact-SHA copy functions deploy\n')
-    summary = {'sha': plan['sha'], 'project_ref': TARGET, 'deployed': [], 'verified': False}
+    summary = {'sha': plan['sha'], 'project_ref': TARGET, 'deployed': [], 'verified': False,
+               'copy_deploy_tool_sha': plan['copy_deploy_tool_sha'], 'preview_guard_sha256': plan['preview_guard_sha256'],
+               'access_mode': 'server_only'}
     try:
         with tempfile.TemporaryDirectory(prefix='gorbova-copy-functions-') as tmp:
             scratch = Path(tmp)
@@ -155,7 +162,13 @@ def main():
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
             bind_copy_source(scratch)
+            guard = root / 'scripts/copy-runtime/copy-preview-access.ts'
+            (scratch / 'supabase/functions/_shared/copy-preview-access.ts').write_bytes(guard.read_bytes())
             bind_copy_runtime_modules(scratch)
+            wrapped = subprocess.check_output(['node', str(root / 'scripts/wrap_copy_functions.mjs'),
+                                               str(scratch / 'supabase/functions')], text=True)
+            if json.loads(wrapped)['wrapped'] != len(plan['functions']):
+                raise RuntimeError('STOP copy preview wrapper count mismatch')
             for batch in deployment_batches(selected, args.batch_size):
                 names = [item['name'] for item in batch]
                 proc, digest = safe_cli(deploy_command(batch), scratch)

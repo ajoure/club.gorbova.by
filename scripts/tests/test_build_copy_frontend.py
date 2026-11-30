@@ -19,3 +19,16 @@ class CopyFrontendBinding(unittest.TestCase):
         self.assertEqual(r.returncode,2)
 
 if __name__=='__main__':unittest.main()
+
+class ClosedCopyBuild(unittest.TestCase):
+    def test_closed_build_has_no_application_or_credentials(self):
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)/'dist'
+            result=copy.closed_frontend(out,'synthetic-sha')
+            html=(out/'index.html').read_text()
+            self.assertFalse(result['application_included'])
+            self.assertFalse(result['api_keys_included'])
+            self.assertNotIn('<script',html)
+            self.assertNotIn('supabase',html)
+            self.assertIn('Копия закрыта',html)
+            self.assertEqual(html,(out/'404.html').read_text())
