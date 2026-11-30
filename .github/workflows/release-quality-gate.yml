@@ -67,8 +67,10 @@ jobs:
           # Cover both direct sources and GitHub's priority-1 mirror+file list.
           node --test scripts/ci/configure-ubuntu-archive.test.mjs
           sudo -- "$(command -v node)" scripts/ci/configure-ubuntu-archive.mjs
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          # Bound network stalls and avoid unreachable runner IPv6 routes.
+          apt_network=(-o Acquire::ForceIPv4=true -o Acquire::Retries=1 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10)
+          sudo apt-get "${apt_network[@]}" update -qq
+          sudo apt-get "${apt_network[@]}" install -y --no-install-recommends ffmpeg
           node --test scripts/sales-knowledge/*.test.mjs
       - name: Referral redemption money and access contracts
         run: node scripts/referrals/redemption-database.test.mjs
