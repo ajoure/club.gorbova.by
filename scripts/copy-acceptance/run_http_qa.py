@@ -7,6 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cleanup_qa_referrals import cleanup_sql
+from storage_owner_acceptance import check_owner_storage,cleanup_storage
 HOOK='pg-functions://postgres/public/copy_preview_access_token_hook'
 def literal(value):return "'"+str(value).replace("'","''")+"'"
 def owned(user,nonce,email):
@@ -52,12 +53,15 @@ def run(a):
   if config.get('disable_signup') is not True or config.get('external_email_enabled') is not False or config.get('hook_custom_access_token_enabled') is not True or config.get('hook_custom_access_token_uri')!=HOOK:raise RuntimeError('closed_config_required')
   before=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa_registry,(SELECT count(*) FROM net.http_request_queue) http,(SELECT count(*) FROM cron.job WHERE active) cron;")[0]
   if before['users']!=513 or before['objects']!=3526 or before['qa_registry'] or before['http'] or before['cron']:raise RuntimeError('baseline_drift')
-  result={'target_ref':TARGET,'nonce':uuid.uuid4().hex,'state':'started','pid':os.getpid(),'users':[],'checks':{},'baseline':before,'keys_changed':False,'created_at':time.time()};save()
+  result={'target_ref':TARGET,'nonce':uuid.uuid4().hex,'state':'started','pid':os.getpid(),'users':[],'checks':{},'baseline':before,'keys_changed':False,'created_at':time.time(),'auth_flow':a.auth_flow,'storage_owner':a.storage_owner};save()
  def cleanup():
   result['state']='cleanup';save()
   # Close the email entry point first, even if an interrupted run lost its passwords.
   mgmt('/config/auth',{'external_email_enabled':False},'PATCH')
   emails=[x['email'] for x in result['users']]
+  for item in result['users']:
+   if item.get('id'):sql("DELETE FROM copy_preview.qa_users WHERE user_id="+literal(str(uuid.UUID(item['id'])))+"::uuid")
+  cleanup_storage(origin,service,sql,result,save)
   for item in result['users']:
    rows=sql("SELECT id::text,raw_app_meta_data app_metadata,email FROM auth.users WHERE email="+literal(item['email'])+" AND raw_app_meta_data->>'copy_qa_run'="+literal(result['nonce']))
    for user in rows:
@@ -94,14 +98,23 @@ def run(a):
     if status not in (200,201) or not owned(user,result['nonce'],email):raise RuntimeError('native_create_requires_readback')
     uid=str(uuid.UUID(user['id']));item['id']=uid;item.pop('create_dispatching');save()
     sql("INSERT INTO copy_preview.qa_users(user_id,expires_at) VALUES ("+literal(uid)+"::uuid,now()+interval '10 minutes')")
-   mgmt('/config/auth',{'external_email_enabled':True},'PATCH')
-   for _ in range(30):
-    status,settings=auth('/settings')
-    if status==200 and settings.get('external',{}).get('email') is True:break
-    time.sleep(.5)
-   else:raise RuntimeError('native_provider_reload_wait')
+   if a.auth_flow=='password':
+    mgmt('/config/auth',{'external_email_enabled':True},'PATCH')
+    for _ in range(30):
+     status,settings=auth('/settings')
+     if status==200 and settings.get('external',{}).get('email') is True:break
+     time.sleep(.5)
+    else:raise RuntimeError('native_provider_reload_wait')
    for item in result['users']:
-    status,session=auth('/token?grant_type=password',{'email':item['email'],'password':passwords[item['email']]},'POST')
+    if a.auth_flow=='password':
+     status,session=auth('/token?grant_type=password',{'email':item['email'],'password':passwords[item['email']]},'POST')
+    else:
+     status,link=auth('/admin/generate_link',{'type':'magiclink','email':item['email']},'POST',admin=True)
+     user=link.get('user',link)
+     if status!=200 or user.get('id')!=item['id'] or not owned(user,result['nonce'],item['email']):raise RuntimeError('native_owned_link_generation_failed')
+     hashed=link.get('hashed_token') or link.get('properties',{}).get('hashed_token')
+     if not hashed:raise RuntimeError('native_link_missing_hash')
+     status,session=auth('/verify',{'type':'magiclink','token_hash':hashed},'POST');link=None;hashed=None
     if status!=200 or session.get('user',{}).get('id')!=item['id'] or not session.get('access_token'):raise RuntimeError('native_qa_login_failed')
     tokens[item['id']]=session['access_token'];refreshes[item['id']]=session.get('refresh_token');result['checks']['login_'+str(len(tokens))]=True;save()
    first,second=result['users'];token=tokens[first['id']]
@@ -114,6 +127,7 @@ def run(a):
    status,_=rest('user_roles','',token,{'user_id':first['id'],'role':'admin'},'POST');result['checks']['self_admin_denied']=status==403
    save()
    if not all(result['checks'].values()):raise RuntimeError('http_rls_assertion_failed')
+   if a.storage_owner:check_owner_storage(origin,anon,result['users'],tokens,rest,sql,result,save)
    sql("DELETE FROM copy_preview.qa_users WHERE user_id="+literal(first['id'])+"::uuid")
    status,_=rest('profiles','?select=id&limit=0',token);result['checks']['removed_qa_immediately_denied']=status==403
    status,refresh=auth('/token?grant_type=refresh_token',{'refresh_token':refreshes[first['id']]},'POST')
@@ -128,8 +142,9 @@ def run(a):
  if result['state']!='verified':raise SystemExit(1)
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--receipt',type=Path,required=True);p.add_argument('--closed-proof',type=Path);p.add_argument('--cleanup-only',action='store_true');a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--receipt',type=Path,required=True);p.add_argument('--closed-proof',type=Path);p.add_argument('--cleanup-only',action='store_true');p.add_argument('--auth-flow',choices=['password','admin_link'],default='password');p.add_argument('--storage-owner',action='store_true');a=p.parse_args()
  if not a.cleanup_only and not a.closed_proof:p.error('closed_proof_required')
+ if a.storage_owner and a.auth_flow!='admin_link':p.error('storage_qa_requires_closed_email_provider_admin_link_flow')
  run(a)
 if __name__=='__main__':
  def terminate(signum,frame):raise SystemExit(124)
