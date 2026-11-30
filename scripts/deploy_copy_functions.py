@@ -10,6 +10,9 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from copy_app_urls import bind_copy_app_urls
 
 TARGET = 'ypwsuumurrtkxatoyqhk'
 SOURCE = 'hdjgkjceownmmnrqqtuz'
@@ -124,7 +127,8 @@ def main():
                 script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 preview_guard_sha256=hashlib.sha256((root/'scripts/copy-runtime/copy-preview-access.ts').read_bytes()).hexdigest(),
                 wrapper_sha256=hashlib.sha256((root/'scripts/wrap_copy_functions.mjs').read_bytes()).hexdigest(),
-                access_mode='server_only')
+                access_mode='server_only',
+                public_app_url_binding_sha256=hashlib.sha256((root/'scripts/copy_app_urls.py').read_bytes()).hexdigest())
     count = len(plan['functions'])
     jwt_count = sum(f['verify_jwt'] for f in plan['functions'])
     if (count, jwt_count) != (args.expected_functions, args.expected_jwt):
@@ -162,6 +166,7 @@ def main():
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
             bind_copy_source(scratch)
+            summary['public_app_url_bindings'] = bind_copy_app_urls(scratch)
             guard = root / 'scripts/copy-runtime/copy-preview-access.ts'
             (scratch / 'supabase/functions/_shared/copy-preview-access.ts').write_bytes(guard.read_bytes())
             bind_copy_runtime_modules(scratch)
