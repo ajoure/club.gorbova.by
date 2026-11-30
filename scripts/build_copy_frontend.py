@@ -49,6 +49,7 @@ def bind_qa_application(stage, tools_root):
     marker="'__GORBOVA_COPY_API_URL__'"
     if template.count(marker)!=1:raise RuntimeError('qa_frontend_binding_drift')
     (target/'CopyQaApplicationGate.tsx').write_text(template.replace(marker,repr('https://'+TARGET+'.supabase.co')))
+    (target/'copyQaImages.ts').write_bytes((tools_root/'scripts/copy-runtime/copyQaImages.ts').read_bytes())
     p=stage/'src/main.tsx';s=p.read_text()
     old='import App from "./App.tsx";'
     if s.count(old)!=1 or s.count('.render(<App />);')!=1:raise RuntimeError('qa_bootstrap_drift')
@@ -69,9 +70,9 @@ def main():
     tool_sha=git(root,'rev-parse','HEAD')
     if args.access_mode=='qa':
         if git(root,'status','--porcelain','--untracked-files=no'):raise RuntimeError('qa_build_requires_committed_tooling')
-        gate_path='scripts/copy-runtime/CopyQaApplicationGate.tsx'
-        committed=subprocess.check_output(['git','-C',str(root),'show',tool_sha+':'+gate_path])
-        if committed!=(root/gate_path).read_bytes():raise RuntimeError('qa_gate_not_exact_committed_source')
+        for gate_path in ['scripts/copy-runtime/CopyQaApplicationGate.tsx','scripts/copy-runtime/copyQaImages.ts']:
+            committed=subprocess.check_output(['git','-C',str(root),'show',tool_sha+':'+gate_path])
+            if committed!=(root/gate_path).read_bytes():raise RuntimeError('qa_gate_not_exact_committed_source')
     script_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     stage=Path('/Users/fs/CodexWorkspace/Temp')/f'gorbova-copy-front-{sha[:9]}-{stamp}'

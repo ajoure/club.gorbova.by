@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
 import { supabase } from '../integrations/supabase/client';
+import { installQaImages } from './copyQaImages';
 const COPY_ORIGIN = 'https://new.gorbova.by';
 const COPY_API = '__GORBOVA_COPY_API_URL__';
 const BROKER = 'http://127.0.0.1:8772';
@@ -20,6 +21,7 @@ export function CopyQaApplicationGate({children}:{children:ReactNode}) {
     } catch { if(alive.current) setReady(false); }
     finally { if(alive.current) setChecking(false); }
   },[]);
+  useEffect(()=>{if(ready)return installQaImages(COPY_API);},[ready]);
   useEffect(()=>{
     alive.current=true;void verify();
     const notification=typeof Notification==='undefined'?null:Notification;
