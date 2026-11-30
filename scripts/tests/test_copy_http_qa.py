@@ -9,3 +9,9 @@ class OwnedSyntheticCleanup(unittest.TestCase):
    self.assertFalse(qa.owned(user,nonce,email))
  def test_sql_literals_do_not_allow_metadata_injection(self):
   self.assertEqual(qa.literal("a'b"),"'a''b'")
+
+class UncertainNativeActions(unittest.TestCase):
+ def test_unchanged_counts_do_not_resolve_a_dispatching_action(self):
+  self.assertTrue(qa.unresolved([{'create_dispatching':True}]))
+  self.assertTrue(qa.unresolved([{'delete_dispatching':True}]))
+  self.assertFalse(qa.unresolved([{'delete_verified':True}]))

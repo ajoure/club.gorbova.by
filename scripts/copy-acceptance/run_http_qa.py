@@ -10,6 +10,8 @@ def literal(value):return "'"+str(value).replace("'","''")+"'"
 def owned(user,nonce,email):
  return isinstance(user,dict) and user.get('email')==email and email.endswith('@example.invalid') and user.get('app_metadata',{}).get('copy_qa_run')==nonce
 
+def unresolved(users):return any(x.get('create_dispatching') or x.get('delete_dispatching') for x in users)
+
 def run(a):
  pat=os.environ['SUPABASE_ACCESS_TOKEN'];base='https://api.supabase.com/v1/projects/'+TARGET;origin='https://'+TARGET+'.supabase.co'
  def request(url,headers,data=None,method='GET'):
@@ -58,7 +60,7 @@ def run(a):
    rows=sql("SELECT id::text,raw_app_meta_data app_metadata,email FROM auth.users WHERE email="+literal(item['email'])+" AND raw_app_meta_data->>'copy_qa_run'="+literal(result['nonce']))
    for user in rows:
     if not owned(user,result['nonce'],item['email']):raise RuntimeError('cleanup_owner_guard')
-    uid=str(uuid.UUID(user['id']));item['id']=uid;save()
+    uid=str(uuid.UUID(user['id']));item['id']=uid;item.pop('create_dispatching',None);save()
     sql("DELETE FROM copy_preview.qa_users WHERE user_id="+literal(uid)+"::uuid")
     status,found=auth('/admin/users/'+uid,admin=True)
     if status==200:
@@ -74,7 +76,7 @@ def run(a):
   after=mgmt('/config/auth');after_keys=mgmt('/api-keys')
   result['cleanup_readback']=final;result['email_closed_verified']=after.get('external_email_enabled') is False
   result['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in after_keys)
-  result['cleanup_verified']=final==result['baseline'] and result['email_closed_verified'] and result['keys_unchanged_verified'];save()
+  result['cleanup_verified']=final==result['baseline'] and result['email_closed_verified'] and result['keys_unchanged_verified'] and not unresolved(result['users']);save()
  try:
   if not a.cleanup_only:
    passwords={};tokens={};refreshes={}
@@ -83,6 +85,7 @@ def run(a):
     if sql("SELECT count(*) n FROM public.profiles WHERE lower(trim(email))="+literal(email))[0]['n']:raise RuntimeError('synthetic_email_collision')
     item={'email':email,'create_dispatching':True};result['users'].append(item);save()
     status,user=auth('/admin/users',{'email':email,'password':password,'email_confirm':True,'app_metadata':{'copy_qa_run':result['nonce']},'user_metadata':{'full_name':'Synthetic Copy QA '+str(n)}},'POST',admin=True)
+    if 400<=status<500:item.pop('create_dispatching');item['create_rejected']=status;save()
     if status not in (200,201) or not owned(user,result['nonce'],email):raise RuntimeError('native_create_requires_readback')
     uid=str(uuid.UUID(user['id']));item['id']=uid;item.pop('create_dispatching');save()
     sql("INSERT INTO copy_preview.qa_users(user_id,expires_at) VALUES ("+literal(uid)+"::uuid,now()+interval '10 minutes')")
