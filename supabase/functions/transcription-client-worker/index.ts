@@ -1,3 +1,4 @@
+import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // transcription-client-worker
 //
@@ -230,7 +231,7 @@ async function handleTranscribePart(service: any, user: any, form: FormData) {
     upstream.append("model", STT_MODEL);
     upstream.append("language", "ru");
     upstream.append("file", file, `part_${String(partIndex).padStart(4, "0")}.wav`);
-    const response = await fetch(STT_ENDPOINT, {
+    const response = await aiFetch(STT_ENDPOINT, {
       method: "POST",
       headers: { Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: upstream,
@@ -516,10 +517,12 @@ Deno.serve(async (req) => {
   const contentType = req.headers.get("content-type") || "";
   try {
     if (contentType.startsWith("multipart/form-data")) {
+      if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
       const form = await req.formData();
       return await handleTranscribePart(service, auth.user, form);
     }
     const body = await req.json().catch(() => ({}));
+    if (isCopyRuntime() && ["create_job", "register_parts", "finalize"].includes(String(body?.action))) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
     switch (String(body?.action || "")) {
       case "create_job": return await handleCreateJob(service, auth.user, body);
       case "register_parts": return await handleRegisterParts(service, auth.user, body);

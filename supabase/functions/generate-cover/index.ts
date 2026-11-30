@@ -1,3 +1,4 @@
+import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
@@ -19,6 +20,8 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
+
+  if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "image_provider_adapter"], corsHeaders);
 
   try {
     const authHeader = req.headers.get("Authorization");

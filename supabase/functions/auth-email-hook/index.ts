@@ -1,3 +1,4 @@
+import { isCopyRuntime, copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { createAuthEmailHandler } from 'npm:@lovable.dev/email-js@0.1.0'
@@ -123,7 +124,7 @@ async function handlePreview(req: Request): Promise<Response> {
 
 // The SDK handler owns verification, dispatch, and retry semantics; this file
 // owns only the email decisions: subjects, templates, and per-type props.
-const handler = createAuthEmailHandler({
+const handler = isCopyRuntime() ? null : createAuthEmailHandler({
   apiKey: Deno.env.get('LOVABLE_API_KEY')!,
   from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
   senderDomain: SENDER_DOMAIN,
@@ -196,5 +197,5 @@ Deno.serve(async (req) => {
     return handlePreview(req)
   }
 
-  return handler(req)
+  return copyMailUnavailable(corsHeaders) ?? handler!(req)
 })

@@ -1,3 +1,4 @@
+import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // call-transcribe-summarize
 // ----------------------------------------------------------------------------
@@ -41,6 +42,8 @@ async function fetchRecordingBase64(url: string, vochiToken?: string | null) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+
+  if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
 
   try {
     if (!LOVABLE_API_KEY) return jsonResponse({ error: "missing_lovable_api_key" }, 500);

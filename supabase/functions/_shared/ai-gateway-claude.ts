@@ -29,3 +29,23 @@ export async function sendClaude(
     throw error;
   }
 }
+
+
+type ClaudeStreamResult =
+  | { events: AsyncIterable<Anthropic.Beta.BetaRawMessageStreamEvent>; cancel: () => void }
+  | { status: number };
+export async function openClaudeStream(
+  params: Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, "betas" | "fallbacks">,
+  signal?: AbortSignal | null,
+): Promise<ClaudeStreamResult> {
+  client ??= new Anthropic();
+  try {
+    const events = await client.beta.messages.create(
+      { ...params, stream: true, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" },
+      signal ? { signal } : undefined,
+    );
+    return { events, cancel: () => events.controller.abort() };
+  } catch (error) {
+    return { status: error instanceof Anthropic.APIError && typeof error.status === "number" ? error.status : 502 };
+  }
+}

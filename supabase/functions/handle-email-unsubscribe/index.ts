@@ -1,3 +1,4 @@
+import { copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import {
   EmailAPIError,
@@ -29,6 +30,8 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
+  const blocked = copyMailUnavailable(corsHeaders)
+  if (blocked) return blocked
   const token = await requestToken(req)
   if (!token || token.length > 512) {
     return jsonResponse({ error: 'Invalid unsubscribe token' }, 400)
