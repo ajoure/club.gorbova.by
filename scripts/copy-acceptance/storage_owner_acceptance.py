@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
 BUCKET='charter-documents'
+def request_timeout(method,data):return 45 if method=='POST' and isinstance(data,bytes) else 15
 class NoRedirects(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,req,fp,code,msg,headers,newurl):return None
 
@@ -20,7 +21,7 @@ def storage(origin,apikey,token,path,method='GET',data=None):
  headers={'apikey':apikey,'Authorization':'Bearer '+token,'Content-Type':'text/plain' if isinstance(data,bytes) else 'application/json','x-upsert':'false'}
  req=urllib.request.Request(origin+'/storage/v1'+path,method=method,headers=headers,data=data if isinstance(data,bytes) or data is None else json.dumps(data).encode())
  try:
-  with urllib.request.build_opener(NoRedirects()).open(req,timeout=15) as r:return r.status,r.read()
+  with urllib.request.build_opener(NoRedirects()).open(req,timeout=request_timeout(method,data)) as r:return r.status,r.read()
  except urllib.error.HTTPError as e:return e.code,e.read()
 
 def metadata(sql,key,nonce,started):
@@ -37,20 +38,25 @@ def check_owner_storage(origin,anon,users,tokens,rest,sql,result,save):
   key=fixture_key(profile_id,nonce,index)
   if metadata(sql,key,nonce,result['created_at']):raise RuntimeError('storage_qa_name_collision')
   item={'key':key,'profile_id':profile_id,'uploader_id':uploader['id'],'label':str(index),'upload_dispatching':True};result['storage_files'].append(item);save()
+  result['current_stage']='storage_upload_'+str(index);save()
   status,_=storage(origin,anon,tokens[uploader['id']],'/object/'+BUCKET+'/'+key,'POST',payload(nonce,index))
   if 200<=status<300 or 400<=status<500:item.pop('upload_dispatching',None);item['upload_status']=status;save()
   return item,status
  own=[]
  for i,user in enumerate(users):
   item,status=upload(profile_ids[i],user,i+1);own.append(item);checks['storage_own_upload_'+str(i+1)]=status in (200,201)
+  result['current_stage']='storage_own_read_'+str(i+1);save()
   status,body=storage(origin,anon,tokens[user['id']],'/object/authenticated/'+BUCKET+'/'+item['key']);checks['storage_own_read_'+str(i+1)]=status==200 and body==payload(nonce,i+1);save()
   if not checks['storage_own_upload_'+str(i+1)] or not checks['storage_own_read_'+str(i+1)]:raise RuntimeError('storage_owner_positive_failed')
  first,second=users
+ result['current_stage']='storage_foreign_read';save()
  status,_=storage(origin,anon,tokens[second['id']],'/object/authenticated/'+BUCKET+'/'+own[0]['key']);checks['storage_foreign_read_denied']=status in (400,401,403,404)
  bad,status=upload(profile_ids[0],second,'foreign');checks['storage_foreign_upload_denied']=status in (400,401,403) and not metadata(sql,bad['key'],nonce,result['created_at'])
+ result['current_stage']='storage_foreign_delete';save()
  status,_=storage(origin,anon,tokens[second['id']],'/object/'+BUCKET,'DELETE',{'prefixes':[own[0]['key']]})
  after,body=storage(origin,anon,tokens[first['id']],'/object/authenticated/'+BUCKET+'/'+own[0]['key']);checks['storage_foreign_delete_zero']=status in (200,204,400,401,403,404) and after==200 and body==payload(nonce,1);save()
  for i,user in enumerate(users):
+  result['current_stage']='storage_own_delete_'+str(i+1)
   item=own[i];item['delete_dispatching']=True;save();status,_=storage(origin,anon,tokens[user['id']],'/object/'+BUCKET,'DELETE',{'prefixes':[item['key']]})
   absent=not metadata(sql,item['key'],nonce,result['created_at']);checks['storage_own_delete_'+str(i+1)]=status in (200,204) and absent
   if absent:item.pop('delete_dispatching',None);item['owner_deleted_verified']=True;save()
