@@ -28,6 +28,14 @@ class AssetRebaseSafety(unittest.TestCase):
         self.assertIn('copy_asset_nonanon_binding_rejected',sql)
         self.assertIn('regexp_replace',sql)
 
+    def test_sql_anon_validation_is_null_safe_and_postchecked(self):
+        sql=copy.mutation_sql()
+        self.assertIn("p->>'role' IS DISTINCT FROM 'anon'",sql)
+        self.assertIn('copy_asset_anon_postcondition',sql)
+        self.assertIn('copy_asset_anon_count_postcondition',sql)
+        self.assertIn('(/sign/|[?&](token|access_token|signature|sig|authorization|key)=)',sql)
+        self.assertNotIn("p->>'role'<>'anon'",sql)
+
     def test_source_ref_rejected(self):
         r=subprocess.run(['python3',copy.__file__,'--project-ref',copy.SOURCE],capture_output=True)
         self.assertEqual(r.returncode,2)
