@@ -34,10 +34,20 @@ def git(root,*args):
     return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
 
 
+def closed_frontend(dist, sha):
+    dist.mkdir(parents=True, exist_ok=False)
+    html = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Копия закрыта</title><style>body{font:18px system-ui;margin:0;min-height:100vh;display:grid;place-items:center;background:#f8fafc;color:#172033}main{padding:24px;max-width:560px}h1{font-size:30px}</style></head><body><main><h1>Копия закрыта</h1><p>Проверка переноса ещё продолжается. Вход, регистрация и оплата временно недоступны.</p></main></body></html>'
+    for name in ['index.html','404.html']:(dist/name).write_text(html)
+    (dist/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
+    (dist/'CNAME').write_text(COPY_HOST+'\n');(dist/'.nojekyll').write_text('')
+    return {'source_sha':sha,'dist':str(dist),'access_mode':'closed','noindex':True,'application_included':False,'api_keys_included':False,'published':False}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project-ref',required=True,choices=[TARGET])
     parser.add_argument('--revision',required=True)
+    parser.add_argument('--access-mode',choices=['closed','application'],default='closed')
     parser.add_argument('--artifacts',type=Path,default=Path('/Users/fs/CodexWorkspace/Artifacts/gorbova-supabase-migration-plan-2026-11-09'))
     args=parser.parse_args()
     root=Path(git(Path(__file__).resolve().parent,'rev-parse','--show-toplevel'))
@@ -46,6 +56,13 @@ def main():
     stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     stage=Path('/Users/fs/CodexWorkspace/Temp')/f'gorbova-copy-front-{sha[:9]}-{stamp}'
     stage.mkdir(mode=0o700)
+    if args.access_mode == 'closed':
+        result=closed_frontend(stage/'dist',sha)
+        result['script_sha256']=script_hash
+        (stage/'dist/copy-version.json').write_text(json.dumps(result)+'\n')
+        args.artifacts.mkdir(parents=True,exist_ok=True)
+        (args.artifacts/f'copy-frontend-closed-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
+        print(json.dumps(result));return
     paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase']
     present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p in present]
     archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])

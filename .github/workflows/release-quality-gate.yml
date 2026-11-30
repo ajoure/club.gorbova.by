@@ -156,6 +156,11 @@ jobs:
           deno test --no-lock supabase/functions/referral-sale-date-repair/handler_test.ts
       - name: BKB custdev Edge types
         run: deno check --no-lock supabase/functions/training-custdev/index.ts
+      - name: Copy preview isolation
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_*copy*.py'
+          node --test scripts/tests/copy-function-wrapper.test.mjs
+          deno test --no-lock --allow-env scripts/copy-runtime/copy-preview-access_test.ts
       - name: CB2 renewal, sender authorization and purchase proof
         run: |
           deno test --no-lock supabase/functions/_shared/cb2-grant-proof_test.ts supabase/functions/_shared/cb2-access-window_test.ts supabase/functions/_shared/email-delivery-result_test.ts supabase/functions/send-email/authorization_test.ts supabase/functions/_shared/service-request-auth_test.ts

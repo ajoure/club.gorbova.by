@@ -155,7 +155,13 @@ def main():
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
             bind_copy_source(scratch)
+            guard = root / 'scripts/copy-runtime/copy-preview-access.ts'
+            (scratch / 'supabase/functions/_shared/copy-preview-access.ts').write_bytes(guard.read_bytes())
             bind_copy_runtime_modules(scratch)
+            wrapped = subprocess.check_output(['node', str(root / 'scripts/wrap_copy_functions.mjs'),
+                                               str(scratch / 'supabase/functions')], text=True)
+            if json.loads(wrapped)['wrapped'] != len(plan['functions']):
+                raise RuntimeError('STOP copy preview wrapper count mismatch')
             for batch in deployment_batches(selected, args.batch_size):
                 names = [item['name'] for item in batch]
                 proc, digest = safe_cli(deploy_command(batch), scratch)
