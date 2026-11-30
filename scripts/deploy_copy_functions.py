@@ -67,6 +67,24 @@ def bind_copy_source(scratch):
             raise RuntimeError(f'STOP source ref remains in copy binding: {name}')
 
 
+def deployment_batches(items, size):
+    if not 1 <= size <= 25:
+        raise ValueError('batch size must be between 1 and 25')
+    groups = [[f for f in items if f['verify_jwt'] is jwt and f['name'] != 'training-copy-move']
+              for jwt in (False, True)]
+    groups.append([f for f in items if f['name'] == 'training-copy-move'])
+    return [group[i:i + size] for group in groups for i in range(0, len(group), size)]
+
+
+def deploy_command(batch):
+    cmd = ['functions', 'deploy', *[f['name'] for f in batch], '--project-ref', TARGET, '--use-api', '--jobs', '4']
+    if not batch[0]['verify_jwt']:
+        cmd.append('--no-verify-jwt')
+    if batch[0]['name'] == 'training-copy-move':
+        cmd += ['--import-map', 'supabase/functions/deno.json']
+    return cmd
+
+
 def safe_cli(args, cwd):
     # Raw CLI output can contain credentials or signed upload URLs. Keep it in
     # memory only; the durable log contains names, exit codes and digests.
@@ -82,6 +100,7 @@ def main():
     parser.add_argument('--expected-functions', type=int, default=375)
     parser.add_argument('--expected-jwt', type=int, default=35)
     parser.add_argument('--artifacts', type=Path, default=Path(DEFAULT_ARTIFACTS))
+    parser.add_argument('--batch-size', type=int, default=1, choices=range(1, 26))
     parser.add_argument('--only', action='append', help='Deploy only named entries from the verified full manifest')
     parser.add_argument('--execute', action='store_true')
     args = parser.parse_args()
@@ -122,21 +141,18 @@ def main():
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
             bind_copy_source(scratch)
-            for item in selected:
-                cmd = ['functions', 'deploy', item['name'], '--project-ref', TARGET, '--use-api']
-                if not item['verify_jwt']:
-                    cmd.append('--no-verify-jwt')
-                if item['name'] == 'training-copy-move':
-                    cmd += ['--import-map', 'supabase/functions/deno.json']
-                proc, digest = safe_cli(cmd, scratch)
-                record = {'name': item['name'], 'exit_code': proc.returncode, 'output_sha256': digest}
+            for batch in deployment_batches(selected, args.batch_size):
+                names = [item['name'] for item in batch]
+                proc, digest = safe_cli(deploy_command(batch), scratch)
+                record = {'names': names, 'exit_code': proc.returncode, 'output_sha256': digest}
                 with (run / 'deploy.jsonl').open('a') as log:
                     log.write(json.dumps(record) + '\n')
                 if proc.returncode:
                     summary['failed'] = record
-                    raise RuntimeError(f'STOP deploy failed: {item["name"]}; inspect target before retry')
-                summary['deployed'].append(item['name'])
-                print(f'DEPLOY {len(summary["deployed"])}/{len(selected)} {item["name"]} PASS', flush=True)
+                    raise RuntimeError('STOP batch failed; inspect every named target before retry')
+                for name in names:
+                    summary['deployed'].append(name)
+                    print(f'DEPLOY {len(summary["deployed"])}/{len(selected)} {name} PASS', flush=True)
             proc, digest = safe_cli(['functions', 'list', '--project-ref', TARGET, '--output', 'json'], scratch)
             if proc.returncode:
                 raise RuntimeError('STOP configuration readback failed')
