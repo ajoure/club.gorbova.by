@@ -23,7 +23,7 @@ def plan_sql():
     return ' UNION ALL '.join(
         f"SELECT '{t}.{c}' AS field,count(*) FILTER(WHERE {c}::text LIKE '%{BASE_SOURCE}%')::int AS source_rows,"
         f"count(*) FILTER(WHERE {c}::text LIKE '%{BASE_TARGET}%')::int AS copy_rows,"
-        f"count(*) FILTER(WHERE {c}::text LIKE '%{SOURCE}%' AND {c}::text LIKE '%/storage/v1/object/sign/%')::int AS signed_rows "
+        f"count(*) FILTER(WHERE {c}::text LIKE '%{SOURCE}%' AND {c}::text ~* '(/sign/|[?&](token|access_token|signature|sig|authorization|key)=)' )::int AS signed_rows "
         f'FROM public.{t}' for t,c,_,_ in FIELDS)
 
 
@@ -44,7 +44,7 @@ DO $copy_binding$ DECLARE token text; p jsonb; n integer:=0; BEGIN
  IF '{binding}'='__COPY_ANON_BINDING_REQUIRED__' THEN RAISE EXCEPTION 'copy_asset_anon_binding_required'; END IF;
  FOR token IN SELECT m[1] FROM public.site_pages CROSS JOIN LATERAL regexp_matches(blocks::text,'(eyJ[A-Za-z0-9_-]+[.]eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)','g') m WHERE blocks::text LIKE '%{BASE_SOURCE}%' LOOP
   p:=convert_from(decode(translate(split_part(token,'.',2),'-_','+/')||repeat('=',(4-length(split_part(token,'.',2))%4)%4),'base64'),'UTF8')::jsonb;
-  IF p->>'role'<>'anon' OR p->>'ref'<>'{SOURCE}' THEN RAISE EXCEPTION 'copy_asset_nonanon_binding_rejected'; END IF;
+  IF p->>'role' IS DISTINCT FROM 'anon' OR p->>'ref' IS DISTINCT FROM '{SOURCE}' THEN RAISE EXCEPTION 'copy_asset_nonanon_binding_rejected'; END IF;
   n:=n+1;
  END LOOP;
  IF n<>2 THEN RAISE EXCEPTION 'copy_asset_anon_count_drift'; END IF;
@@ -59,7 +59,7 @@ SET LOCAL session_replication_role='replica';
         chunks.append(f"""DO $copy_asset$ DECLARE n integer; total integer:=0; BEGIN
  IF (SELECT count(*) FROM public.{t} WHERE {c}::text LIKE '%{BASE_SOURCE}%')<>{expected}
  OR EXISTS(SELECT 1 FROM public.{t} WHERE {c}::text LIKE '%{BASE_TARGET}%')
- OR EXISTS(SELECT 1 FROM public.{t} WHERE {c}::text LIKE '%{SOURCE}%' AND {c}::text LIKE '%/storage/v1/object/sign/%')
+ OR EXISTS(SELECT 1 FROM public.{t} WHERE {c}::text LIKE '%{SOURCE}%' AND {c}::text ~* '(/sign/|[?&](token|access_token|signature|sig|authorization|key)=)' )
  THEN RAISE EXCEPTION 'copy_asset_{t}_{c}_baseline_drift'; END IF;
  LOOP
   WITH batch AS (SELECT id FROM public.{t} WHERE {c}::text LIKE '%{BASE_SOURCE}%' ORDER BY id LIMIT 100 FOR UPDATE)
@@ -74,7 +74,16 @@ SET LOCAL session_replication_role='replica';
  THEN RAISE EXCEPTION 'copy_asset_{t}_{c}_postcondition'; END IF;
 END $copy_asset$;
 """)
-    post=f"""SET LOCAL session_replication_role='origin';
+    post=f"""DO $copy_binding$ DECLARE token text; p jsonb; n integer:=0; BEGIN
+ FOR token IN SELECT m[1] FROM public.site_pages CROSS JOIN LATERAL regexp_matches(blocks::text,'(eyJ[A-Za-z0-9_-]+[.]eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)','g') m WHERE blocks::text LIKE '%{BASE_TARGET}%' LOOP
+  p:=convert_from(decode(translate(split_part(token,'.',2),'-_','+/')||repeat('=',(4-length(split_part(token,'.',2))%4)%4),'base64'),'UTF8')::jsonb;
+  IF p->>'role' IS DISTINCT FROM 'anon' OR p->>'ref' IS DISTINCT FROM '{TARGET}' OR token IS DISTINCT FROM '{binding}'
+  THEN RAISE EXCEPTION 'copy_asset_anon_postcondition'; END IF;
+  n:=n+1;
+ END LOOP;
+ IF n<>2 THEN RAISE EXCEPTION 'copy_asset_anon_count_postcondition'; END IF;
+END $copy_binding$;
+SET LOCAL session_replication_role='origin';
 DO $copy_guard$ BEGIN
  IF (SELECT md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure)))<>'{FENCE_MD5}'
  OR EXISTS(SELECT 1 FROM cron.job WHERE active) OR EXISTS(SELECT 1 FROM net.http_request_queue)
