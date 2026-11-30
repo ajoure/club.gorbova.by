@@ -14,6 +14,8 @@ def owned(user,nonce,email):
  return isinstance(user,dict) and user.get('email')==email and email.endswith('@example.invalid') and user.get('app_metadata',{}).get('copy_qa_run')==nonce
 
 def unresolved(users):return any(x.get('create_dispatching') or x.get('delete_dispatching') for x in users)
+def failure_summary(error,stage):
+ return {'test_error':'native_qa_or_rls_failed_details_suppressed','test_error_type':type(error).__name__,'test_error_stage':stage}
 
 def run(a):
  pat=os.environ['SUPABASE_ACCESS_TOKEN'];base='https://api.supabase.com/v1/projects/'+TARGET;origin='https://'+TARGET+'.supabase.co'
@@ -132,13 +134,13 @@ def run(a):
    status,_=rest('profiles','?select=id&limit=0',token);result['checks']['removed_qa_immediately_denied']=status==403
    status,refresh=auth('/token?grant_type=refresh_token',{'refresh_token':refreshes[first['id']]},'POST')
    result['checks']['removed_qa_refresh_denied']=status==403 and not refresh.get('access_token');save()
- except Exception:
-  result['test_error']='native_qa_or_rls_failed_details_suppressed';save()
+ except Exception as error:
+  result.update(failure_summary(error,result.get('current_stage','native_auth_rls')));save()
  finally:
   try:cleanup()
   except Exception:result['cleanup_error']='requires_same_run_reconciliation_no_new_users';save()
  result['state']='verified' if result.get('cleanup_verified') and not result.get('test_error') and not result.get('cleanup_error') and (a.cleanup_only or all(result['checks'].values())) else 'requires_review';save()
- print(json.dumps({'target_ref':TARGET,'state':result['state'],'checks':result.get('checks'),'cleanup_readback':result.get('cleanup_readback'),'cleanup_verified':result.get('cleanup_verified'),'test_error':result.get('test_error'),'cleanup_error':result.get('cleanup_error'),'passwords_or_tokens_exposed':False,'keys_changed':False}))
+ print(json.dumps({'target_ref':TARGET,'state':result['state'],'checks':result.get('checks'),'cleanup_readback':result.get('cleanup_readback'),'cleanup_verified':result.get('cleanup_verified'),'test_error':result.get('test_error'),'test_error_type':result.get('test_error_type'),'test_error_stage':result.get('test_error_stage'),'cleanup_error':result.get('cleanup_error'),'passwords_or_tokens_exposed':False,'keys_changed':False}))
  if result['state']!='verified':raise SystemExit(1)
 
 def main():

@@ -29,3 +29,10 @@ class ReferralCleanupGuard(unittest.TestCase):
   self.assertIn('qa_cleanup_business_dependency',sql)
   self.assertIn('qa_cleanup_link_dependency',sql)
   self.assertNotIn('DISABLE',sql)
+
+class SanitizedFailure(unittest.TestCase):
+ def test_failure_message_never_enters_journal_summary(self):
+  result=qa.failure_summary(RuntimeError('synthetic-sensitive-marker'),'storage_upload_1')
+  self.assertEqual(result['test_error_type'],'RuntimeError')
+  self.assertEqual(result['test_error_stage'],'storage_upload_1')
+  self.assertNotIn('synthetic-sensitive-marker',str(result))

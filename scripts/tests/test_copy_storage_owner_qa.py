@@ -1,7 +1,7 @@
 import sys,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parents[1]/'copy-acceptance'))
-from storage_owner_acceptance import fixture_key,payload,storage
+from storage_owner_acceptance import fixture_key,payload,storage,request_timeout
 from deploy_copy_functions import TARGET
 class StorageFixtureNamespace(unittest.TestCase):
  def test_only_reserved_exact_keys_can_be_constructed(self):
@@ -44,3 +44,9 @@ class CleanupFailClosed(unittest.TestCase):
   with patch.object(m,'metadata',return_value=[]),patch.object(m,'storage') as http:
    with self.assertRaisesRegex(RuntimeError,'uncertain'):m.cleanup_storage('https://copy.invalid','synthetic',None,state,lambda:None)
    http.assert_not_called()
+
+class StorageDeadlines(unittest.TestCase):
+ def test_only_bounded_binary_upload_gets_longer_transport_deadline(self):
+  self.assertEqual(request_timeout('POST',b'fixture'),45)
+  self.assertEqual(request_timeout('GET',None),15)
+  self.assertEqual(request_timeout('DELETE',{'prefixes':[]}),15)
