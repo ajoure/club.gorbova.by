@@ -4,6 +4,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
 BUCKET='charter-documents'
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+ def redirect_request(self,req,fp,code,msg,headers,newurl):return None
 
 def fixture_key(profile_id,nonce,label):
  p=str(uuid.UUID(profile_id))
@@ -18,7 +20,7 @@ def storage(origin,apikey,token,path,method='GET',data=None):
  headers={'apikey':apikey,'Authorization':'Bearer '+token,'Content-Type':'text/plain' if isinstance(data,bytes) else 'application/json','x-upsert':'false'}
  req=urllib.request.Request(origin+'/storage/v1'+path,method=method,headers=headers,data=data if isinstance(data,bytes) or data is None else json.dumps(data).encode())
  try:
-  with urllib.request.urlopen(req,timeout=15) as r:return r.status,r.read()
+  with urllib.request.build_opener(NoRedirects()).open(req,timeout=15) as r:return r.status,r.read()
  except urllib.error.HTTPError as e:return e.code,e.read()
 
 def metadata(sql,key,nonce,started):
