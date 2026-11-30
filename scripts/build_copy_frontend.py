@@ -55,6 +55,14 @@ def bind_qa_application(stage, tools_root):
     html=stage/'index.html';h=html.read_text()
     h=re.sub(r'^.*<link[^>]+rel="preload"[^>]+functions/v1/public-product[^>]*>[^\n]*\n?', '', h, flags=re.MULTILINE)
     html.write_text(h)
+    # These existing public requests use only apikey on Source. On the closed
+    # QA copy they must carry the current native SDK session to the same API.
+    product=stage/'src/hooks/usePublicProduct.tsx';product_source=product.read_text()
+    public_header='"apikey": import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,'
+    if product_source.count(public_header)!=2 or 'copyQaSupabase' in product_source:raise RuntimeError('qa_catalog_transport_drift')
+    product_source='import { supabase as copyQaSupabase } from "@/integrations/supabase/client";\n'+product_source
+    qa_header=public_header+'\n            "Authorization": `Bearer ${(await copyQaSupabase.auth.getSession()).data.session?.access_token ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,'
+    product.write_text(product_source.replace(public_header,qa_header))
     p=stage/'src/main.tsx';s=p.read_text()
     old='import App from "./App.tsx";'
     if s.count(old)!=1 or s.count('.render(<App />);')!=1:raise RuntimeError('qa_bootstrap_drift')
