@@ -65,6 +65,7 @@ for (const expires of ['2027-05-28T12:00:00.000Z','2199-01-01T00:00:00.000Z',nul
   assertEquals(db.writes[0].meta.retained, db.existing.meta.retained);
   assertEquals(db.writes[0].meta.scope_resolution_mode, db.existing.meta.scope_resolution_mode);
   assertEquals(db.writes[0].meta.previous_source_rule_id, RULE_FAMILIES[0][0]);
+  assertEquals(db.writes[0].meta.equivalent_rule_lineage_history[0].source_rule_id, RULE_FAMILIES[0][0]);
   assertEquals(db.writes[0].meta.source_rule_id, RULE_FAMILIES[0][1]);
 });
 Deno.test('dry-run classifies transition without entitlement or ledger writes', async () => {
@@ -89,4 +90,12 @@ Deno.test('bonus source requires canonical origin and exact current identity', (
     source_type: 'bonus', status: 'active', starts_at: '2020-01-01Z', expires_at: end, meta: { origin: 'upsert_club_bonus_entitlement_source' } };
   assertEquals(currentClubSource(source, p), true);
   assertEquals(currentClubSource({ ...source, meta: { origin: 'unapproved' } }, p), false);
+});
+
+Deno.test('successive transitions retain every previously confirmed source', async () => {
+  const previous = { source_rule_id: RULE_FAMILIES[0][1], business_subscription_id: 'longer-older-source' };
+  const db = fixture({ meta: { equivalent_rule_lineage_history: [previous] } });
+  const actions = await db.run(); assertEquals(actions.some(x => x.outcome === 'transitioned'), true);
+  assertEquals(db.writes[0].meta.equivalent_rule_lineage_history.length, 2);
+  assertEquals(db.writes[0].meta.equivalent_rule_lineage_history[0], previous);
 });

@@ -33,6 +33,16 @@ Deno.test('SQL runtime: exact Ideology source, caller, active configuration, exp
     const meta = { source_rule_id: rule, business_subscription_id: source, business_tariff_id: IDEOLOGY_TARIFF };
     async function check(m = meta) { return (await db.query<{allowed:boolean}>('select historical_business_source_is_current($1,$2,$3,NULL) allowed',[user,targets[8],m])).rows[0].allowed; }
     assertEquals(await check(), true);
+    // Current BUSINESS source may end before a still-valid older IDEOLOGY
+    // source. Historical lineage is useful only while that exact row is live.
+    const transitioned = { source_rule_id: RULE_FAMILIES[0][0], business_subscription_id: user,
+      business_tariff_id: '7c748940-dcad-4c7c-a92e-76a2344622d3', equivalent_rule_lineage_history: [meta] };
+    assertEquals(await check(transitioned as any), true);
+    await db.exec("UPDATE subscriptions_v2 SET status='superseded'");
+    assertEquals(await check(transitioned as any), false);
+    await db.exec("UPDATE subscriptions_v2 SET status='active'");
+    assertEquals(await check({...transitioned, equivalent_rule_lineage_history: [{...meta, business_subscription_id: user}]} as any),false);
+
     await db.exec("UPDATE fixture_actor SET role='anon'"); assertEquals(await check(),false);
     await db.exec("UPDATE fixture_actor SET role='service_role'");
     await db.exec("UPDATE subscriptions_v2 SET status='superseded'"); assertEquals(await check(),false);

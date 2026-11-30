@@ -20,7 +20,9 @@ incompatible historical scope cannot transition.
 A successful transition changes only current source lineage, status if previously
 expired, and the maximum finite end. An active unlimited entitlement stays
 unlimited. Existing scope, purchase composition and other metadata are retained.
-The previous lineage and purchase/source evidence are stored in rule_transition
+Every previously confirmed source is retained in equivalent_rule_lineage_history;
+the runtime guard revalidates each exact source so a later shorter Club source
+cannot hide a still-valid longer one. The previous lineage and purchase/source evidence are stored in rule_transition
 and the existing ledger. Compare-and-set protects status, expiry and metadata
 against a concurrent administrator change. Dry-run makes no helper writes.
 

@@ -750,6 +750,10 @@ export async function syncSecondaryProductAccessForUser(
             for (const key of lineageKeys) { previousLineage[key] = meta[key] ?? null; nextMeta[key] = enrichedMeta[key]; }
             nextMeta.previous_source_rule_id = meta.source_rule_id;
             nextMeta.previous_lineage = previousLineage;
+            const sourceHistory = Array.isArray(meta.equivalent_rule_lineage_history)
+              ? [...meta.equivalent_rule_lineage_history] : [];
+            if (!sourceHistory.some((entry: any) => canonical(entry) === canonical(previousLineage))) sourceHistory.push(previousLineage);
+            nextMeta.equivalent_rule_lineage_history = sourceHistory;
             nextMeta.rule_transition = { from: meta.source_rule_id, to: rule.id, at, source_id: sourceId,
               kind, previous_status: ent.status, previous_expires_at: ent.expires_at,
               purchase_order_id: priorInfo!.order_id };

@@ -93,10 +93,17 @@ BEGIN
 
   -- An equivalent Club rule is finite and source-bound, including newly
   -- issued Ideology grants. Never erase old Business markers to bypass scope.
+  -- Previously confirmed longer sources remain bound to their own live rows.
   -- Closed UUID family + exact live configuration, not a client-supplied flag.
   IF EXISTS (
-    SELECT 1 FROM public.access_rules r
-    WHERE r.id::text = _meta->>'source_rule_id'
+    SELECT 1 FROM (
+      SELECT _meta AS meta
+      UNION ALL
+      SELECT entry FROM jsonb_array_elements(CASE
+        WHEN jsonb_typeof(_meta->'equivalent_rule_lineage_history') = 'array'
+        THEN _meta->'equivalent_rule_lineage_history' ELSE '[]'::jsonb END) entry
+    ) lineage JOIN public.access_rules r ON r.id::text = lineage.meta->>'source_rule_id' 
+    WHERE _meta->>'source_rule_id' IN ('1b497fba-031a-4318-8d9f-2530f1bac116','f59d7b39-7c3b-4c6d-b327-0bc8b8db5e2c','6edb71b4-cf23-4908-a589-d73829711a1d')
       AND r.id IN ('1b497fba-031a-4318-8d9f-2530f1bac116','f59d7b39-7c3b-4c6d-b327-0bc8b8db5e2c','6edb71b4-cf23-4908-a589-d73829711a1d')
       AND r.is_active AND r.grant_target_type = 'product_access' AND r.duration_days IS NULL
       AND r.product_id = CASE WHEN r.id = '6edb71b4-cf23-4908-a589-d73829711a1d'::uuid
@@ -116,12 +123,12 @@ BEGIN
       AND r.conditions->'target_product_ids' @> to_jsonb(ARRAY[target_id])
       AND (
         EXISTS (SELECT 1 FROM public.subscriptions_v2 s
-          WHERE s.id::text = _meta->>'business_subscription_id' AND s.user_id = _user_id
+          WHERE s.id::text = lineage.meta->>'business_subscription_id' AND s.user_id = _user_id
             AND s.product_id = r.product_id AND (r.tariff_id IS NULL OR s.tariff_id = r.tariff_id)
             AND s.status::text IN ('active','past_due','canceled') AND NOT s.is_trial
             AND s.access_start_at <= now() AND s.access_end_at > now())
         OR EXISTS (SELECT 1 FROM public.entitlement_sources s
-          WHERE s.id::text = _meta->>'source_entitlement_source_id' AND s.user_id = _user_id
+          WHERE s.id::text = lineage.meta->>'source_entitlement_source_id' AND s.user_id = _user_id
             AND s.product_id = r.product_id AND (r.tariff_id IS NULL OR s.tariff_id = r.tariff_id)
             AND s.source_type = 'bonus' AND s.status = 'active'
             AND s.meta->>'origin' IN ('upsert_club_bonus_entitlement_source','controlled_cb20_bonus_backfill_20260810')
