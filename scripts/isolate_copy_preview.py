@@ -21,6 +21,8 @@ def run(args):
         req=urllib.request.Request(base+path,method=method,data=None if data is None else json.dumps(data).encode(),headers={'Authorization':'Bearer '+pat,'Content-Type':'application/json'})
         with urllib.request.urlopen(req,timeout=45) as r:return json.loads(r.read() or b'null')
     config=api('/config/auth');before=auth_plan(config)
+    realtime=api('/config/realtime')
+    realtime_before={k:realtime.get(k) for k in ['suspend','private_only']}
     guard=api('/database/query','POST',{'query':"SELECT md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure))='f6eb57a1c928ccaffa3e686d8b8ef1a2' AND (SELECT count(*) FROM auth.users)=513 AND (SELECT count(*) FROM storage.objects)=3526 AND NOT EXISTS(SELECT 1 FROM cron.job WHERE active) AND NOT EXISTS(SELECT 1 FROM net.http_request_queue) AS valid_copy, to_regprocedure('public.copy_preview_access_token_hook(jsonb)') IS NOT NULL AS hook_exists;"})
     if not guard or not guard[0]['valid_copy']:raise RuntimeError('target_fence_drift')
     if args.execute and not guard[0]['hook_exists']:raise RuntimeError('reviewed_hook_not_applied')
@@ -30,7 +32,7 @@ def run(args):
         with urllib.request.urlopen(req,timeout=45) as r:return json.loads(r.read() or b'null')
     buckets=storage('/bucket')
     public=[{'id':b['id'],'public':True,'file_size_limit':b.get('file_size_limit'),'allowed_mime_types':b.get('allowed_mime_types')} for b in buckets if b.get('public')]
-    result={'target_ref':TARGET,'auth_before':before,'auth_patch':AUTH_PATCH,'public_bucket_count':len(public),'bucket_count':len(buckets),'execute':args.execute,'keys_changed':False}
+    result={'target_ref':TARGET,'auth_before':before,'auth_patch':AUTH_PATCH,'public_bucket_count':len(public),'bucket_count':len(buckets),'execute':args.execute,'keys_changed':False,'realtime_before':realtime_before,'realtime_patch':{'suspend':True}}
     if not args.execute:print(json.dumps(result));return
     if len(buckets)!=18 or len(public)!=6:raise RuntimeError('bucket_baseline_drift')
     result.update(state='dispatching',bucket_baseline=public,completed_buckets=[])
@@ -41,7 +43,10 @@ def run(args):
         api('/config/auth','PATCH',AUTH_PATCH)
         checked=api('/config/auth')
         if any(checked.get(k)!=v for k,v in AUTH_PATCH.items()):raise RuntimeError('auth_readback_mismatch')
-        result['auth_verified']=True;save()
+        result['auth_verified']=True;result['dispatching_component']='realtime';save()
+        api('/config/realtime','PATCH',{'suspend':True})
+        if api('/config/realtime').get('suspend') is not True:raise RuntimeError('realtime_readback_mismatch')
+        result['realtime_suspended_verified']=True;result.pop('dispatching_component');save()
         for bucket in public:
             result['dispatching_bucket']=bucket['id'];save()
             storage('/bucket/'+urllib.parse.quote(bucket['id'],safe=''),'PUT',{'name':bucket['id'],'public':False,'file_size_limit':bucket['file_size_limit'],'allowed_mime_types':bucket['allowed_mime_types']})
@@ -50,7 +55,7 @@ def run(args):
             result['completed_buckets'].append(bucket['id']);result.pop('dispatching_bucket');save()
         result.update(state='verified',public_buckets_after=sum(bool(x.get('public')) for x in storage('/bucket')))
         if result['public_buckets_after']!=0:raise RuntimeError('remaining_public_buckets')
-        save();print(json.dumps({'state':result['state'],'auth_verified':True,'closed_buckets':len(public),'public_buckets_after':0,'keys_changed':False}))
+        save();print(json.dumps({'state':result['state'],'auth_verified':True,'realtime_suspended_verified':True,'closed_buckets':len(public),'public_buckets_after':0,'keys_changed':False}))
     except Exception:
         result['state']='uncertain_requires_readback';save();raise RuntimeError('operation_requires_readback_no_retry')
 
