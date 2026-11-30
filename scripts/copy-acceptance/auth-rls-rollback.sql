@@ -22,9 +22,9 @@ SELECT CASE user_id WHEN 'ffffffff-0000-4000-8000-000000000001' THEN 'ffffffff-0
  id,user_id,'Synthetic RLS fixture','Never committed or sent'
 FROM public.profiles WHERE user_id IN ('ffffffff-0000-4000-8000-000000000001','ffffffff-0000-4000-8000-000000000002');
 INSERT INTO public.ticket_messages(ticket_id,author_type,message,is_internal)
-VALUES ('ffffffff-0000-4000-8000-000000000011','admin','Synthetic visible',false),
- ('ffffffff-0000-4000-8000-000000000011','admin','Synthetic internal',true),
- ('ffffffff-0000-4000-8000-000000000012','admin','Synthetic other customer',false);
+VALUES ('ffffffff-0000-4000-8000-000000000011','support','Synthetic visible',false),
+ ('ffffffff-0000-4000-8000-000000000011','support','Synthetic internal',true),
+ ('ffffffff-0000-4000-8000-000000000012','support','Synthetic other customer',false);
 SET LOCAL request.jwt.claims='{"role":"authenticated","sub":"ffffffff-0000-4000-8000-000000000001"}';
 SET LOCAL request.jwt.claim.sub='ffffffff-0000-4000-8000-000000000001';
 SET LOCAL ROLE authenticated;
