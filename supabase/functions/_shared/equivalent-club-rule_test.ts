@@ -136,3 +136,8 @@ Deno.test('source end equality compares instants, not PostgreSQL timestamp forma
   assertEquals(currentClubSource({id:'source',user_id:'user',product_id:CLUB_PRODUCT,tariff_id:IDEOLOGY_TARIFF,status:'active',is_trial:false,
     access_start_at:'2020-01-01T00:00:00Z',access_end_at:'2099-01-01T00:00:00+00:00'},p),true);
 });
+
+Deno.test('explicitly rejected historical evidence cannot authorize a transition', async () => {
+  const db=fixture({purchaseSnapshot:{reject_reason:'owner_rejected_source'}});
+  const a=await db.run();assertEquals(a.some(x=>x.outcome==='transitioned'),false);assertEquals(db.writes,[]);
+});

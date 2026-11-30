@@ -750,7 +750,7 @@ export async function syncSecondaryProductAccessForUser(
           const { data: refunds, error: refundError } = priorInfo ? await supabase.from('payments_v2')
             .select('id').eq('order_id', priorInfo.order_id).or('status.eq.refunded,refunded_amount.gt.0')
             : { data: [], error: null };
-          const eligible = freshPurchase?.found && canonical(freshInfo) === canonical(priorInfo)
+          const eligible = freshPurchase?.found && !snapshot.reject_reason && canonical(freshInfo) === canonical(priorInfo)
             && !refundError && !refunds?.length && !ruleError && !sourceError && oldRule && newRule && priorInfo
             && hasPriorPurchase && conditions.match_mode === 'per_product'
             && canonical(newRule.conditions) === canonical(rule.conditions)
