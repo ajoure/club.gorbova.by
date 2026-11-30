@@ -1,3 +1,4 @@
+import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // live-event-media
 //
@@ -344,7 +345,7 @@ async function generateTranscript(service: any, eventId: string, actorId: string
     form.append("model", TRANSCRIBE_MODEL);
     form.append("language", "ru");
     form.append("file", blob, `recording.${ext}`);
-    const sttResponse = await fetch(TRANSCRIBE_ENDPOINT, {
+    const sttResponse = await aiFetch(TRANSCRIBE_ENDPOINT, {
       method: "POST",
       headers: { Authorization: `Bearer ${LOVABLE_API_KEY}` },
       body: form,
@@ -437,6 +438,7 @@ Deno.serve(async (req): Promise<Response> => {
       return json(result, result.status || 200);
     }
 
+    if (action === "start_transcript" && isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
     if (action === "start_transcript") {
       // A complete live recording can take much longer than a browser request.
       // Persisted statuses are the source of truth: the UI polls them and never

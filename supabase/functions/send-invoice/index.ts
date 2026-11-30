@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@2.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
+import { copyMailUnavailable, providerUnavailable } from "../_shared/copy-provider-config.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -23,6 +23,11 @@ const handler = async (req: Request): Promise<Response> => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  const blocked = copyMailUnavailable(corsHeaders);
+  if (blocked) return blocked;
+  const resendKey = Deno.env.get("RESEND_API_KEY");
+  if (!resendKey) return providerUnavailable(["RESEND_API_KEY"], corsHeaders);
+  const resend = new Resend(resendKey);
   try {
     const { orderId, email, tariffName, price, payerType, companyName }: InvoiceRequest = await req.json();
 

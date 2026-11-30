@@ -1,3 +1,4 @@
+import { isCopyRuntime } from '../_shared/copy-provider-config.ts'
 import * as React from 'npm:react@18.3.1'
 // PATCH-EMAIL-FOOTER-UTF8-V1 (preserved): synchronous `render` from
 // @react-email/render@0.0.17. The async renderer used a ReadableStream +
@@ -61,6 +62,7 @@ export async function sendProductPurchasedEmail(
     templateData: Record<string, unknown>
   },
 ): Promise<SendProductPurchasedEmailResult> {
+  if (isCopyRuntime()) throw new Error('copy_mail_provider_not_configured: RESEND_API_KEY, verified_sender, approved_test_recipients')
   const apiKey = Deno.env.get('LOVABLE_API_KEY')
   if (!apiKey) {
     throw new Error('LOVABLE_API_KEY is not configured')

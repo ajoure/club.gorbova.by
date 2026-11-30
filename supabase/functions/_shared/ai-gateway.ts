@@ -7,6 +7,7 @@
 // chat-completions Response, so existing callers keep their parsing and status
 // handling. Requests Claude cannot serve (image generation, audio input,
 // /audio/transcriptions) are passed through unchanged.
+import { isCopyRuntime, providerUnavailable } from "./copy-provider-config.ts";
 import type Anthropic from "npm:@anthropic-ai/sdk@1.5.0";
 
 export const LOVABLE_CHAT_COMPLETIONS_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
@@ -82,7 +83,7 @@ function textOf(content: ChatMessage["content"]): string {
 
 /** Translate an OpenAI-style chat-completions body into Messages API params. */
 export function toClaudeRequest(body: Json) {
-  if (body.stream) throw new UnsupportedForClaude("streaming_not_supported");
+  if (body.stream && !isCopyRuntime()) throw new UnsupportedForClaude("streaming_not_supported");
   if (body.modalities) throw new UnsupportedForClaude("image_generation_not_supported");
 
   const system: string[] = [];
@@ -192,7 +193,15 @@ function jsonResponse(status: number, body: Json): Response {
 async function claudeChat(body: Json, signal?: AbortSignal | null): Promise<Response> {
   const { jsonOnly, ...params } = toClaudeRequest(body);
   // Loaded lazily so bundlers/tests that never enable Claude do not load the SDK.
-  const { sendClaude } = await import("./ai-gateway-claude.ts");
+  const { sendClaude, openClaudeStream } = await import("./ai-gateway-claude.ts");
+  if (body.stream) {
+    const result = await openClaudeStream(params, signal);
+    if ("events" in result) {
+      const { toChatStream } = await import("./ai-gateway-stream.ts");
+      return toChatStream(result.events, { cancel: result.cancel, includeUsage: Boolean((body.stream_options as Json)?.include_usage) });
+    }
+    return jsonResponse(result.status, { error: { code: "anthropic_request_failed", provider: "anthropic" } });
+  }
   const result = await sendClaude(params, signal);
   // `in` checks keep the narrowing valid under the app tsconfig (non-strict).
   if ("message" in result) return jsonResponse(200, toChatCompletion(result.message, jsonOnly));
@@ -203,19 +212,24 @@ async function claudeChat(body: Json, signal?: AbortSignal | null): Promise<Resp
 
 /** `fetch` that routes Lovable chat completions to Claude when ANTHROPIC_API_KEY is set. */
 export async function aiFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  if (!claudeEnabled() || requestUrl(input) !== LOVABLE_CHAT_COMPLETIONS_URL || typeof init?.body !== "string") {
+  const url = requestUrl(input);
+  const gateway = new URL(url).hostname === 'ai.gateway.lovable.dev';
+  const copy = isCopyRuntime();
+  if (copy && gateway && !claudeEnabled()) return providerUnavailable(['ANTHROPIC_API_KEY']);
+  if (copy && gateway && url !== LOVABLE_CHAT_COMPLETIONS_URL) return providerUnavailable(['OPENAI_API_KEY', 'audio_provider_adapter']);
+  if (!claudeEnabled() || url !== LOVABLE_CHAT_COMPLETIONS_URL || typeof init?.body !== "string") {
+    if (copy && gateway) return jsonResponse(400, { error: 'invalid_ai_request' });
     return fetch(input, init);
   }
   let body: Json;
-  try {
-    body = JSON.parse(init.body);
-  } catch {
-    return fetch(input, init);
-  }
-  try {
-    return await claudeChat(body, init.signal);
-  } catch (error) {
-    if (error instanceof UnsupportedForClaude) return fetch(input, init);
+  try { body = JSON.parse(init.body); }
+  catch { return copy ? jsonResponse(400, { error: 'invalid_ai_request' }) : fetch(input, init); }
+  try { return await claudeChat(body, init.signal); }
+  catch (error) {
+    if (error instanceof UnsupportedForClaude) {
+      if (copy) return providerUnavailable(['OPENAI_API_KEY', error.message]);
+      return fetch(input, init);
+    }
     throw error;
   }
 }

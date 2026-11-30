@@ -1,3 +1,4 @@
+import { isCopyRuntime } from '../copy-provider-config.ts'
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
 import { EmailAPIError, sendLovableEmail } from 'npm:@lovable.dev/email-js@0.1.0'
@@ -38,6 +39,7 @@ export async function sendTemplateEmail(
   to: string,
   options: SendTemplateEmailOptions = {}
 ): Promise<SendTemplateEmailResult> {
+  if (isCopyRuntime()) throw new Error('copy_mail_provider_not_configured: RESEND_API_KEY, verified_sender, approved_test_recipients')
   const apiKey = Deno.env.get('LOVABLE_API_KEY')
   if (!apiKey) {
     throw new Error('LOVABLE_API_KEY is not configured')

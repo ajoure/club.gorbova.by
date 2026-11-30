@@ -143,6 +143,8 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Copy AI streaming and provider isolation
+        run: deno test --no-lock --allow-env supabase/functions/_shared/ai-gateway_test.ts supabase/functions/_shared/ai-gateway-stream_test.ts
       - name: Verify service-only referral date repair
         run: |
           deno check --no-lock supabase/functions/referral-sale-date-repair/index.ts

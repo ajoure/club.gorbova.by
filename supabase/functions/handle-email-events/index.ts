@@ -1,3 +1,4 @@
+import { isCopyRuntime, copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import { createEmailWebhookHandler } from 'npm:@lovable.dev/email-js@0.1.0'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -80,7 +81,7 @@ async function recordOutcome(
   }
 }
 
-const handler = createEmailWebhookHandler({
+const handler = isCopyRuntime() ? null : createEmailWebhookHandler({
   apiKey: Deno.env.get('LOVABLE_API_KEY')!,
   on: {
     'email.bounced': async (event) => {
@@ -113,4 +114,4 @@ const handler = createEmailWebhookHandler({
   },
 })
 
-Deno.serve((req) => handler(req))
+Deno.serve((req) => copyMailUnavailable({ 'Access-Control-Allow-Origin': '*' }) ?? handler!(req))
