@@ -67,6 +67,20 @@ def bind_copy_source(scratch):
             raise RuntimeError(f'STOP source ref remains in copy binding: {name}')
 
 
+def bind_copy_runtime_modules(scratch):
+    # Source builds retain an inert placeholder. Only this ref-guarded copy
+    # artifact gets a runtime URL; the legacy-ref guard remains unchanged.
+    marker = "'__GORBOVA_COPY_API_URL__'"
+    for name in ('copy-provider-config.ts', 'copy-preview-access.ts'):
+        path = scratch / 'supabase/functions/_shared' / name
+        if not path.exists():
+            continue  # historical app releases predate the optional modules
+        content = path.read_text()
+        if content.count(marker) != 1:
+            raise RuntimeError('STOP copy runtime module binding drift: ' + name)
+        path.write_text(content.replace(marker, repr('https://' + TARGET + '.supabase.co')))
+
+
 def deployment_batches(items, size):
     if not 1 <= size <= 25:
         raise ValueError('batch size must be between 1 and 25')
@@ -141,6 +155,7 @@ def main():
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
             bind_copy_source(scratch)
+            bind_copy_runtime_modules(scratch)
             for batch in deployment_batches(selected, args.batch_size):
                 names = [item['name'] for item in batch]
                 proc, digest = safe_cli(deploy_command(batch), scratch)

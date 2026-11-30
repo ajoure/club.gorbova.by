@@ -39,6 +39,14 @@ class CopyDeployGuards(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'unexpected frozen'):
                 deploy.bind_copy_source(root)
 
+    def test_runtime_copy_binding_is_strict_and_only_in_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/'supabase/functions/_shared/copy-provider-config.ts'
+            p.parent.mkdir(parents=True);p.write_text("export const URL='__GORBOVA_COPY_API_URL__';")
+            deploy.bind_copy_runtime_modules(root)
+            self.assertIn(deploy.TARGET,p.read_text())
+            with self.assertRaisesRegex(RuntimeError,'binding drift'):deploy.bind_copy_runtime_modules(root)
+
     def test_batches_are_complete_homogeneous_and_import_map_isolated(self):
         items=[{'name':str(i),'verify_jwt':bool(i%2)} for i in range(13)]
         items.append({'name':'training-copy-move','verify_jwt':False})

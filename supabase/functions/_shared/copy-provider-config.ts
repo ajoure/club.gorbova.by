@@ -1,5 +1,5 @@
-/** These restrictions belong only to the isolated migration project. */
-export const COPY_API_URL = 'https://ypwsuumurrtkxatoyqhk.supabase.co';
+/** The copy deploy tool replaces this inert source placeholder with its sole allowed URL. */
+export const COPY_API_URL = '__GORBOVA_COPY_API_URL__';
 export function isCopyRuntime(): boolean {
   return (globalThis as { Deno?: { env: { get(name: string): string | undefined } } }).Deno?.env.get('SUPABASE_URL') === COPY_API_URL;
 }
