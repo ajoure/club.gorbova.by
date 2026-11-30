@@ -21,6 +21,7 @@ export function installQaImages(api:string) {
  };
  const scan=()=>{
   for(const image of document.querySelectorAll<HTMLImageElement>('img')){
+   if(image.src===placeholder || image.src.startsWith('blob:'))continue;
    const raw=image.src.includes('/storage/v1/object/public/')?image.src:image.currentSrc;
    if(!raw.includes('/storage/v1/object/public/'))continue;
    pending.set(image,raw);image.removeAttribute('srcset');image.src=placeholder;
