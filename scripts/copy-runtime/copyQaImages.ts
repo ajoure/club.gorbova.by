@@ -2,6 +2,8 @@ import { supabase } from '../integrations/supabase/client';
 /** Read old public images through current QA Storage RLS, without signed URLs. */
 export function installQaImages(api:string) {
  let active=true;const urls=new Map<string,Promise<string|null>>(),created=new Set<string>();
+ const pending=new WeakMap<HTMLImageElement,string>();
+ const placeholder='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/%3E';
  const resolve=(raw:string):Promise<string|null>=>{
   if(urls.has(raw))return urls.get(raw)!;
   const task=(async()=>{
@@ -19,9 +21,10 @@ export function installQaImages(api:string) {
  };
  const scan=()=>{
   for(const image of document.querySelectorAll<HTMLImageElement>('img')){
-   const raw=image.currentSrc||image.src;
+   const raw=image.src.includes('/storage/v1/object/public/')?image.src:image.currentSrc;
    if(!raw.includes('/storage/v1/object/public/'))continue;
-   void resolve(raw).then(blob=>{if(active&&blob&&(image.currentSrc===raw||image.src===raw)){image.removeAttribute('srcset');image.src=blob;}});
+   pending.set(image,raw);image.removeAttribute('srcset');image.src=placeholder;
+   void resolve(raw).then(blob=>{if(active&&blob&&image.isConnected&&pending.get(image)===raw&&image.src===placeholder){pending.delete(image);image.src=blob;}});
   }
   for(const el of document.querySelectorAll<HTMLElement>('[style*="/storage/v1/object/public/"]')){
    const before=el.style.backgroundImage,match=before.match(/url\(["']?([^"')]+)["']?\)/);
