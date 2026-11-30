@@ -1,3 +1,4 @@
+import { equivalentRules, protectedEntitlement, preservedScope, currentClubSource, canonical } from './equivalent-club-rule.ts';
 import { CB2_PRODUCT_ID, readCb2AccessWindow } from './cb2-access-window.ts';
 /**
  * Shared engine for SECONDARY product_access grants.
@@ -29,6 +30,7 @@ import { HISTORICAL_COMPONENT_TYPES, hasHistoricalComponent, isModuleOnlyHistory
 import { isAccessBearingUndatedSubscription } from './undated-subscription-window.ts';
 
 export type SecondaryGrantOutcome =
+  | 'transitioned'    // verified equivalent Club rule; may only change lineage
   | 'granted'        // new entitlement created
   | 'reactivated'    // expired→active reactivation (safe lineage)
   | 'extended'       // expires_at updated to a larger value
@@ -704,7 +706,95 @@ export async function syncSecondaryProductAccessForUser(
         const meta = (ent.meta && typeof ent.meta === 'object' && !Array.isArray(ent.meta))
           ? ent.meta as Record<string, any>
           : {};
+        if (protectedEntitlement(meta, ent.status)) {
+          action.outcome = 'conflict_manual'; action.reason = 'protected_status_or_manual_restriction';
+          out.push(action); await writeSkipLedger(supabase, ctx, action, 'duplicate_skip'); continue;
+        }
         const safeLineage = isSafeLineage(meta, rule.id);
+        if (!safeLineage.isSafe && safeLineage.reason === 'different_rule') {
+          // A closed family is not sufficient: re-read BOTH rules and the exact
+          // current source. Purchase proof was resolved above for this target.
+          const { data: liveRules, error: ruleError } = await supabase.from('access_rules')
+            .select('id, product_id, tariff_id, duration_days, conditions, grant_target_type, is_active')
+            .in('id', [meta.source_rule_id, rule.id]);
+          const oldRule = liveRules?.find((r: any) => r.id === meta.source_rule_id);
+          const newRule = liveRules?.find((r: any) => r.id === rule.id);
+          const sourceId = sourceEntitlementSource?.id || sourceSubscription?.id;
+          const kind = sourceEntitlementSource ? 'entitlement_source' : 'subscription';
+          const { data: liveSource, error: sourceError } = sourceId
+            ? await supabase.from(kind === 'subscription' ? 'subscriptions_v2' : 'entitlement_sources')
+              .select(kind === 'subscription'
+                ? 'id, user_id, profile_id, product_id, tariff_id, status, is_trial, access_start_at, access_end_at'
+                : 'id, user_id, profile_id, product_id, tariff_id, status, source_type, starts_at, expires_at, meta')
+              .eq('id', sourceId).maybeSingle()
+            : { data: null, error: null };
+          // Revalidate this exact cached evidence order, rather than choosing
+          // an arbitrary other purchase when a buyer has bought the item twice.
+          // Profiles are re-resolved from user_id, never trusted from a caller.
+          const proofClient = { from: (table: string) => table === 'orders_v2'
+            ? { select: (columns: string) => supabase.from(table).select(columns)
+              .eq('id', priorInfo!.order_id).or(`user_id.eq.${userId},user_id.is.null`) }
+            : supabase.from(table) };
+          const freshPurchase = priorInfo ? await checkPriorPurchase(proofClient, userId,
+            targetProdId, excludeOrderId) : null;
+          const snapshot = freshPurchase?.order_data?.purchase_snapshot || {};
+          const freshInfo = freshPurchase?.found ? {
+            match_type: freshPurchase.match_type,
+            order_id: freshPurchase.order_id,
+            historical_purchase_type: freshPurchase.match_type === 'module_list_mapped'
+              ? 'module_only_standalone' : snapshot.historical_purchase_type
+                || (freshPurchase.order_data?.tariff_id ? 'base_tariff_purchase' : null),
+            historical_tariff_id: freshPurchase.order_data?.tariff_id || snapshot.tariff_id || null,
+            historical_module_product_ids: Array.isArray(snapshot.module_list_mapped) ? snapshot.module_list_mapped : [],
+          } : null;
+          const { data: refunds, error: refundError } = priorInfo ? await supabase.from('payments_v2')
+            .select('id').eq('order_id', priorInfo.order_id).or('status.eq.refunded,refunded_amount.gt.0')
+            : { data: [], error: null };
+          const eligible = freshPurchase?.found && !snapshot.reject_reason && canonical(freshInfo) === canonical(priorInfo)
+            && !refundError && !refunds?.length && !ruleError && !sourceError && oldRule && newRule && priorInfo
+            && hasPriorPurchase && conditions.match_mode === 'per_product'
+            && canonical(newRule.conditions) === canonical(rule.conditions)
+            && !protectedEntitlement(meta, ent.status) && preservedScope(meta, enrichedMeta)
+            && equivalentRules(oldRule, newRule, targetProdId)
+            && currentClubSource(liveSource, { userId, profileId, productId: sourceProductId,
+              tariffId: sourceTariffId, sourceId: sourceId!, end: sourceAccessEndAt!, kind });
+          if (eligible) {
+            const at = new Date().toISOString();
+            const nextExpiry = ent.status === 'active' && ent.expires_at === null ? null
+              : ent.expires_at && new Date(ent.expires_at) > new Date(planned!) ? ent.expires_at : planned;
+            // Keep every existing scope/restriction key, even for longer/unlimited
+            // rights. Only current source lineage is replaced; old lineage is audited.
+            const lineageKeys = ['source_rule_id','business_subscription_id','business_tariff_id',
+              'source_entitlement_source_id','source_access_kind','source_access_end_at','source_window_rule'];
+            const nextMeta = { ...meta };
+            const previousLineage: Record<string, any> = {};
+            for (const key of lineageKeys) { previousLineage[key] = meta[key] ?? null; nextMeta[key] = enrichedMeta[key]; }
+            nextMeta.previous_source_rule_id = meta.source_rule_id;
+            nextMeta.previous_lineage = previousLineage;
+            const sourceHistory = Array.isArray(meta.equivalent_rule_lineage_history)
+              ? [...meta.equivalent_rule_lineage_history] : [];
+            if (!sourceHistory.some((entry: any) => canonical(entry) === canonical(previousLineage))) sourceHistory.push(previousLineage);
+            nextMeta.equivalent_rule_lineage_history = sourceHistory;
+            nextMeta.rule_transition = { from: meta.source_rule_id, to: rule.id, at, source_id: sourceId,
+              kind, previous_status: ent.status, previous_expires_at: ent.expires_at,
+              purchase_order_id: priorInfo!.order_id };
+            if (!ctx.dryRun) {
+              let mutation = supabase.from('entitlements').update({ meta: nextMeta,
+                expires_at: nextExpiry, status: 'active', updated_at: at })
+                .eq('id', ent.id).eq('status', ent.status).eq('meta', JSON.stringify(ent.meta));
+              mutation = ent.expires_at === null ? mutation.is('expires_at', null) : mutation.eq('expires_at', ent.expires_at);
+              const { data: changed, error: changeError } = await mutation.select('id');
+              if (changeError || changed?.length !== 1) throw new Error('equivalent_transition_concurrent_change_or_write_failed');
+            }
+            action.outcome = 'transitioned';
+            action.reason = nextExpiry === ent.expires_at ? 'equivalent_rule_lineage_only' : 'equivalent_rule_window_extended';
+            action.planned_expires_at = nextExpiry;
+            action.planned_meta = nextMeta;
+            out.push(action);
+            await writeGrantLedger(supabase, ctx, action, ent.status === 'expired' ? 'reactivated' : 'extended');
+            continue;
+          }
+        }
 
         if (!safeLineage.isSafe) {
           action.outcome = safeLineage.reason === 'different_rule' ? 'conflict_other_rule' : 'conflict_manual';
@@ -714,6 +804,12 @@ export async function syncSecondaryProductAccessForUser(
           continue;
         }
 
+        // NULL is infinity for active rights. A later replay of a verified
+        // transition must not replace an unlimited right with a finite window.
+        if (ent.status === 'active' && ent.expires_at === null) {
+          action.outcome = 'already_satisfied'; action.planned_expires_at = null;
+          out.push(action); continue;
+        }
         const currentMs = ent.expires_at ? new Date(ent.expires_at).getTime() : null;
         const plannedMs = planned ? new Date(planned).getTime() : null;
 
@@ -929,6 +1025,9 @@ async function writeGrantLedger(
         previous_expires_at: action.current_expires_at,
         new_expires_at: action.planned_expires_at,
         source_window_rule: action.source_access_end_at ? 'align_with_source' : 'rule_duration',
+        outcome: action.outcome,
+        reason: action.reason,
+        rule_transition: action.planned_meta?.rule_transition,
       },
       parent_event_key: ctx.parentEventKey || null,
       parent_execution_key: ctx.parentExecutionKey || null,
