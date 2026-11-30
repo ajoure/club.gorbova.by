@@ -29,6 +29,7 @@ VALUES ('ffffffff-0000-4000-8000-000000000011','support','Synthetic visible',fal
  ('ffffffff-0000-4000-8000-000000000012','support','Synthetic other customer',false);
 SET LOCAL request.jwt.claims='{"role":"authenticated","sub":"ffffffff-0000-4000-8000-000000000001"}';
 SET LOCAL request.jwt.claim.sub='ffffffff-0000-4000-8000-000000000001';
+SET LOCAL request.jwt.claim.role='authenticated';
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE n integer; BEGIN
  IF (SELECT count(*) FROM public.profiles WHERE user_id='ffffffff-0000-4000-8000-000000000001')<>1
@@ -59,6 +60,7 @@ END $$;
 RESET ROLE;
 SET LOCAL request.jwt.claims='{"role":"anon"}';
 SET LOCAL request.jwt.claim.sub='';
+SET LOCAL request.jwt.claim.role='anon';
 SET LOCAL ROLE anon;
 DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM public.profiles) OR EXISTS(SELECT 1 FROM public.support_tickets) OR EXISTS(SELECT 1 FROM public.ticket_messages)

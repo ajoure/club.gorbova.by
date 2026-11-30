@@ -228,6 +228,8 @@ jobs:
           node --test scripts/tests/support-runtime-version.test.mjs
           node scripts/tests/support-channel-boundary.test.mjs
           node scripts/tests/support-channel-concurrency.test.mjs
+      - name: Synthetic copy provider contracts without network
+        run: deno test --no-lock scripts/copy-acceptance/provider-contracts_test.ts
       - name: Browser application types
         run: npx tsc -p tsconfig.app.json --noEmit
       - name: Production build
