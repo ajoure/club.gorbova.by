@@ -107,7 +107,12 @@ def main():
     if p.returncode:raise RuntimeError('copy_key_lookup_failed')
     keys=json.loads(p.stdout);anon=next(x['api_key'] for x in keys if x.get('name')=='anon')
     private=[x['api_key'] for x in keys if x.get('name')!='anon' and x.get('api_key')]
-    env={**os.environ,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
+    if os.environ.get('SUPABASE_ACCESS_TOKEN'):private.append(os.environ['SUPABASE_ACCESS_TOKEN'])
+    # CLI lookup above needs the protected management token. Package/build
+    # subprocesses receive only ordinary runtime settings and the public copy key.
+    ordinary=('PATH','HOME','TMPDIR','TMP','TEMP','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','CI','NPM_CONFIG_CACHE','NODE_OPTIONS','SSL_CERT_FILE','NODE_EXTRA_CA_CERTS')
+    build_env={name:os.environ[name] for name in ordinary if name in os.environ}
+    env={**build_env,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
     for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['npx','vite','build']]:
         p=subprocess.run(cmd,cwd=stage,env=env,capture_output=True,text=True)
         if p.returncode:raise RuntimeError('copy_build_failed_'+cmd[0])
