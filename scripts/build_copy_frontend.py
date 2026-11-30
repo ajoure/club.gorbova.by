@@ -128,6 +128,7 @@ def main():
     (dist/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
     (dist/'404.html').write_bytes(index.read_bytes());(dist/'.nojekyll').write_text('');(dist/'CNAME').write_text(COPY_HOST+'\n')
     result={'source_sha':sha,'copy_tool_sha':tool_sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'access_mode':args.access_mode,'removed_export_assets':removed,'published':False}
+    if args.access_mode=='qa' and (git(root,'rev-parse','HEAD')!=tool_sha or git(root,'status','--porcelain','--untracked-files=no')):raise RuntimeError('qa_tooling_changed_during_build')
     if args.access_mode=='qa':result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
     (dist/'copy-version.json').write_text(json.dumps({k:v for k,v in result.items() if k not in ['dist','published']})+'\n')
     args.artifacts.mkdir(parents=True,exist_ok=True)

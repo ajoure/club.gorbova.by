@@ -36,7 +36,7 @@ def main(args):
   key=service if admin else anon
   return request(base+'/auth/v1'+path,{'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json'},data,method)
  config=mgmt('/config/auth')
- if config.get('external_email_enabled') is not False or config.get('disable_signup') is not True or config.get('hook_custom_access_token_uri')!='pg-functions://postgres/public/copy_preview_access_token_hook' or config.get('security_captcha_enabled'):raise RuntimeError('closed_native_auth_required')
+ if config.get('external_email_enabled') is not False or config.get('disable_signup') is not True or config.get('hook_custom_access_token_enabled') is not True or config.get('hook_custom_access_token_uri')!='pg-functions://postgres/public/copy_preview_access_token_hook' or config.get('security_captcha_enabled'):raise RuntimeError('closed_native_auth_required')
  readonly=sql("SELECT to_regprocedure('public.copy_preview_qa_pre_request()') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticator' AND rolconfig @> ARRAY['pgrst.db_pre_request=public.copy_preview_qa_pre_request']) ready")[0]
  if readonly.get('ready') is not True:raise RuntimeError('reviewed_qa_readonly_hook_required')
  baseline=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa,(SELECT count(*) FROM cron.job WHERE active) cron,(SELECT count(*) FROM net.http_request_queue) http,md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure)) fence")[0]

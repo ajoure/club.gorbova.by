@@ -3,7 +3,7 @@ import { supabase } from '../integrations/supabase/client';
 export function installQaImages(api:string) {
  let active=true;const urls=new Map<string,Promise<string|null>>(),created=new Set<string>();
  const pending=new WeakMap<HTMLImageElement,string>();
- const placeholder='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/%3E';
+ const placeholder='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
  const resolve=(raw:string):Promise<string|null>=>{
   if(urls.has(raw))return urls.get(raw)!;
   const task=(async()=>{
