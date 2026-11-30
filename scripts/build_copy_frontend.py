@@ -50,6 +50,11 @@ def bind_qa_application(stage, tools_root):
     if template.count(marker)!=1:raise RuntimeError('qa_frontend_binding_drift')
     (target/'CopyQaApplicationGate.tsx').write_text(template.replace(marker,repr('https://'+TARGET+'.supabase.co')))
     (target/'copyQaImages.ts').write_bytes((tools_root/'scripts/copy-runtime/copyQaImages.ts').read_bytes())
+    # Native QA auth must precede application API requests; remove the legacy
+    # anonymous product preload from this copy-only HTML export.
+    html=stage/'index.html';h=html.read_text()
+    h=re.sub(r'^.*<link[^>]+rel="preload"[^>]+functions/v1/public-product[^>]*>[^\n]*\n?', '', h, flags=re.MULTILINE)
+    html.write_text(h)
     p=stage/'src/main.tsx';s=p.read_text()
     old='import App from "./App.tsx";'
     if s.count(old)!=1 or s.count('.render(<App />);')!=1:raise RuntimeError('qa_bootstrap_drift')

@@ -4,6 +4,7 @@ import { installQaImages } from './copyQaImages';
 const COPY_ORIGIN = 'https://new.gorbova.by';
 const COPY_API = '__GORBOVA_COPY_API_URL__';
 const BROKER = 'http://127.0.0.1:8772';
+const qaButton={padding:'10px 14px',border:'1px solid #b8c6df',borderRadius:8,background:'#fff',font:'inherit',cursor:'pointer',marginRight:8,marginTop:8};
 const box = {fontFamily:'system-ui',padding:24,maxWidth:560,margin:'12vh auto',color:'#172033'};
 export function CopyQaApplicationGate({children}:{children:ReactNode}) {
   const [ready,setReady]=useState(false),[checking,setChecking]=useState(true),[message,setMessage]=useState('');
@@ -62,7 +63,7 @@ export function CopyQaApplicationGate({children}:{children:ReactNode}) {
     popup.current=window.open(`${BROKER}/${kind}`,'gorbova-copy-qa-login','width=480,height=360');
     if(!popup.current)setMessage('Разрешите всплывающее окно для служебного QA-входа.');
   };
-  if(!ready)return <main style={box}><h1>Проверка копии</h1><p>Доступ разрешён только временным QA-аккаунтам. Клиентский вход и регистрация отключены.</p>{checking?<p>Проверяем QA-сеанс…</p>:<><button onClick={()=>open('student')}>QA: личный кабинет</button>{' '}<button onClick={()=>open('admin')}>QA: просмотр админки</button><p role="status">{message}</p></>}</main>;
+  if(!ready)return <main style={box}><h1>Проверка копии</h1><p>Доступ разрешён только временным QA-аккаунтам. Клиентский вход и регистрация отключены.</p>{checking?<p>Проверяем QA-сеанс…</p>:<><button style={qaButton} onClick={()=>open('student')}>QA: личный кабинет</button>{' '}<button style={qaButton} onClick={()=>open('admin')}>QA: просмотр админки</button><p role="status">{message}</p></>}</main>;
   if(/^\/(?:pay(?:\/|$)|order-payment|payment\/result)/.test(path))return <main style={box}><h1>Оплата отключена в QA</h1><p>Для проверки разделов вернитесь в приложение.</p><a href="/">На главную</a></main>;
   const block=(e:MouseEvent)=>{
     const t=e.target as HTMLElement,a=t.closest('a'),b=t.closest('button,input[type=submit]');

@@ -5,6 +5,7 @@ from pathlib import Path
 from http.server import HTTPServer,BaseHTTPRequestHandler
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
+from copy_qa_native import native_magic_link
 from cleanup_qa_referrals import cleanup_sql
 ORIGIN='https://new.gorbova.by';PORT=8772
 
@@ -67,10 +68,10 @@ def main(args):
     st,found=auth('/admin/users/'+u['id'],admin=True)
     if st!=200 or not owned(found,u['email']):raise RuntimeError('handoff_owner_guard')
     st,link=auth('/admin/generate_link',{'type':'magiclink','email':u['email']},'POST',True)
-    if st!=200 or not owned(link.get('user',{}),u['email']):raise RuntimeError('link_generation_failed')
-    props=link.get('properties',{});hashed=props.get('hashed_token');typ=props.get('verification_type')
-    if not hashed or typ!='magiclink':raise RuntimeError('link_type_guard')
-    st,session=auth('/verify',{'token_hash':hashed,'type':typ},'POST')
+    if st!=200:raise RuntimeError('link_generation_failed')
+    linked_user,hashed=native_magic_link(link)
+    if not owned(linked_user,u['email']) or linked_user.get('id')!=u['id']:raise RuntimeError('link_owner_guard')
+    st,session=auth('/verify',{'token_hash':hashed,'type':'magiclink'},'POST')
     if st!=200 or not owned(session.get('user',{}),u['email']):raise RuntimeError('native_verification_failed')
     transfer={'type':'gorbova-copy-qa-session','session':{'access_token':session['access_token'],'refresh_token':session['refresh_token']}}
     # Tokens live only in this response/script and browser memory. No URL/DOM input.
@@ -107,9 +108,14 @@ def main(args):
     if not owned(user,u['email']):raise RuntimeError('cleanup_owner_guard')
     uid=str(uuid.UUID(user['id']));u['id']=uid;save();sql("DELETE FROM copy_preview.qa_users WHERE user_id="+lit(uid)+"::uuid")
     if u.get('admin_role_assigned'):sql("DELETE FROM public.user_roles_v2 WHERE user_id="+lit(uid)+"::uuid AND role_id IN (SELECT id FROM public.roles WHERE code='admin')")
+    profiles=sql("SELECT id::text FROM public.profiles WHERE user_id="+lit(uid)+"::uuid AND email="+lit(u['email']))
+    if len(profiles)!=1:raise RuntimeError('cleanup_profile_owner_guard')
+    u['profile_ids']=[str(uuid.UUID(x['id'])) for x in profiles];save()
     sql(cleanup_sql(uid,u['email'],state['nonce'],state['created_at']))
     st,_=auth('/admin/users/'+uid,{'should_soft_delete':False},'DELETE',True)
     if st not in (200,204):raise RuntimeError('native_delete_requires_readback')
+    for profile_id in u['profile_ids']:
+     sql("DELETE FROM public.profiles WHERE id="+lit(profile_id)+"::uuid AND email="+lit(u['email'])+" AND user_id IS NULL AND NOT EXISTS(SELECT 1 FROM auth.users WHERE id="+lit(uid)+"::uuid)")
     u['delete_verified']=True;u.pop('create_dispatching',None);save()
   after=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa,(SELECT count(*) FROM cron.job WHERE active) cron,(SELECT count(*) FROM net.http_request_queue) http,md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure)) fence")[0]
   afterkeys=mgmt('/api-keys');state['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in afterkeys);state['cleanup_readback']=after;state['cleanup_verified']=after==baseline and state['keys_unchanged_verified'] and not any(u.get('create_dispatching') for u in state['users']);state['state']='cleaned' if state['cleanup_verified'] else 'requires_review';save()
