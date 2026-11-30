@@ -1,3 +1,4 @@
+import { tokenRejectionDiagnostic } from "./token-diagnostic.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -20,6 +21,7 @@ type HosterCode =
   | "HOSTERBY_520"
   | "TIMEOUT"
   | "EDGE_CRASH"
+  | "TOKEN_REQUEST_REJECTED"
   | "KEYS_MISSING"
   | "NETWORK_ERROR";
 
@@ -115,7 +117,7 @@ async function getAccessToken(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    console.log(`[hosterby-api] Step1: POST /service/account/create/token (key_last4=${accessKey.slice(-4)})`);
+    console.log("[hosterby-api] Step1: POST /service/account/create/token");
     const resp = await fetch(url, {
       method: "POST",
       headers: {
@@ -131,14 +133,23 @@ async function getAccessToken(
     try {
       data = JSON.parse(text);
     } catch {
-      console.error("[hosterby-api] Step1: невалидный JSON:", text.slice(0, 200));
+      console.error("[hosterby-api] Step1: невалидный JSON");
       return { ok: false, error: "Невалидный JSON от /service/account/create/token", code: "HOSTERBY_520" };
     }
 
     const httpCode = (data as Record<string, unknown>)?.httpCode;
     const statusCode = (data as Record<string, unknown>)?.statusCode;
 
-    console.log(`[hosterby-api] Step1: http=${resp.status} httpCode=${httpCode} statusCode=${statusCode}`);
+    console.log(`[hosterby-api] Step1: http=${resp.status}`);
+
+    if (resp.status === 400 || httpCode === 400) {
+      console.warn("[hosterby-api] Step1: token request rejected", tokenRejectionDiagnostic(data));
+      return {
+        ok: false,
+        code: "TOKEN_REQUEST_REJECTED",
+        error: "hoster.by отклонил получение токена (400). Проверьте активность сервисного аккаунта, пару Access-Key/Secret-Key и право service_account_create_token. Причина не подтверждена; ключи не менялись.",
+      };
+    }
 
     if (resp.status === 401 || httpCode === 401) {
       return { ok: false, error: "Неверные ключи (Access-Key или Secret-Key)", code: "UNAUTHORIZED" };
@@ -162,10 +173,10 @@ async function getAccessToken(
       const payload = (data as Record<string, unknown>)?.payload as Record<string, unknown> | undefined;
       const accessToken = payload?.accessToken as string | undefined;
       if (!accessToken) {
-        console.error("[hosterby-api] Step1: accessToken отсутствует в payload:", JSON.stringify(payload));
+        console.error("[hosterby-api] Step1: accessToken отсутствует в payload");
         return { ok: false, error: "accessToken отсутствует в ответе", code: "HOSTERBY_520" };
       }
-      console.log(`[hosterby-api] Step1: OK, userId=${payload?.userId}, expires=${payload?.dateExpires}`);
+      console.log("[hosterby-api] Step1: OK");
       return {
         ok: true,
         accessToken,
@@ -179,7 +190,7 @@ async function getAccessToken(
       const payload = (data as Record<string, unknown>)?.payload as Record<string, unknown> | undefined;
       const accessToken = payload?.accessToken as string | undefined;
       if (accessToken) {
-        console.log(`[hosterby-api] Step1: OK (без httpCode), userId=${payload?.userId}`);
+        console.log("[hosterby-api] Step1: OK (без httpCode)");
         return {
           ok: true,
           accessToken,
