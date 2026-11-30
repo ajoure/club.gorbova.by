@@ -25,6 +25,7 @@ async function verifiedServerCredential(supplied: string): Promise<boolean> {
 // is reachable, including with a service credential, in the published QA mode.
 const qaReadFunctions = new Set(['public-product', 'generate-affirmation']);
 const serverReadFunctions = new Set(['public-product', 'generate-affirmation', 'mcp']);
+const configOnlyFunctions = new Set(['send-invoice', 'generate-cover', 'call-transcribe-summarize', 'voice-note-transcribe-summarize']);
 async function verifiedQaCredential(supplied: string): Promise<string | null> {
   const apikey = env('SUPABASE_ANON_KEY');
   if (!apikey || !supplied || supplied.length > 8192) return null;
@@ -52,13 +53,17 @@ export function guardCopyHandler(handler: (req: Request, ...rest: any[]) => Resp
   return async (req: Request, ...rest: any[]) => {
     if (env('SUPABASE_URL') !== COPY_URL) throw new Error('copy_preview_target_mismatch');
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (!serverReadFunctions.has(functionName) || (functionName === 'mcp' && req.method !== 'GET')) {
+    if ((!serverReadFunctions.has(functionName) && !configOnlyFunctions.has(functionName)) || (functionName === 'mcp' && req.method !== 'GET')) {
       return Response.json({ error: 'copy_qa_operation_disabled', message: 'Платежи, отправки и фоновые операции отключены в QA-копии.' }, { status: 403, headers: cors });
     }
     const supplied = req.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/)?.[1] ?? '';
-    if (await verifiedServerCredential(supplied)) return handler(req, ...rest);
-    const qaUid = qaReadFunctions.has(functionName) ? await verifiedQaCredential(supplied) : null;
-    if (!qaUid) return Response.json({ error: 'copy_preview_closed', message: 'Доступ разрешён только временным QA-аккаунтам.' }, { status: 403, headers: cors });
+    const server = await verifiedServerCredential(supplied);
+    const qaUid = !server && (qaReadFunctions.has(functionName) || configOnlyFunctions.has(functionName)) ? await verifiedQaCredential(supplied) : null;
+    if (!server && !qaUid) return Response.json({ error: 'copy_preview_closed', message: 'Доступ разрешён только временным QA-аккаунтам.' }, { status: 403, headers: cors });
+    // Keep an explicit 503 for pending OpenAI/Resend adapters, without reaching
+    // any original handler or sending anything if a key is configured later.
+    if (configOnlyFunctions.has(functionName)) return Response.json({error:'provider_not_configured',reason:'copy_qa_outbound_disabled',message:'Медиа и отправка почты отключены до настройки и отдельной приёмки провайдера.'},{status:503,headers:cors});
+    if (server) return handler(req, ...rest);
     if (functionName === 'public-product') {
       const requestedUid = new URL(req.url).searchParams.get('user_id');
       if (requestedUid && requestedUid !== qaUid) return Response.json({ error: 'copy_qa_foreign_user' }, { status: 403, headers: cors });

@@ -54,8 +54,10 @@ Deno.test('QA identity needs native user and current private lease; outbound pat
   lease=false;if((await h(req())).status!==403 || handled!==1)throw Error('removed_QA_allowed');
   lease=true;userOk=false;if((await h(req())).status!==403)throw Error('invalid_signature_allowed');
   userOk=true;const before=calls;if((await h(req(token('https://foreign.supabase.co/auth/v1')))).status!==403 || calls!==before)throw Error('foreign_issuer_probed');
+  const config=guardCopyHandler(()=>{throw Error('config_handler_called');},'send-invoice');
+  if((await config(req())).status!==503)throw Error('pending_provider_not_explicit');
   if((await h(req(token(),'?user_id=ffffffff-0000-4000-8000-000000000005'))).status!==403)throw Error('foreign_user_lookup_allowed');
-  for(const name of ['bepaid-create-token','telegram-admin-chat','send-invoice','sms-send','process-scheduled-broadcasts','__unbound__']){
+  for(const name of ['bepaid-create-token','telegram-admin-chat','sms-send','process-scheduled-broadcasts','__unbound__']){
    const n=calls;const denied=guardCopyHandler(()=>{throw Error('outbound_handler_called');},name);
    if((await denied(new Request(copyUrl,{headers:{authorization:'Bearer '+jwt()}}))).status!==403 || calls!==n)throw Error('outbound_reached_native_or_handler');
   }

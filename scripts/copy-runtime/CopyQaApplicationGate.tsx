@@ -22,6 +22,12 @@ export function CopyQaApplicationGate({children}:{children:ReactNode}) {
   },[]);
   useEffect(()=>{
     alive.current=true;void verify();
+    const notification=typeof Notification==='undefined'?null:Notification;
+    const previousPermission=notification?.requestPermission;
+    if(notification) notification.requestPermission=()=>Promise.resolve('denied');
+    const pushPrototype=typeof PushManager==='undefined'?null:PushManager.prototype;
+    const previousSubscribe=pushPrototype?.subscribe;
+    if(pushPrototype) pushPrototype.subscribe=()=>Promise.reject(new Error('copy_qa_push_disabled'));
     const previousPush=history.pushState.bind(history),previousReplace=history.replaceState.bind(history);
     const pathChanged=()=>setPath(location.pathname);
     history.pushState=(...args:Parameters<History['pushState']>)=>{previousPush(...args);pathChanged();};
@@ -46,7 +52,7 @@ export function CopyQaApplicationGate({children}:{children:ReactNode}) {
       else {setMessage('');await verify();}
     };
     window.addEventListener('message',receive);
-    return()=>{alive.current=false;clearInterval(timer);subscription.unsubscribe();window.removeEventListener('message',receive);window.open=previousOpen;history.pushState=previousPush;history.replaceState=previousReplace;window.removeEventListener('popstate',pathChanged);};
+    return()=>{alive.current=false;clearInterval(timer);subscription.unsubscribe();window.removeEventListener('message',receive);window.open=previousOpen;history.pushState=previousPush;history.replaceState=previousReplace;window.removeEventListener('popstate',pathChanged);if(notification&&previousPermission)notification.requestPermission=previousPermission;if(pushPrototype&&previousSubscribe)pushPrototype.subscribe=previousSubscribe;};
   },[verify]);
   const signOut=async()=>{setReady(false);await supabase.auth.signOut({scope:'local'});};
   const open=(kind:'student'|'admin')=>{
