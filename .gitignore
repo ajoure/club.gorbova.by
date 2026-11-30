@@ -29,3 +29,7 @@ playwright-auth-state*
 /supabase/.temp/
 test-results/
 playwright-report/
+
+# Local Python acceptance-tool caches
+__pycache__/
+*.pyc
