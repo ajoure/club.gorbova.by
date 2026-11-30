@@ -1,7 +1,8 @@
 name: Verify no legacy Supabase project_ref
 
 # Guard for Infrastructure Cleanup.
-# Single canonical Supabase project_ref = hdjgkjceownmmnrqqtuz.
+# Production Supabase project_ref = hdjgkjceownmmnrqqtuz.
+# The isolated migration deploy tool is permitted to pin the copy only.
 # Any reappearance of legacy ref ypwsuumurrtkxatoyqhk in the repo
 # (code, config, workflows, docs, migrations, scripts) is a hard fail.
 
@@ -21,7 +22,8 @@ jobs:
           set -euo pipefail
           LEGACY='ypwsuumurrtkxatoyqhk'
           # Allowed mentions: documentation/proof/plan/memory and this guard itself.
-          # Forbidden: code, configs, workflows (except this one), migrations, scripts, env.
+          # Copy-only deploy tooling is the sole additional exception; production
+          # code/config/migrations/env remain guarded. Exact path exclusion below.
           MATCHES=$(grep -RIn \
             --exclude-dir=.git \
             --exclude-dir=node_modules \
@@ -34,7 +36,7 @@ jobs:
             --exclude='*.md' \
             --exclude='verify-no-legacy-ref.yml' \
             --exclude-dir=copy-private-storage-bridge \
-            -- "$LEGACY" . || true)
+            -- "$LEGACY" . | grep -vE '^\./scripts/deploy_copy_functions\.py:' || true)
           if [ -n "$MATCHES" ]; then
             echo "::error::Legacy Supabase project_ref '$LEGACY' detected in code/config. Canonical ref is 'hdjgkjceownmmnrqqtuz'."
             echo "$MATCHES"
@@ -51,3 +53,7 @@ jobs:
             exit 1
           fi
           echo "OK: canonical project_id pinned."
+
+      - name: Verify copy deployment target isolation
+        run: |
+          python3 -m unittest discover -s scripts/tests -p test_deploy_copy_functions.py
