@@ -50,6 +50,41 @@ def manifest(root, revision):
         {'name': name, 'verify_jwt': latest.get(name, False)} for name in names]}
 
 
+def bind_copy_source(scratch):
+    # Keep the source production binding untouched. Each copy artifact gets
+    # exactly the same strict check bound to the only permitted copy ref.
+    bindings = {
+        'mcp': f'var projectRef = "{SOURCE}";',
+        'system-health-full-check': f'const expectedProjectRef = "{SOURCE}";',
+    }
+    for name, declaration in bindings.items():
+        path = scratch / f'supabase/functions/{name}/index.ts'
+        content = path.read_text()
+        if content.count(declaration) != 1:
+            raise RuntimeError(f'STOP unexpected frozen project binding: {name}')
+        path.write_text(content.replace(declaration, declaration.replace(SOURCE, TARGET)))
+        if SOURCE in path.read_text():
+            raise RuntimeError(f'STOP source ref remains in copy binding: {name}')
+
+
+def deployment_batches(items, size):
+    if not 1 <= size <= 25:
+        raise ValueError('batch size must be between 1 and 25')
+    groups = [[f for f in items if f['verify_jwt'] is jwt and f['name'] != 'training-copy-move']
+              for jwt in (False, True)]
+    groups.append([f for f in items if f['name'] == 'training-copy-move'])
+    return [group[i:i + size] for group in groups for i in range(0, len(group), size)]
+
+
+def deploy_command(batch):
+    cmd = ['functions', 'deploy', *[f['name'] for f in batch], '--project-ref', TARGET, '--use-api', '--jobs', '4']
+    if not batch[0]['verify_jwt']:
+        cmd.append('--no-verify-jwt')
+    if batch[0]['name'] == 'training-copy-move':
+        cmd += ['--import-map', 'supabase/functions/deno.json']
+    return cmd
+
+
 def safe_cli(args, cwd):
     # Raw CLI output can contain credentials or signed upload URLs. Keep it in
     # memory only; the durable log contains names, exit codes and digests.
@@ -65,6 +100,8 @@ def main():
     parser.add_argument('--expected-functions', type=int, default=375)
     parser.add_argument('--expected-jwt', type=int, default=35)
     parser.add_argument('--artifacts', type=Path, default=Path(DEFAULT_ARTIFACTS))
+    parser.add_argument('--batch-size', type=int, default=1, choices=range(1, 26))
+    parser.add_argument('--only', action='append', help='Deploy only named entries from the verified full manifest')
     parser.add_argument('--execute', action='store_true')
     args = parser.parse_args()
     root = Path(git(Path(__file__).resolve().parent, 'rev-parse', '--show-toplevel').strip())
@@ -79,6 +116,9 @@ def main():
     run.mkdir(mode=0o700)
     (run / 'manifest.json').write_text(json.dumps(plan, indent=2) + '\n')
     print(f'PLAN sha={plan["sha"]} functions={count} jwt={jwt_count} artifacts={run}', flush=True)
+    selected = [f for f in plan['functions'] if not args.only or f['name'] in args.only]
+    if args.only and set(args.only) != {f['name'] for f in selected}:
+        raise SystemExit('STOP selected function absent from manifest')
     if not args.execute:
         return
     if git(root, 'status', '--porcelain', '--untracked-files=no').strip():
@@ -100,28 +140,19 @@ def main():
             cfg = f'project_id = "{TARGET}"\n\n' + '\n'.join(
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
-            mcp = scratch / 'supabase/functions/mcp/index.ts'
-            content = mcp.read_text()
-            if content.count(f'var projectRef = "{SOURCE}";') != 1:
-                raise RuntimeError('STOP unexpected mcp projectRef source')
-            mcp.write_text(content.replace(f'var projectRef = "{SOURCE}";', f'var projectRef = "{TARGET}";'))
-            if SOURCE in mcp.read_text():
-                raise RuntimeError('STOP source ref remains in mcp')
-            for item in plan['functions']:
-                cmd = ['functions', 'deploy', item['name'], '--project-ref', TARGET, '--use-api']
-                if not item['verify_jwt']:
-                    cmd.append('--no-verify-jwt')
-                if item['name'] == 'training-copy-move':
-                    cmd += ['--import-map', 'supabase/functions/deno.json']
-                proc, digest = safe_cli(cmd, scratch)
-                record = {'name': item['name'], 'exit_code': proc.returncode, 'output_sha256': digest}
+            bind_copy_source(scratch)
+            for batch in deployment_batches(selected, args.batch_size):
+                names = [item['name'] for item in batch]
+                proc, digest = safe_cli(deploy_command(batch), scratch)
+                record = {'names': names, 'exit_code': proc.returncode, 'output_sha256': digest}
                 with (run / 'deploy.jsonl').open('a') as log:
                     log.write(json.dumps(record) + '\n')
                 if proc.returncode:
                     summary['failed'] = record
-                    raise RuntimeError(f'STOP deploy failed: {item["name"]}; inspect target before retry')
-                summary['deployed'].append(item['name'])
-                print(f'DEPLOY {len(summary["deployed"])}/{count} {item["name"]} PASS', flush=True)
+                    raise RuntimeError('STOP batch failed; inspect every named target before retry')
+                for name in names:
+                    summary['deployed'].append(name)
+                    print(f'DEPLOY {len(summary["deployed"])}/{len(selected)} {name} PASS', flush=True)
             proc, digest = safe_cli(['functions', 'list', '--project-ref', TARGET, '--output', 'json'], scratch)
             if proc.returncode:
                 raise RuntimeError('STOP configuration readback failed')
@@ -136,7 +167,7 @@ def main():
     finally:
         (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
         lock.unlink()
-    print(f'PASS deployed={count} errors=0 readback=PASS', flush=True)
+    print(f'PASS deployed={len(selected)} errors=0 readback=PASS', flush=True)
 
 
 if __name__ == '__main__':
