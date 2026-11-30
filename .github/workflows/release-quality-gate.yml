@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_safe_production_smoke:
+        description: 'Run the production test order only with separate authorization'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -323,7 +328,7 @@ jobs:
 
   safe-production-smoke:
     name: Opt-in test-only checkout smoke
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_safe_production_smoke == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
