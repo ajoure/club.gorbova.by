@@ -102,7 +102,7 @@ BEGIN
       SELECT entry FROM jsonb_array_elements(CASE
         WHEN jsonb_typeof(_meta->'equivalent_rule_lineage_history') = 'array'
         THEN _meta->'equivalent_rule_lineage_history' ELSE '[]'::jsonb END) entry
-    ) lineage JOIN public.access_rules r ON r.id::text = lineage.meta->>'source_rule_id' 
+    ) lineage JOIN public.access_rules r ON r.id::text = lineage.meta->>'source_rule_id'
     WHERE _meta->>'source_rule_id' IN ('1b497fba-031a-4318-8d9f-2530f1bac116','f59d7b39-7c3b-4c6d-b327-0bc8b8db5e2c','6edb71b4-cf23-4908-a589-d73829711a1d')
       AND r.id IN ('1b497fba-031a-4318-8d9f-2530f1bac116','f59d7b39-7c3b-4c6d-b327-0bc8b8db5e2c','6edb71b4-cf23-4908-a589-d73829711a1d')
       AND r.is_active AND r.grant_target_type = 'product_access' AND r.duration_days IS NULL
