@@ -706,6 +706,10 @@ export async function syncSecondaryProductAccessForUser(
         const meta = (ent.meta && typeof ent.meta === 'object' && !Array.isArray(ent.meta))
           ? ent.meta as Record<string, any>
           : {};
+        if (protectedEntitlement(meta, ent.status)) {
+          action.outcome = 'conflict_manual'; action.reason = 'protected_status_or_manual_restriction';
+          out.push(action); await writeSkipLedger(supabase, ctx, action, 'duplicate_skip'); continue;
+        }
         const safeLineage = isSafeLineage(meta, rule.id);
         if (!safeLineage.isSafe && safeLineage.reason === 'different_rule') {
           // A closed family is not sufficient: re-read BOTH rules and the exact
@@ -783,6 +787,12 @@ export async function syncSecondaryProductAccessForUser(
           continue;
         }
 
+        // NULL is infinity for active rights. A later replay of a verified
+        // transition must not replace an unlimited right with a finite window.
+        if (ent.status === 'active' && ent.expires_at === null) {
+          action.outcome = 'already_satisfied'; action.planned_expires_at = null;
+          out.push(action); continue;
+        }
         const currentMs = ent.expires_at ? new Date(ent.expires_at).getTime() : null;
         const plannedMs = planned ? new Date(planned).getTime() : null;
 

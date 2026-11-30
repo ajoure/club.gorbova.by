@@ -46,7 +46,7 @@ function fixture({ status = 'active', expires = '2027-05-28T12:00:00.000Z' as st
       update(row: any) { mode = 'write'; payload = row; return q; },
       insert(row: any) { ledger.push(row); return q; }, single() { return Promise.resolve({ data: { id: 'ledger' }, error: null }); },
       maybeSingle() { return Promise.resolve({ data: rows[0], error: null }); },
-      then(resolve: any) { if (mode === 'write') { if (cas) writes.push(payload); return resolve({ data: cas ? [{ id: 'ent' }] : [], error: null }); }
+      then(resolve: any) { if (mode === 'write') { if (cas) { writes.push(payload); Object.assign(existing, payload); } return resolve({ data: cas ? [{ id: 'ent' }] : [], error: null }); }
         return resolve({ data: rows, error: null }); } };
     return q;
   } };
@@ -98,4 +98,26 @@ Deno.test('successive transitions retain every previously confirmed source', asy
   const actions = await db.run(); assertEquals(actions.some(x => x.outcome === 'transitioned'), true);
   assertEquals(db.writes[0].meta.equivalent_rule_lineage_history.length, 2);
   assertEquals(db.writes[0].meta.equivalent_rule_lineage_history[0], previous);
+});
+
+Deno.test('replaying an unlimited transitioned right never converts infinity to a finite end', async () => {
+  const db = fixture({ expires: null }); await db.run();
+  const again = await db.run();
+  assertEquals(db.writes.length,1); assertEquals(db.existing.expires_at,null);
+  assertEquals(again.some(x => x.outcome === 'transitioned'),false);
+});
+Deno.test('replaying a longer transitioned right cannot shorten its window', async () => {
+  const db = fixture({ expires: '2199-01-01T00:00:00.000Z' }); await db.run(); await db.run();
+  assertEquals(db.writes.length,1); assertEquals(db.existing.expires_at,'2199-01-01T00:00:00.000Z');
+});
+Deno.test('an expired equivalent right reactivates only with the verified current source', async () => {
+  const db = fixture({ status: 'expired', expires: '2020-01-01T00:00:00.000Z' });
+  const result = await db.run(); assertEquals(result.some(x => x.outcome === 'transitioned'),true);
+  assertEquals(db.existing.status,'active'); assertEquals(db.existing.expires_at,end);
+});
+for (const extra of [{manual_override:true},{access_restrictions:['only one lesson']}]) Deno.test(`same-rule replay preserves manual restriction ${JSON.stringify(extra)}`, async () => {
+  const db = fixture({meta:{source_rule_id:RULE_FAMILIES[0][1],...extra}}); await db.run(); assertEquals(db.writes,[]);
+});
+Deno.test('same-rule replay cannot reactivate an explicitly revoked right', async () => {
+  const db=fixture({status:'revoked',meta:{source_rule_id:RULE_FAMILIES[0][1]}});await db.run();assertEquals(db.writes,[]);
 });
