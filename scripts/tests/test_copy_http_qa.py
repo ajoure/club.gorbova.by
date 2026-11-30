@@ -15,3 +15,17 @@ class UncertainNativeActions(unittest.TestCase):
   self.assertTrue(qa.unresolved([{'create_dispatching':True}]))
   self.assertTrue(qa.unresolved([{'delete_dispatching':True}]))
   self.assertFalse(qa.unresolved([{'delete_verified':True}]))
+
+class ReferralCleanupGuard(unittest.TestCase):
+ def test_real_or_other_run_address_is_rejected(self):
+  from cleanup_qa_referrals import cleanup_sql
+  nonce='a'*32
+  for email in ['real@example.com','copy-http-qa-'+('b'*32)+'-1@example.invalid']:
+   with self.assertRaises(ValueError):cleanup_sql('00000000-0000-4000-8000-000000000001',email,nonce,1)
+ def test_reserved_identity_is_scoped_and_keeps_business_guards(self):
+  from cleanup_qa_referrals import cleanup_sql
+  nonce='a'*32
+  sql=cleanup_sql('00000000-0000-4000-8000-000000000001','copy-http-qa-'+nonce+'-1@example.invalid',nonce,1)
+  self.assertIn('qa_cleanup_business_dependency',sql)
+  self.assertIn('qa_cleanup_link_dependency',sql)
+  self.assertNotIn('DISABLE',sql)

@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from cleanup_qa_referrals import cleanup_sql
 HOOK='pg-functions://postgres/public/copy_preview_access_token_hook'
 def literal(value):return "'"+str(value).replace("'","''")+"'"
 def owned(user,nonce,email):
@@ -65,6 +67,7 @@ def run(a):
     status,found=auth('/admin/users/'+uid,admin=True)
     if status==200:
      if not owned(found,result['nonce'],item['email']):raise RuntimeError('native_cleanup_owner_guard')
+     sql(cleanup_sql(uid,item['email'],result['nonce'],result['created_at']))
      item['delete_dispatching']=True;save()
      status,_=auth('/admin/users/'+uid,{'should_soft_delete':False},'DELETE',admin=True)
      if status not in (200,204):raise RuntimeError('native_delete_requires_readback')
@@ -76,6 +79,8 @@ def run(a):
   after=mgmt('/config/auth');after_keys=mgmt('/api-keys')
   result['cleanup_readback']=final;result['email_closed_verified']=after.get('external_email_enabled') is False
   result['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in after_keys)
+  if result.get('cleanup_error'):
+   result.setdefault('cleanup_history',[]).append(result.pop('cleanup_error'))
   result['cleanup_verified']=final==result['baseline'] and result['email_closed_verified'] and result['keys_unchanged_verified'] and not unresolved(result['users']);save()
  try:
   if not a.cleanup_only:
