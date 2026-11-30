@@ -76,7 +76,7 @@ def run(a):
   result['cleanup_verified']=final==result['baseline'] and result['email_closed_verified'] and result['keys_unchanged_verified'];save()
  try:
   if not a.cleanup_only:
-   passwords={};tokens={}
+   passwords={};tokens={};refreshes={}
    for n in (1,2):
     email='copy-http-qa-'+result['nonce']+'-'+str(n)+'@example.invalid';password=os.urandom(24).hex();passwords[email]=password
     if sql("SELECT count(*) n FROM public.profiles WHERE email="+literal(email))[0]['n']:raise RuntimeError('synthetic_email_collision')
@@ -94,7 +94,7 @@ def run(a):
    for item in result['users']:
     status,session=auth('/token?grant_type=password',{'email':item['email'],'password':passwords[item['email']]},'POST')
     if status!=200 or session.get('user',{}).get('id')!=item['id'] or not session.get('access_token'):raise RuntimeError('native_qa_login_failed')
-    tokens[item['id']]=session['access_token'];result['checks']['login_'+str(len(tokens))]=True;save()
+    tokens[item['id']]=session['access_token'];refreshes[item['id']]=session.get('refresh_token');result['checks']['login_'+str(len(tokens))]=True;save()
    first,second=result['users'];token=tokens[first['id']]
    status,body=auth('/user',token=token);result['checks']['native_get_user']=status==200 and body.get('id')==first['id']
    status,body=rest('profiles','?select=user_id&user_id=eq.'+first['id'],token);result['checks']['own_profile']=status==200 and len(body)==1 and body[0]['user_id']==first['id']
@@ -105,7 +105,9 @@ def run(a):
    save()
    if not all(result['checks'].values()):raise RuntimeError('http_rls_assertion_failed')
    sql("DELETE FROM copy_preview.qa_users WHERE user_id="+literal(first['id'])+"::uuid")
-   status,_=rest('profiles','?select=id&limit=0',token);result['checks']['removed_qa_immediately_denied']=status==403;save()
+   status,_=rest('profiles','?select=id&limit=0',token);result['checks']['removed_qa_immediately_denied']=status==403
+   status,refresh=auth('/token?grant_type=refresh_token',{'refresh_token':refreshes[first['id']]},'POST')
+   result['checks']['removed_qa_refresh_denied']=status==403 and not refresh.get('access_token');save()
  except Exception:
   result['test_error']='native_qa_or_rls_failed_details_suppressed';save()
  finally:
