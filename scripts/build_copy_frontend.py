@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Build an unpublished copy with fixed host bindings, never edit the checkout."""
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+from deploy_copy_functions import TARGET,SOURCE
+
+COPY_HOST='new.gorbova.by'
+COPY_ORIGIN='https://'+COPY_HOST
+TEXT_TYPES={'.html','.js','.css','.json','.map','.svg','.txt','.xml'}
+
+
+def bind_frontend(root):
+    bindings={
+        'src/components/layout/DomainRouter.tsx': ('hostname === "gorbova.by" ||', f'hostname === "gorbova.by" || hostname === "{COPY_HOST}" ||'),
+        'src/pages/SitePageBySlug.tsx': ('hostname === "gorbova.by" ||', f'hostname === "gorbova.by" || hostname === "{COPY_HOST}" ||'),
+        'src/utils/buildPublicPaymentUrl.ts': ('export const CANONICAL_PUBLIC_HOST = "https://gorbova.by";',f'export const CANONICAL_PUBLIC_HOST = "{COPY_ORIGIN}";'),
+    }
+    for name,(old,new) in bindings.items():
+        path=root/name;text=path.read_text()
+        if text.count(old)!=1 or new in text:raise RuntimeError('copy_frontend_binding_drift')
+        path.write_text(text.replace(old,new))
+
+
+def git(root,*args):
+    return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--project-ref',required=True,choices=[TARGET])
+    parser.add_argument('--revision',required=True)
+    parser.add_argument('--artifacts',type=Path,default=Path('/Users/fs/CodexWorkspace/Artifacts/gorbova-supabase-migration-plan-2026-11-09'))
+    args=parser.parse_args()
+    root=Path(git(Path(__file__).resolve().parent,'rev-parse','--show-toplevel'))
+    sha=git(root,'rev-parse','--verify',args.revision+'^{commit}')
+    script_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    stage=Path('/Users/fs/CodexWorkspace/Temp')/f'gorbova-copy-front-{sha[:9]}-{stamp}'
+    stage.mkdir(mode=0o700)
+    paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase']
+    present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p in present]
+    archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
+    bind_frontend(stage)
+    p=subprocess.run(['supabase','projects','api-keys','--project-ref',TARGET,'-o','json'],capture_output=True,text=True)
+    if p.returncode:raise RuntimeError('copy_key_lookup_failed')
+    keys=json.loads(p.stdout);anon=next(x['api_key'] for x in keys if x.get('name')=='anon')
+    private=[x['api_key'] for x in keys if x.get('name')!='anon' and x.get('api_key')]
+    env={**os.environ,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
+    for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['npx','vite','build']]:
+        p=subprocess.run(cmd,cwd=stage,env=env,capture_output=True,text=True)
+        if p.returncode:raise RuntimeError('copy_build_failed_'+cmd[0])
+    dist=stage/'dist';source_mentions=0
+    for path in dist.rglob('*'):
+        if not path.is_file():continue
+        data=path.read_bytes()
+        if SOURCE.encode() in data:
+            if path.suffix not in TEXT_TYPES:raise RuntimeError('unexpected_source_ref_in_binary')
+            path.write_bytes(data.replace(SOURCE.encode(),TARGET.encode()))
+        data=path.read_bytes()
+        source_mentions+=data.count(SOURCE.encode())
+        if any(value.encode() in data for value in private):raise RuntimeError('private_key_in_build')
+        if path.suffix in TEXT_TYPES:
+            for match in re.findall(rb'eyJ[A-Za-z0-9_-]+[.]eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+',data):
+                part=match.split(b'.')[1]
+                try:payload=json.loads(base64.urlsafe_b64decode(part+b'='*((4-len(part)%4)%4)))
+                except Exception:continue
+                if payload.get('role') in ('service_role','authenticated'):raise RuntimeError('private_jwt_in_build')
+                if payload.get('role')=='anon' and payload.get('ref')!=TARGET:raise RuntimeError('foreign_anon_in_build')
+    if source_mentions:raise RuntimeError('source_ref_in_build')
+    index=dist/'index.html';text=index.read_text().replace('<head>','<head>\n<meta name="robots" content="noindex, nofollow" />',1);index.write_text(text)
+    (dist/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
+    (dist/'404.html').write_bytes(index.read_bytes());(dist/'.nojekyll').write_text('');(dist/'CNAME').write_text(COPY_HOST+'\n')
+    result={'source_sha':sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'published':False}
+    (dist/'copy-version.json').write_text(json.dumps(result)+'\n')
+    args.artifacts.mkdir(parents=True,exist_ok=True)
+    (args.artifacts/f'copy-frontend-bound-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
+    print(json.dumps(result))
+
+if __name__=='__main__':
+    try:main()
+    except Exception as error:
+        print(json.dumps({'stage':'STOP','error_type':type(error).__name__,'reason':str(error) if type(error) is RuntimeError else 'details_suppressed'}));raise SystemExit(1)
