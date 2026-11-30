@@ -2,6 +2,8 @@
 BEGIN;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='60s';
+-- Target is injected by the ref-guarded client, never inferred from a linked project.
+SET LOCAL copy.acceptance_target='__COPY_ACCEPTANCE_TARGET__';
 DO $$ BEGIN
  IF (SELECT md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure))) IS DISTINCT FROM 'f6eb57a1c928ccaffa3e686d8b8ef1a2'
  OR (SELECT count(*) FROM auth.users)<>513 OR (SELECT count(*) FROM storage.objects)<>3526
@@ -64,7 +66,9 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 DO $$ BEGIN
- IF (SELECT count(*) FROM auth.users)<>515 OR EXISTS(SELECT 1 FROM net.http_request_queue)
+ IF (SELECT count(*) FROM auth.users)<>515
+ OR (SELECT count(*) FROM net.http_request_queue)<>1
+ OR EXISTS(SELECT 1 FROM net.http_request_queue WHERE url NOT LIKE ('https://'||current_setting('copy.acceptance_target')||'.supabase.co/%'))
  THEN RAISE EXCEPTION 'copy_rls_fixture_or_effect_count_failed';END IF;
 END $$;
 ROLLBACK;
