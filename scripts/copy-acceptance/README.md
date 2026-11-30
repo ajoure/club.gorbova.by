@@ -1,0 +1,7 @@
+# Синтетическая приёмка Auth/RLS копии
+
+`auth-rls-rollback.sql` выполняется только в ypwsuumurrtkxatoyqhk с frozen copy-fence/counter guard. Он создаёт две незакоммиченные `.invalid` identities без паролей и JWT, проверяет реальные policies PostgreSQL через `SET LOCAL ROLE` и стандартный request-claims context, затем обязательно ROLLBACK. Настройки ролей/политик/триггеров не ослабляются. Это не impersonation реального клиента и не HTTP-login.
+
+Покрытие: собственный профиль read/update, чужой профиль hidden/update0; собственный/чужой support ticket; скрытое internal сообщение; собственная запись/запрет чужой записи; запрет self-admin; анонимное чтение0. Фикстуры имеют явные номера, мост Telegram выключен по default, HTTP queue должна быть пустой. Потенциальные gaps вызывают exception/rollback, не исправляются grant/disable trigger.
+
+Перед запуском прочитать текущие trigger definitions и проверить отсутствие синхронных внешних вызовов. После запуска независимо подтвердить users513, fixtures0, Storage3526, cron0/http0. Автоинкрементные технические sequence могут иметь пропуски после rollback; бизнес-записи не сохраняются. Положительный пользовательский HTTP Auth и UI-приёмка требуют отдельно разрешённого QA-доступа; отрицательные native login/signup проверяются после read-back закрытых настроек и только `.invalid` адресом. Реальные пользователи/адреса/перенесённые tokens не используются.
