@@ -79,7 +79,7 @@ def run(a):
    passwords={};tokens={};refreshes={}
    for n in (1,2):
     email='copy-http-qa-'+result['nonce']+'-'+str(n)+'@example.invalid';password=os.urandom(24).hex();passwords[email]=password
-    if sql("SELECT count(*) n FROM public.profiles WHERE email="+literal(email))[0]['n']:raise RuntimeError('synthetic_email_collision')
+    if sql("SELECT count(*) n FROM public.profiles WHERE lower(trim(email))="+literal(email))[0]['n']:raise RuntimeError('synthetic_email_collision')
     item={'email':email,'create_dispatching':True};result['users'].append(item);save()
     status,user=auth('/admin/users',{'email':email,'password':password,'email_confirm':True,'app_metadata':{'copy_qa_run':result['nonce']},'user_metadata':{'full_name':'Synthetic Copy QA '+str(n)}},'POST',admin=True)
     if status not in (200,201) or not owned(user,result['nonce'],email):raise RuntimeError('native_create_requires_readback')
@@ -101,6 +101,7 @@ def run(a):
    status,body=rest('profiles','?select=user_id&user_id=eq.'+second['id'],token);result['checks']['foreign_profile_hidden']=status==200 and body==[]
    status,body=rest('profiles','?user_id=eq.'+first['id']+'&select=user_id',token,{'full_name':'Synthetic QA Self Update'},'PATCH');result['checks']['self_update']=status==200 and len(body)==1
    status,body=rest('profiles','?user_id=eq.'+second['id']+'&select=user_id',token,{'full_name':'Must Never Change'},'PATCH');result['checks']['foreign_update_zero']=status==200 and body==[]
+   status,body=rest('profiles','?select=full_name&user_id=eq.'+second['id'],tokens[second['id']]);result['checks']['other_profile_unchanged']=status==200 and len(body)==1 and body[0]['full_name']=='Synthetic Copy QA 2'
    status,_=rest('user_roles','',token,{'user_id':first['id'],'role':'admin'},'POST');result['checks']['self_admin_denied']=status==403
    save()
    if not all(result['checks'].values()):raise RuntimeError('http_rls_assertion_failed')
