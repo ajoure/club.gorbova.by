@@ -50,6 +50,23 @@ def manifest(root, revision):
         {'name': name, 'verify_jwt': latest.get(name, False)} for name in names]}
 
 
+def bind_copy_source(scratch):
+    # Keep the source production binding untouched. Each copy artifact gets
+    # exactly the same strict check bound to the only permitted copy ref.
+    bindings = {
+        'mcp': f'var projectRef = "{SOURCE}";',
+        'system-health-full-check': f'const expectedProjectRef = "{SOURCE}";',
+    }
+    for name, declaration in bindings.items():
+        path = scratch / f'supabase/functions/{name}/index.ts'
+        content = path.read_text()
+        if content.count(declaration) != 1:
+            raise RuntimeError(f'STOP unexpected frozen project binding: {name}')
+        path.write_text(content.replace(declaration, declaration.replace(SOURCE, TARGET)))
+        if SOURCE in path.read_text():
+            raise RuntimeError(f'STOP source ref remains in copy binding: {name}')
+
+
 def safe_cli(args, cwd):
     # Raw CLI output can contain credentials or signed upload URLs. Keep it in
     # memory only; the durable log contains names, exit codes and digests.
@@ -65,6 +82,7 @@ def main():
     parser.add_argument('--expected-functions', type=int, default=375)
     parser.add_argument('--expected-jwt', type=int, default=35)
     parser.add_argument('--artifacts', type=Path, default=Path(DEFAULT_ARTIFACTS))
+    parser.add_argument('--only', action='append', help='Deploy only named entries from the verified full manifest')
     parser.add_argument('--execute', action='store_true')
     args = parser.parse_args()
     root = Path(git(Path(__file__).resolve().parent, 'rev-parse', '--show-toplevel').strip())
@@ -79,6 +97,9 @@ def main():
     run.mkdir(mode=0o700)
     (run / 'manifest.json').write_text(json.dumps(plan, indent=2) + '\n')
     print(f'PLAN sha={plan["sha"]} functions={count} jwt={jwt_count} artifacts={run}', flush=True)
+    selected = [f for f in plan['functions'] if not args.only or f['name'] in args.only]
+    if args.only and set(args.only) != {f['name'] for f in selected}:
+        raise SystemExit('STOP selected function absent from manifest')
     if not args.execute:
         return
     if git(root, 'status', '--porcelain', '--untracked-files=no').strip():
@@ -100,14 +121,8 @@ def main():
             cfg = f'project_id = "{TARGET}"\n\n' + '\n'.join(
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
-            mcp = scratch / 'supabase/functions/mcp/index.ts'
-            content = mcp.read_text()
-            if content.count(f'var projectRef = "{SOURCE}";') != 1:
-                raise RuntimeError('STOP unexpected mcp projectRef source')
-            mcp.write_text(content.replace(f'var projectRef = "{SOURCE}";', f'var projectRef = "{TARGET}";'))
-            if SOURCE in mcp.read_text():
-                raise RuntimeError('STOP source ref remains in mcp')
-            for item in plan['functions']:
+            bind_copy_source(scratch)
+            for item in selected:
                 cmd = ['functions', 'deploy', item['name'], '--project-ref', TARGET, '--use-api']
                 if not item['verify_jwt']:
                     cmd.append('--no-verify-jwt')
@@ -121,7 +136,7 @@ def main():
                     summary['failed'] = record
                     raise RuntimeError(f'STOP deploy failed: {item["name"]}; inspect target before retry')
                 summary['deployed'].append(item['name'])
-                print(f'DEPLOY {len(summary["deployed"])}/{count} {item["name"]} PASS', flush=True)
+                print(f'DEPLOY {len(summary["deployed"])}/{len(selected)} {item["name"]} PASS', flush=True)
             proc, digest = safe_cli(['functions', 'list', '--project-ref', TARGET, '--output', 'json'], scratch)
             if proc.returncode:
                 raise RuntimeError('STOP configuration readback failed')
@@ -136,7 +151,7 @@ def main():
     finally:
         (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
         lock.unlink()
-    print(f'PASS deployed={count} errors=0 readback=PASS', flush=True)
+    print(f'PASS deployed={len(selected)} errors=0 readback=PASS', flush=True)
 
 
 if __name__ == '__main__':
