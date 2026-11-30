@@ -19,13 +19,14 @@ BEGIN
  INSERT INTO auth.users VALUES(u);INSERT INTO public.profiles VALUES(p,u);
  INSERT INTO public.training_lessons VALUES(l,par,m,true,true),(sib,par,m,true,true);
  INSERT INTO public.orders_v2(id,user_id,profile_id,product_id,tariff_id,status,meta,final_price,currency) VALUES(co,u,p,club,t,'paid','{}',250,'BYN');
+ INSERT INTO public.orders_v2(id,user_id,profile_id,product_id,tariff_id,status,meta,final_price,currency) VALUES('00000000-0000-0000-0000-000000005040',u,p,club,t,'paid','{}',750,'BYN');
  INSERT INTO public.subscriptions_v2(id,user_id,profile_id,product_id,tariff_id,status,access_start_at,access_end_at,order_id) VALUES
- (h,u,p,club,t,'superseded',now()-interval '4 months',now()-interval '10 days',NULL),
+ (h,u,p,club,t,'superseded',now()-interval '4 months',now()-interval '10 days','00000000-0000-0000-0000-000000005040'),
  (s,u,p,club,t,'active',now()-interval '10 days',cap,co);
  INSERT INTO public.payments_v2(id,profile_id,user_id,order_id,status,currency,amount,refunded_amount,is_deleted,transaction_type,paid_at,reference_payment_id) VALUES
  (hp,p,u,NULL,'succeeded','BYN',800,0,false,'payment',now()-interval '4 months',NULL),
  (cp,p,u,co,'succeeded','BYN',250,0,false,'Платеж',now()-interval '10 days',NULL),
- (ref,p,u,NULL,'succeeded','BYN',50,0,false,'Возврат средств',now()-interval '4 months',hp);
+ (ref,p,u,'00000000-0000-0000-0000-000000005040','succeeded','BYN',50,0,false,'Возврат средств',now()-interval '4 months',NULL);
  -- Represent the four already recorded legacy corrections at their original period.
  FOR i IN 0..3 LOOP
  key_i:=('00000000-0000-0000-0000-'||lpad((5010+i)::text,12,'0'))::uuid;
@@ -103,7 +104,7 @@ BEGIN
  pr:=public.preview_club_paid_credit_transfer(k,s,cp,cap);
  IF (pr->>'eligible')::boolean THEN RAISE EXCEPTION 'fresh preview ignored net credit';END IF;
  RAISE EXCEPTION 'rollback_test_mutation';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'rollback_test_mutation' THEN RAISE;END IF;END;
- PERFORM pg_temp.transfer_check(true,'fresh preview counts separate refund against historical credit');
+ PERFORM pg_temp.transfer_check(true,'fresh preview counts legacy unlinked refund on historical Club order');
  -- A new separate reversal is detected even when refunded_amount is unchanged.
  BEGIN
  INSERT INTO public.payments_v2(id,profile_id,user_id,status,amount,reference_payment_id) VALUES('00000000-0000-0000-0000-000000005030',p,u,'succeeded',1,cp);

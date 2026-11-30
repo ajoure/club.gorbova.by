@@ -103,7 +103,8 @@ No customer identifiers or production invocation are embedded in the migration.
 
 The controlled preview/writer requires an expired original period marked
 `superseded`, the original exact audit, a historical payment sufficient for the
-credit after separately referenced reversals, and a different, fully paid active
+credit after separately referenced reversals and legacy refunds on either the
+original Club order or consultation order, and a different, fully paid active
 Club subscription of the same tariff. It records the owner evidence, operator,
 original claim, historical financial snapshot (including separate reversals),
 current financial snapshot and compare-and-set fingerprint. Only selected

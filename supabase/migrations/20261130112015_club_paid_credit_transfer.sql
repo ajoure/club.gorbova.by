@@ -24,13 +24,20 @@ CREATE TABLE private.club_paid_credit_transfers (
 ALTER TABLE private.club_paid_credit_transfers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.club_paid_credit_transfers FROM PUBLIC,anon,authenticated,service_role;
 
+-- Cover explicit refund references AND legacy reversals on the credit's Club or consultation order.
+CREATE FUNCTION private.club_credit_reversals(pay uuid,sub uuid)
+RETURNS SETOF public.payments_v2 LANGUAGE sql STABLE SET search_path='' AS $$
+ SELECT p.* FROM public.payments_v2 p WHERE p.reference_payment_id=pay
+ OR (p.order_id IN(SELECT q.order_id FROM public.payments_v2 q WHERE q.id=pay UNION SELECT s.order_id FROM public.subscriptions_v2 s WHERE s.id=sub)
+ AND lower(btrim(p.transaction_type)) IN('refund','возврат','возврат средств','chargeback','чарджбэк'))
+$$;
 -- Include separate refunds and the original audit, not just refunded_amount.
 CREATE FUNCTION private.club_credit_history(c private.club_paid_lesson_corrections)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $$
  SELECT jsonb_build_object(
   'subscription',(SELECT jsonb_build_array(s.id,s.user_id,s.profile_id,s.product_id,s.tariff_id,s.order_id,s.status,s.is_trial,s.access_start_at,s.access_end_at) FROM public.subscriptions_v2 s WHERE s.id=c.source_subscription_id),
   'payment',(SELECT jsonb_build_array(p.id,p.user_id,p.profile_id,p.order_id,p.status,p.currency,p.amount,p.refunded_amount,p.transaction_type,p.is_deleted,p.paid_at,p.reference_payment_id) FROM public.payments_v2 p WHERE p.id=c.source_payment_id),
-  'reversals',(SELECT coalesce(jsonb_agg(jsonb_build_array(p.id,p.user_id,p.profile_id,p.order_id,p.status,p.currency,p.amount,p.refunded_amount,p.transaction_type,p.is_deleted,p.paid_at,p.reference_payment_id) ORDER BY p.id),'[]'::jsonb) FROM public.payments_v2 p WHERE p.reference_payment_id=c.source_payment_id),
+  'reversals',(SELECT coalesce(jsonb_agg(jsonb_build_array(p.id,p.user_id,p.profile_id,p.order_id,p.status,p.currency,p.amount,p.refunded_amount,p.transaction_type,p.is_deleted,p.paid_at,p.reference_payment_id) ORDER BY p.id),'[]'::jsonb) FROM private.club_credit_reversals(c.source_payment_id,c.source_subscription_id) p),
   'audit',(SELECT to_jsonb(a) FROM private.club_paid_lesson_correction_audit a WHERE a.correction_key=c.correction_key))
 $$;
 CREATE FUNCTION private.club_credit_current(s uuid,pay uuid)
@@ -72,7 +79,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
  -- Historical consultation credit is evidenced as a credit, never relabelled as a Club payment.
  AND hp.profile_id=p.id AND hp.user_id=p.user_id AND hp.status::text='succeeded' AND hp.currency='BYN'
  AND hp.transaction_type='payment' AND NOT coalesce(hp.is_deleted,false)
- AND coalesce(hp.refunded_amount,0)>=0 AND hp.amount-greatest(coalesce(hp.refunded_amount,0),coalesce((SELECT sum(abs(z.amount)) FROM public.payments_v2 z WHERE z.reference_payment_id=hp.id AND NOT coalesce(z.is_deleted,false) AND lower(z.status::text) IN('succeeded','refunded','chargeback')),0))>=c.agreement_amount
+ AND coalesce(hp.refunded_amount,0)>=0 AND hp.amount-greatest(coalesce(hp.refunded_amount,0),coalesce((SELECT sum(abs(z.amount)) FROM private.club_credit_reversals(hp.id,h.id) z WHERE NOT coalesce(z.is_deleted,false) AND lower(z.status::text) IN('succeeded','refunded','chargeback')),0))>=c.agreement_amount
  AND s.status::text='active' AND NOT coalesce(s.is_trial,false) AND s.access_start_at<=now() AND s.access_end_at>now()
  AND x.valid_until<=s.access_end_at AND x.valid_until>c.valid_until
  AND o.user_id=p.user_id AND o.profile_id=p.id AND o.product_id=s.product_id AND o.tariff_id=c.tariff_id
@@ -81,7 +88,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
  AND cp.status::text='succeeded' AND cp.currency='BYN' AND private.club_receipt_payment_kind(cp.transaction_type)
  AND NOT coalesce(cp.is_deleted,false) AND coalesce(cp.refunded_amount,0)=0 AND cp.amount>=o.final_price
  AND cp.paid_at>=s.access_start_at AND cp.paid_at<s.access_end_at AND cp.paid_at<=now()
- AND NOT EXISTS(SELECT 1 FROM public.payments_v2 rev WHERE rev.reference_payment_id=cp.id AND NOT coalesce(rev.is_deleted,false) AND lower(rev.status::text) IN('succeeded','refunded','chargeback'))
+ AND NOT EXISTS(SELECT 1 FROM private.club_credit_reversals(cp.id,s.id) rev WHERE NOT coalesce(rev.is_deleted,false) AND lower(rev.status::text) IN('succeeded','refunded','chargeback'))
  AND (SELECT count(*) FROM public.subscriptions_v2 q WHERE q.order_id=s.order_id AND q.user_id=p.user_id AND q.profile_id=p.id AND q.product_id=s.product_id AND q.tariff_id=s.tariff_id AND q.status::text='active' AND q.access_start_at<=now() AND q.access_end_at>now())=1
  AND l.is_active AND left(l.content_month::text,7)=c.deal_month AND public.training_release_guard(l.id)
  AND r.is_active AND r.grant_target_type='training_content' AND r.product_id=s.product_id AND r.tariff_id=s.tariff_id
@@ -124,7 +131,7 @@ DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_trans
  IF NOT FOUND THEN RAISE EXCEPTION 'credit_transfer_correction_missing'; END IF;
  PERFORM 1 FROM private.club_paid_lesson_correction_audit WHERE correction_key=k FOR SHARE;
  PERFORM 1 FROM public.subscriptions_v2 WHERE id IN(s,c.source_subscription_id) ORDER BY id FOR SHARE;
- PERFORM 1 FROM public.payments_v2 WHERE id IN(pay,c.source_payment_id) OR reference_payment_id IN(pay,c.source_payment_id) ORDER BY id FOR SHARE;
+ PERFORM 1 FROM public.payments_v2 WHERE id IN(pay,c.source_payment_id) OR id IN(SELECT id FROM private.club_credit_reversals(pay,s) UNION SELECT id FROM private.club_credit_reversals(c.source_payment_id,c.source_subscription_id)) ORDER BY id FOR SHARE;
  PERFORM 1 FROM public.orders_v2 WHERE id IN(SELECT order_id FROM public.subscriptions_v2 WHERE id=s) FOR SHARE;
  PERFORM 1 FROM public.profiles WHERE id=c.profile_id FOR SHARE;
  PERFORM 1 FROM public.training_lessons WHERE id=c.lesson_id FOR SHARE;
@@ -140,7 +147,7 @@ DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_trans
  RETURN jsonb_build_object('created',true,'active',private.club_credit_transfer_valid(c,x));
 END $$;
 DO $acl$ DECLARE f record; BEGIN
- FOR f IN SELECT p.oid::regprocedure signature,n.nspname='public' AS writer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname='private' AND p.proname IN('club_credit_history','club_credit_current','club_credit_transfer_valid','club_paid_lesson_claim_valid')) OR (n.nspname='public' AND p.proname IN('preview_club_paid_credit_transfer','record_club_paid_credit_transfer')) LOOP
+ FOR f IN SELECT p.oid::regprocedure signature,n.nspname='public' AS writer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname='private' AND p.proname IN('club_credit_reversals','club_credit_history','club_credit_current','club_credit_transfer_valid','club_paid_lesson_claim_valid')) OR (n.nspname='public' AND p.proname IN('preview_club_paid_credit_transfer','record_club_paid_credit_transfer')) LOOP
  EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated,service_role',f.signature);
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec_hdjgkjceownmmnrqqtuz') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM sandbox_exec_hdjgkjceownmmnrqqtuz',f.signature); END IF;
  IF f.writer THEN
