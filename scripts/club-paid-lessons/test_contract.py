@@ -181,6 +181,8 @@ def main():
     denied(SCRIPT, 'repeat migration stops without changing existing evidence')
     check('SELECT count(*) FROM private.club_paid_lesson_correction_audit;', 1, 'repeat migration atomic/no extra audit')
     sql((ROOT / 'scripts/club-paid-lessons/receipt_contract.sql').read_text())
+    sql((ROOT / 'supabase/migrations/20261130112015_club_paid_credit_transfer.sql').read_text())
+    sql((ROOT / 'scripts/club-paid-lessons/credit_transfer_contract.sql').read_text())
     print(json.dumps({'postgres': 'PASS', 'assertions': checks, 'fixture': 'synthetic only'}))
 
 
