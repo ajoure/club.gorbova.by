@@ -63,3 +63,21 @@ Deno.test('QA identity needs native user and current private lease; outbound pat
   }
  } finally {globalThis.fetch=original;Deno.env.delete('SUPABASE_URL');Deno.env.delete('SUPABASE_ANON_KEY');}
 });
+
+Deno.test('reviewed catalog and AI projections are GET-only and keep lease/subject/default-deny boundaries',async()=>{
+ Deno.env.set('SUPABASE_URL',copyUrl);Deno.env.set('SUPABASE_ANON_KEY','synthetic-anon');
+ const prior=globalThis.fetch,uid='ffffffff-0000-4000-8000-000000000004';let lease=true,native=0,handled=0;
+ const token=btoa('{}')+'.'+btoa(JSON.stringify({role:'authenticated',iss:copyUrl+'/auth/v1',sub:uid}))+'.synthetic';
+ globalThis.fetch=async input=>{native++;if(String(input).endsWith('/auth/v1/user'))return Response.json({id:uid});if(String(input).endsWith('/rpc/copy_preview_is_qa_user'))return Response.json(lease);throw Error('unexpected_native');};
+ try{
+  for(const name of ['public-product-by-slug','ai-access-status']){
+   const h=guardCopyHandler(()=>{handled++;return new Response('ok');},name);
+   const req=(method='GET',query='')=>new Request(copyUrl+'/functions/v1/'+name+query,{method,headers:{authorization:'Bearer '+token}});
+   const before=handled;if((await h(req())).status!==200 || handled!==before+1)throw Error('reviewed_projection_denied');
+   for(const method of ['POST','PATCH','DELETE']){const n=native,c=handled;if((await h(req(method))).status!==403 || native!==n || handled!==c)throw Error('projection_write_reached_native_or_handler');}
+   lease=false;const c=handled;if((await h(req())).status!==403 || handled!==c)throw Error('expired_projection_lease_allowed');lease=true;
+   if(name==='public-product-by-slug' && (await h(req('GET','?user_id=ffffffff-0000-4000-8000-000000000005'))).status!==403)throw Error('foreign_pricing_subject_allowed');
+  }
+  const no=guardCopyHandler(()=>{throw Error('payment_executed');},'bepaid-create-token');if((await no(new Request(copyUrl,{headers:{authorization:'Bearer '+token}}))).status!==403)throw Error('payment_opened');
+ }finally{globalThis.fetch=prior;Deno.env.delete('SUPABASE_URL');Deno.env.delete('SUPABASE_ANON_KEY');}
+});
