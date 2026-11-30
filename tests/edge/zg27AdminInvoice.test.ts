@@ -104,13 +104,13 @@ describe('ZG27 administrator invoice gate before effects', () => {
 
 // Exercise the real snapshot rebuild, which strict generation invokes, with
 // deliberately stale CB document defaults. No remote APIs or customer records.
-async function snapshotFixture(zg = true, corrupt = false) {
+async function snapshotFixture(zg = true, corrupt = false, source = 'admin_invoice_checkout') {
   const access = { policy_version: 'zg27-v1', access_end_exclusive: policy.ZG27_ACCESS_END_EXCLUSIVE,
     service_period_from: null, service_period_to: corrupt ? '2027-05-01' : '2027-04-30' };
   const defaults = { service_period_from: '2026-10-23', service_period_to: '2027-04-20', months_count: 6 };
   const order = { id: 'order', product_id: zg ? policy.ZG27_PRODUCT_ID : 'other', tariff_id: 'tariff', offer_id: 'offer',
     status: 'pending', final_price: 890, currency: 'BYN', created_at: '2026-11-26T12:00:00Z',
-    meta: { source: 'admin_invoice_checkout', checkout_kind: 'invoice', awaits_payment: true, zg27_invoice_access: access } };
+    meta: { source, checkout_kind: 'invoice', awaits_payment: true, zg27_invoice_access: access } };
   const updates: any[] = [];
   const db = { from(table: string) {
     const data = table === 'orders_v2' ? order : ['tariff_offers', 'tariffs', 'products_v2'].includes(table)
@@ -129,6 +129,10 @@ it('strict snapshot replaces CB dates with the frozen ZG27 cap and leaves start 
   expect((result.document_data as any).fields['FLD-000197'].value).toBe('');
   expect((result.document_data as any).fields['FLD-000198'].value).toBe('2027-04-30');
   expect((result.document_data as any).fields['FLD-000199'].value).toBe('');
+});
+it('self-service invoice snapshot freezes the same ZG27 cap', async () => {
+  const { result } = await snapshotFixture(true, false, 'invoice_checkout');
+  expect(result.document_data).toMatchObject({ service_period_from: null, service_period_to: '2027-04-30', months_count: null });
 });
 it('other-product invoice snapshot keeps its existing document defaults', async () => {
   const { result } = await snapshotFixture(false);

@@ -5,13 +5,14 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { LeadRequestDialog } from '@/components/lead/LeadRequestDialog';
 import { PaymentDialog } from '@/components/payment/PaymentDialog';
+import { InvoiceCheckoutDialog } from '@/components/payment/InvoiceCheckoutDialog';
 import { InlineAuthForm } from '@/components/auth/InlineAuthForm';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 
 type Offer = { offer_id: string; tariff_id: string; total_minor: number; amounts_minor: number[]; interval_days: 30 };
-type Quote = { status: 'ready'; product_id: string; category: 'first' | 'repeat'; policy_version: 'zg27-v1'; offers: Offer[]; bank_offer?: { offer_id: string; tariff_id: string; total_minor: number; provider: 'rr' } | null }
+type Quote = { status: 'ready'; product_id: string; category: 'first' | 'repeat'; policy_version: 'zg27-v1'; offers: Offer[]; bank_offer?: { offer_id: string; tariff_id: string; total_minor: number; provider: 'rr' } | null; invoice_offer?: { offer_id: string; tariff_id: string; total_minor: number } | null }
   | { status: 'wrong_page'; page_slug: 'zg27pervoe' | 'zg27povtor' };
 const money = (minor: number) => new Intl.NumberFormat('ru-BY', { style: 'currency', currency: 'BYN' }).format(minor / 100);
 const messageFor = (code: string) => ({
@@ -27,6 +28,7 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
   const [open,setOpen] = useState(false);
   const [bankMode,setBankMode] = useState(false);
   const [bankOpen,setBankOpen] = useState(false);
+  const [invoiceFor,setInvoiceFor] = useState('');
   const navigate = useNavigate();
   const pageSlug = typeof content.page_slug === 'string' ? content.page_slug : '';
   const [quotePageSlug,setQuotePageSlug] = useState(pageSlug);
@@ -76,7 +78,10 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
   },[content.product_id,pageSlug,pageId]);
   useEffect(() => { setSelectedId(''); setConsent(false); setCheckoutError(''); setPreparedToken(null); setBusy(false); }, [user?.id, pageSlug,open,quotePageSlug]);
   const quote = query.data?.status === 'ready' ? query.data : null;
-  useEffect(() => { setBankOpen(false); }, [user?.id, pageSlug, quotePageSlug]);
+  useEffect(() => { setBankOpen(false); setInvoiceFor(''); }, [user?.id, pageSlug, quotePageSlug]);
+  // Bound to the actor and offer that were quoted; any change closes the invoice dialog.
+  const invoiceKey = user && quote?.invoice_offer ? `${user.id}:${quote.invoice_offer.offer_id}` : '';
+  const invoiceOpen = open && !!invoiceKey && invoiceFor === invoiceKey;
   const selected = quote?.offers.find((offer) => offer.offer_id === selectedId) ?? quote?.offers[0];
   async function prepareCheckout() {
     if (!selected || !quote || busy || (selected.amounts_minor.length > 1 && !validConsent)) return;
@@ -131,9 +136,16 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
           {busy ? 'Готовим оплату…' : preparedToken ? 'Открыть подготовленную оплату' : `Перейти к оплате ${money(selected.amounts_minor[0])}`}
         </Button>
         <p className="text-sm text-muted-foreground">Доступ откроется после подтверждения оплаты, а при рассрочке — после оформления подписки с автоматическими платежами.</p>
+        {quote.invoice_offer && <div className="space-y-2 border-t pt-4">
+          <Button variant="outline" className="w-full sm:w-auto whitespace-normal h-auto min-h-11" disabled={busy} onClick={()=>setInvoiceFor(invoiceKey)}>Оплатить от юрлица / ИП</Button>
+          <p className="text-sm text-muted-foreground">Выставим счёт на {money(quote.invoice_offer.total_minor)} по реквизитам вашей организации. Доступ откроется после поступления оплаты.</p>
+        </div>}
       </> : null}
   </>;
-  return <><PaymentDialog open={open && !bankOpen} onOpenChange={setOpen} productId="e71c0dbb-baf2-4b6c-a950-bf0f728708af"
+  return <><PaymentDialog open={open && !bankOpen && !invoiceOpen} onOpenChange={setOpen} productId="e71c0dbb-baf2-4b6c-a950-bf0f728708af"
     productName="Участие в «Закрой год 2027»" price="" zg27CheckoutContent={checkoutContent}/>
-    {open && bankMode && bankOpen && quote?.bank_offer && user && <LeadRequestDialog key={`${user.id}:${quote.bank_offer.offer_id}`} open={bankOpen} onOpenChange={v=>{setBankOpen(v);if(!v)setOpen(false)}} offerId={quote.bank_offer.offer_id} productName="Закрой год 2027" priceLabel={money(quote.bank_offer.total_minor)} offerLabel="Банковская рассрочка" bankInstallmentRuntime={{enabled:true,provider:'rr'}} strictBankCheckout/>}</>;
+    {open && bankMode && bankOpen && quote?.bank_offer && user && <LeadRequestDialog key={`${user.id}:${quote.bank_offer.offer_id}`} open={bankOpen} onOpenChange={v=>{setBankOpen(v);if(!v)setOpen(false)}} offerId={quote.bank_offer.offer_id} productName="Закрой год 2027" priceLabel={money(quote.bank_offer.total_minor)} offerLabel="Банковская рассрочка" bankInstallmentRuntime={{enabled:true,provider:'rr'}} strictBankCheckout/>}
+    {invoiceOpen && quote?.invoice_offer && <InvoiceCheckoutDialog key={invoiceKey} open onOpenChange={v=>{if(!v){setInvoiceFor('');setOpen(false)}}}
+      productId={quote.product_id} productName="Закрой год 2027" tariffName={quote.category==='repeat'?'Повторное участие':'Первое участие'}
+      offerId={quote.invoice_offer.offer_id} amount={quote.invoice_offer.total_minor/100} currency="BYN"/>}</>;
 }

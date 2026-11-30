@@ -47,8 +47,21 @@ export async function handleZg27Quote(req: Request, db: any): Promise<Response> 
     }
     quotes.sort((a, b) => a.amounts_minor.length - b.amounts_minor.length);
     if (quotes.length !== 3 || quotes.some((quote, i) => quote.amounts_minor.length !== i + 1)) throw new Zg27CheckoutError('zg27_configuration_unavailable', 503);
+    // Optional legal-entity invoice. A missing or misconfigured invoice offer
+    // hides only this option and never blocks card payments.
+    let invoiceOffer = null;
+    const invoiceOffers = offers.filter((o: any) => o.offer_type === 'invoice');
+    if (invoiceOffers.length === 1) {
+      try {
+        const validated = await assertZg27Checkout({ db, userId: data.user.id, productId: ZG27_PRODUCT_ID,
+          tariffId: tier.tariffId, offerId: invoiceOffers[0].id, pageSlug: body.page_slug, allowSelfInvoice: true });
+        if (validated.applicable) invoiceOffer = { offer_id: invoiceOffers[0].id, tariff_id: tier.tariffId, total_minor: validated.totalMinor };
+      } catch (error) {
+        if (!(error instanceof Zg27CheckoutError)) throw error;
+      }
+    }
     return new Response(JSON.stringify({ status: 'ready', product_id: ZG27_PRODUCT_ID, category: eligibility.category,
-      policy_version: 'zg27-v1', access_end_exclusive: ZG27_ACCESS_END_EXCLUSIVE, offers: quotes, bank_offer: bankOffer }), {
+      policy_version: 'zg27-v1', access_end_exclusive: ZG27_ACCESS_END_EXCLUSIVE, offers: quotes, bank_offer: bankOffer, invoice_offer: invoiceOffer }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     });
   } catch (error) {

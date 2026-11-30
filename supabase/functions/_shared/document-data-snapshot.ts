@@ -368,9 +368,10 @@ export async function snapshotOrderDocumentData(
       periodTo = d.toISOString().slice(0, 10);
     }
 
-    // ZG27 admin invoices freeze the access promise from the canonical guard.
+    // ZG27 invoices (self-service and admin) freeze the access promise from the canonical guard.
     // Never inherit CB training dates/month counts or invent a training start.
-    if (order.product_id === ZG27_PRODUCT_ID && orderMetaAny.source === 'admin_invoice_checkout'
+    if (order.product_id === ZG27_PRODUCT_ID
+      && ['admin_invoice_checkout', 'invoice_checkout'].includes(orderMetaAny.source)
       && orderMetaAny.checkout_kind === 'invoice') {
       const period = zg27InvoiceDocumentPeriod(orderMetaAny.zg27_invoice_access);
       periodFrom = period.service_period_from;
