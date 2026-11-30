@@ -71,10 +71,10 @@ def main(args):
     if st!=200:raise RuntimeError('link_generation_failed')
     linked_user,hashed=native_magic_link(link)
     if not owned(linked_user,u['email']) or linked_user.get('id')!=u['id']:raise RuntimeError('link_owner_guard')
-    st,session=auth('/verify',{'token_hash':hashed,'type':'magiclink'},'POST')
-    if st!=200 or not owned(session.get('user',{}),u['email']):raise RuntimeError('native_verification_failed')
-    transfer={'type':'gorbova-copy-qa-session','session':{'access_token':session['access_token'],'refresh_token':session['refresh_token']}}
-    # Tokens live only in this response/script and browser memory. No URL/DOM input.
+    # Browser verifies this one-time hash through the existing guarded auth
+    # facade. This server neither issues nor transfers an access/refresh session.
+    transfer={'type':'gorbova-copy-qa-verify','verification':{'token_hash':hashed,'user_id':u['id']}}
+    # The opaque one-time hash stays in response/script memory, never URL/DOM.
     csp_nonce=os.urandom(16).hex()
     html=('<!doctype html><meta charset="utf-8"><title>QA-вход</title><p>Передаём QA-сеанс в копию…</p><script nonce="'+csp_nonce+'">if(window.opener){window.opener.postMessage('+json.dumps(transfer)+','+json.dumps(ORIGIN)+');setTimeout(()=>window.close(),300);}else{document.querySelector("p").textContent="Откройте QA-вход со страницы копии."}</script>').encode()
     self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+csp_nonce+"'; frame-ancestors 'none'");self.send_header('Content-Length',str(len(html)));self.end_headers();self.wfile.write(html)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
 import { supabase } from '../integrations/supabase/client';
+import { authMutations } from '../lib/appAuthMutations';
 import { installQaImages } from './copyQaImages';
 const COPY_ORIGIN = 'https://new.gorbova.by';
 const COPY_API = '__GORBOVA_COPY_API_URL__';
@@ -46,18 +47,22 @@ export function CopyQaApplicationGate({children}:{children:ReactNode}) {
     const timer=setInterval(()=>void verify(),15000);
     const {data:{subscription}}=supabase.auth.onAuthStateChange(()=>{setTimeout(()=>void verify(),0);});
     const receive=async(event:MessageEvent)=>{
-      if(event.origin!==BROKER || !popup.current || event.source!==popup.current || event.data?.type!=='gorbova-copy-qa-session')return;
-      const s=event.data.session;
-      if(typeof s?.access_token!=='string' || typeof s?.refresh_token!=='string')return;
+      if(event.origin!==BROKER || !popup.current || event.source!==popup.current || event.data?.type!=='gorbova-copy-qa-verify')return;
+      const s=event.data.verification;
+      if(typeof s?.token_hash!=='string' || !s.token_hash || s.token_hash.length>16384 || typeof s?.user_id!=='string' || !/^[0-9a-f-]{36}$/.test(s.user_id))return;
       popup.current=null;
-      const {error}=await supabase.auth.setSession({access_token:s.access_token,refresh_token:s.refresh_token});
-      if(error)setMessage('QA-сеанс не принят. Подготовьте новый сеанс у оператора.');
-      else {setMessage('');await verify();}
+      try {
+        // The existing facade owns the Web Lock through actual settle and
+        // preserves return/recovery fences. No raw SDK session mutation.
+        const {data,error}=await authMutations.verifyOtp({token_hash:s.token_hash,type:'magiclink'});
+        if(error || data.user?.id!==s.user_id)throw Error('qa_native_identity_mismatch');
+        setMessage('');await verify();
+      } catch {setMessage('QA-сеанс не принят. Завершите восстановление входа или подготовьте новый сеанс у оператора.');}
     };
     window.addEventListener('message',receive);
     return()=>{alive.current=false;clearInterval(timer);subscription.unsubscribe();window.removeEventListener('message',receive);window.open=previousOpen;history.pushState=previousPush;history.replaceState=previousReplace;window.removeEventListener('popstate',pathChanged);if(notification&&previousPermission)notification.requestPermission=previousPermission;if(pushPrototype&&previousSubscribe)pushPrototype.subscribe=previousSubscribe;};
   },[verify]);
-  const signOut=async()=>{setReady(false);await supabase.auth.signOut({scope:'local'});};
+  const signOut=async()=>{setReady(false);try{await authMutations.signOut({scope:'local'});}catch{setMessage('Завершите восстановление входа перед выходом.');}};
   const open=(kind:'student'|'admin')=>{
     setMessage('Если сеанс не подготовлен, обратитесь к оператору QA.');
     popup.current=window.open(`${BROKER}/${kind}`,'gorbova-copy-qa-login','width=480,height=360');

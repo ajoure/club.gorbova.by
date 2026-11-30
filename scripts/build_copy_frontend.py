@@ -97,7 +97,7 @@ def main():
         args.artifacts.mkdir(parents=True,exist_ok=True)
         (args.artifacts/f'copy-frontend-closed-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result));return
-    paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase']
+    paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase','scripts/verify-auth-mutation-ingress.mjs']
     present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p in present]
     archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
@@ -113,7 +113,7 @@ def main():
     ordinary=('PATH','HOME','TMPDIR','TMP','TEMP','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','CI','NPM_CONFIG_CACHE','NODE_OPTIONS','SSL_CERT_FILE','NODE_EXTRA_CA_CERTS')
     build_env={name:os.environ[name] for name in ordinary if name in os.environ}
     env={**build_env,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
-    for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['npx','vite','build']]:
+    for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['node','scripts/verify-auth-mutation-ingress.mjs'],['npx','vite','build']]:
         p=subprocess.run(cmd,cwd=stage,env=env,capture_output=True,text=True)
         if p.returncode:raise RuntimeError('copy_build_failed_'+cmd[0])
     dist=stage/'dist';source_mentions=0
@@ -147,7 +147,10 @@ def main():
     (dist/'404.html').write_bytes(index.read_bytes());(dist/'.nojekyll').write_text('');(dist/'CNAME').write_text(COPY_HOST+'\n')
     result={'source_sha':sha,'copy_tool_sha':tool_sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'access_mode':args.access_mode,'removed_export_assets':removed,'published':False}
     if args.access_mode=='qa' and (git(root,'rev-parse','HEAD')!=tool_sha or git(root,'status','--porcelain','--untracked-files=no')):raise RuntimeError('qa_tooling_changed_during_build')
-    if args.access_mode=='qa':result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
+    if args.access_mode=='qa':
+        result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
+        result['auth_ingress_verifier_passed']=True
+        result['auth_ingress_verifier_sha256']=hashlib.sha256((stage/'scripts/verify-auth-mutation-ingress.mjs').read_bytes()).hexdigest()
     (dist/'copy-version.json').write_text(json.dumps({k:v for k,v in result.items() if k not in ['dist','published']})+'\n')
     args.artifacts.mkdir(parents=True,exist_ok=True)
     (args.artifacts/f'copy-frontend-bound-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
