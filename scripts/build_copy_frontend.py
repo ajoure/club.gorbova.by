@@ -98,7 +98,7 @@ def main():
         (args.artifacts/f'copy-frontend-closed-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result));return
     paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase','scripts/verify-auth-mutation-ingress.mjs']
-    present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p in present]
+    present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p.split('/')[0] in present]
     archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
     bind_frontend(stage)
