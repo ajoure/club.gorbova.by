@@ -24,7 +24,7 @@ for (const mutate of [
   assertEquals(equivalentRules(rule(), next, FAMILY_TARGETS[0][0]), false);
 });
 function fixture({ status = 'active', expires = '2027-05-28T12:00:00.000Z' as string | null,
-  meta = {} as Record<string, any>, source = {} as Record<string, any>, paid = true, cas = true } = {}) {
+  meta = {} as Record<string, any>, source = {} as Record<string, any>, paid = true, cas = true, anotherPurchase = false, purchaseSnapshot = {} as Record<string, any> } = {}) {
   const old = rule(), next = rule(0, 1), target = FAMILY_TARGETS[0][8];
   const existing = { id: 'ent', user_id: 'user', product_id: target, status, expires_at: expires, meta: { source_rule_id: old.id,
     scope_resolution_mode: 'full_tariff_scope', historical_purchase_type: 'base_tariff_purchase',
@@ -32,11 +32,11 @@ function fixture({ status = 'active', expires = '2027-05-28T12:00:00.000Z' as st
   const src = { id: 'source', user_id: 'user', profile_id: 'profile', product_id: CLUB_PRODUCT,
     tariff_id: IDEOLOGY_TARIFF, is_trial: false, status: 'active', access_start_at: '2020-01-01T00:00:00Z', access_end_at: end, ...source };
   const order = { status: 'paid', id: 'purchase', user_id: 'user', profile_id: 'profile', product_id: target, tariff_id: null,
-    purchase_snapshot: { historical_purchase_type: 'base_tariff_purchase' }, meta: {} };
+    purchase_snapshot: { historical_purchase_type: 'base_tariff_purchase', ...purchaseSnapshot }, meta: {} };
   const writes: any[] = []; const ledger: any[] = [];
   const tables: Record<string, any[]> = { access_rules: [old,next], subscriptions_v2: [src],
     products_v2: [{ id: target, code: 'fixture' }], entitlements: [existing], profiles: [{ id: 'profile', user_id: 'user' }],
-    orders_v2: paid ? [order] : [], payments_v2: [] };
+    orders_v2: paid ? [...(anotherPurchase ? [{...order,id:'other-purchase'}] : []),order] : [], payments_v2: [] };
   const client = { from(table: string) {
     let rows = tables[table] || [], mode = 'read', payload: any;
     const q: any = { select() { return q; }, eq(key: string, val: any) { if (mode === 'read') rows = rows.filter(r => r[key] === val); return q; },
@@ -120,4 +120,19 @@ for (const extra of [{manual_override:true},{access_restrictions:['only one less
 });
 Deno.test('same-rule replay cannot reactivate an explicitly revoked right', async () => {
   const db=fixture({status:'revoked',meta:{source_rule_id:RULE_FAMILIES[0][1]}});await db.run();assertEquals(db.writes,[]);
+});
+
+Deno.test('multiple purchases do not change the selected evidence order', async () => {
+  const db = fixture({anotherPurchase:true}); const a = await db.run();
+  assertEquals(a.some(x => x.outcome === 'transitioned'),true);
+  assertEquals(db.writes[0].meta.rule_transition.purchase_order_id,'purchase');
+});
+Deno.test('changed purchase composition between cache and write fails closed', async () => {
+  const db = fixture({purchaseSnapshot:{historical_purchase_type:'module_only_standalone',module_list_mapped:['different-module']}});
+  const a=await db.run();assertEquals(a.some(x=>x.outcome==='transitioned'),false);assertEquals(db.writes,[]);
+});
+Deno.test('source end equality compares instants, not PostgreSQL timestamp formatting', () => {
+  const p={userId:'user',productId:CLUB_PRODUCT,tariffId:IDEOLOGY_TARIFF,sourceId:'source',end,kind:'subscription' as const};
+  assertEquals(currentClubSource({id:'source',user_id:'user',product_id:CLUB_PRODUCT,tariff_id:IDEOLOGY_TARIFF,status:'active',is_trial:false,
+    access_start_at:'2020-01-01T00:00:00Z',access_end_at:'2099-01-01T00:00:00+00:00'},p),true);
 });

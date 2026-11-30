@@ -61,7 +61,8 @@ export function currentClubSource(source: Json | null, p: {
   const now = p.now ?? Date.now();
   const start = Date.parse(p.kind === 'subscription' ? source.access_start_at : source.starts_at);
   const end = p.kind === 'subscription' ? source.access_end_at : source.expires_at;
-  if (!Number.isFinite(start) || start > now || !end || end !== p.end || Date.parse(end) <= now || !Number.isFinite(Date.parse(end))) return false;
+  const endMs = Date.parse(end), expectedEndMs = Date.parse(p.end);
+  if (!Number.isFinite(start) || start > now || !Number.isFinite(endMs) || endMs !== expectedEndMs || endMs <= now) return false;
   if (p.kind === 'subscription') return ['active','past_due','canceled'].includes(source.status) && source.is_trial === false;
   return source.status === 'active' && source.source_type === 'bonus' && BONUS_ORIGINS.includes(source.meta?.origin);
 }

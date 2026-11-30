@@ -728,12 +728,29 @@ export async function syncSecondaryProductAccessForUser(
                 : 'id, user_id, profile_id, product_id, tariff_id, status, source_type, starts_at, expires_at, meta')
               .eq('id', sourceId).maybeSingle()
             : { data: null, error: null };
-          const freshPurchase = priorInfo ? await checkPriorPurchase(supabase, userId,
-            targetProdId, excludeOrderId, undefined, profileId) : null;
+          // Revalidate this exact cached evidence order, rather than choosing
+          // an arbitrary other purchase when a buyer has bought the item twice.
+          // Profiles are re-resolved from user_id, never trusted from a caller.
+          const proofClient = { from: (table: string) => table === 'orders_v2'
+            ? { select: (columns: string) => supabase.from(table).select(columns)
+              .eq('id', priorInfo!.order_id).or(`user_id.eq.${userId},user_id.is.null`) }
+            : supabase.from(table) };
+          const freshPurchase = priorInfo ? await checkPriorPurchase(proofClient, userId,
+            targetProdId, excludeOrderId) : null;
+          const snapshot = freshPurchase?.order_data?.purchase_snapshot || {};
+          const freshInfo = freshPurchase?.found ? {
+            match_type: freshPurchase.match_type,
+            order_id: freshPurchase.order_id,
+            historical_purchase_type: freshPurchase.match_type === 'module_list_mapped'
+              ? 'module_only_standalone' : snapshot.historical_purchase_type
+                || (freshPurchase.order_data?.tariff_id ? 'base_tariff_purchase' : null),
+            historical_tariff_id: freshPurchase.order_data?.tariff_id || snapshot.tariff_id || null,
+            historical_module_product_ids: Array.isArray(snapshot.module_list_mapped) ? snapshot.module_list_mapped : [],
+          } : null;
           const { data: refunds, error: refundError } = priorInfo ? await supabase.from('payments_v2')
             .select('id').eq('order_id', priorInfo.order_id).or('status.eq.refunded,refunded_amount.gt.0')
             : { data: [], error: null };
-          const eligible = freshPurchase?.found && freshPurchase.order_id === priorInfo?.order_id
+          const eligible = freshPurchase?.found && canonical(freshInfo) === canonical(priorInfo)
             && !refundError && !refunds?.length && !ruleError && !sourceError && oldRule && newRule && priorInfo
             && hasPriorPurchase && conditions.match_mode === 'per_product'
             && canonical(newRule.conditions) === canonical(rule.conditions)
