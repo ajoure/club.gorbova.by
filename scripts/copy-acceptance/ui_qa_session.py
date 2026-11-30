@@ -92,7 +92,10 @@ def main(args):
     rows=sql("INSERT INTO public.user_roles_v2(user_id,role_id) SELECT "+lit(u['id'])+"::uuid,id FROM public.roles WHERE code='admin' RETURNING user_id::text")
     if len(rows)!=1:raise RuntimeError('fixture_role_assignment_failed')
     u['admin_role_assigned']=True;save()
-  renew();state['state']='ready';save()
+  renew()
+  ready=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa,(SELECT count(*) FROM cron.job WHERE active) cron,(SELECT count(*) FROM net.http_request_queue) http")[0]
+  if ready!={'users':515,'profiles':12101,'objects':3526,'qa':2,'cron':0,'http':0}:raise RuntimeError('fixture_ready_baseline_drift')
+  state['ready_readback']=ready;state['state']='ready';save()
   while not flags['stop'] and time.time()-state['created_at']<7200:
    if flags['renew']:flags['renew']=False;renew()
    server.handle_request()
@@ -109,7 +112,7 @@ def main(args):
     if st not in (200,204):raise RuntimeError('native_delete_requires_readback')
     u['delete_verified']=True;u.pop('create_dispatching',None);save()
   after=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa,(SELECT count(*) FROM cron.job WHERE active) cron,(SELECT count(*) FROM net.http_request_queue) http,md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure)) fence")[0]
-  afterkeys=mgmt('/api-keys');state['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in afterkeys);state['cleanup_readback']=after;state['cleanup_verified']=after==baseline and state['keys_unchanged_verified'];state['state']='cleaned' if state['cleanup_verified'] else 'requires_review';save()
+  afterkeys=mgmt('/api-keys');state['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in afterkeys);state['cleanup_readback']=after;state['cleanup_verified']=after==baseline and state['keys_unchanged_verified'] and not any(u.get('create_dispatching') for u in state['users']);state['state']='cleaned' if state['cleanup_verified'] else 'requires_review';save()
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--receipt',type=Path,required=True);p.add_argument('--launch',action='store_true');args=p.parse_args()
  try:main(args)
