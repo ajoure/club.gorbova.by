@@ -50,6 +50,19 @@ def bind_qa_application(stage, tools_root):
     if template.count(marker)!=1:raise RuntimeError('qa_frontend_binding_drift')
     (target/'CopyQaApplicationGate.tsx').write_text(template.replace(marker,repr('https://'+TARGET+'.supabase.co')))
     (target/'copyQaImages.ts').write_bytes((tools_root/'scripts/copy-runtime/copyQaImages.ts').read_bytes())
+    # Native QA auth must precede application API requests; remove the legacy
+    # anonymous product preload from this copy-only HTML export.
+    html=stage/'index.html';h=html.read_text()
+    h=re.sub(r'^.*<link[^>]+rel="preload"[^>]+functions/v1/public-product[^>]*>[^\n]*\n?', '', h, flags=re.MULTILINE)
+    html.write_text(h)
+    # These existing public requests use only apikey on Source. On the closed
+    # QA copy they must carry the current native SDK session to the same API.
+    product=stage/'src/hooks/usePublicProduct.tsx';product_source=product.read_text()
+    public_header='"apikey": import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,'
+    if product_source.count(public_header)!=2 or 'copyQaSupabase' in product_source:raise RuntimeError('qa_catalog_transport_drift')
+    product_source='import { supabase as copyQaSupabase } from "@/integrations/supabase/client";\n'+product_source
+    qa_header=public_header+'\n            "Authorization": `Bearer ${(await copyQaSupabase.auth.getSession()).data.session?.access_token ?? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,'
+    product.write_text(product_source.replace(public_header,qa_header))
     p=stage/'src/main.tsx';s=p.read_text()
     old='import App from "./App.tsx";'
     if s.count(old)!=1 or s.count('.render(<App />);')!=1:raise RuntimeError('qa_bootstrap_drift')
@@ -84,8 +97,8 @@ def main():
         args.artifacts.mkdir(parents=True,exist_ok=True)
         (args.artifacts/f'copy-frontend-closed-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result));return
-    paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase']
-    present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p in present]
+    paths=['src','public','index.html','package.json','package-lock.json','tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.ts','tailwind.config.ts','postcss.config.js','components.json','eslint.config.js','supabase','scripts/verify-auth-mutation-ingress.mjs']
+    present=set(git(root,'ls-tree','--name-only',sha).splitlines());paths=[p for p in paths if p.split('/')[0] in present]
     archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
     bind_frontend(stage)
@@ -94,8 +107,13 @@ def main():
     if p.returncode:raise RuntimeError('copy_key_lookup_failed')
     keys=json.loads(p.stdout);anon=next(x['api_key'] for x in keys if x.get('name')=='anon')
     private=[x['api_key'] for x in keys if x.get('name')!='anon' and x.get('api_key')]
-    env={**os.environ,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
-    for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['npx','vite','build']]:
+    if os.environ.get('SUPABASE_ACCESS_TOKEN'):private.append(os.environ['SUPABASE_ACCESS_TOKEN'])
+    # CLI lookup above needs the protected management token. Package/build
+    # subprocesses receive only ordinary runtime settings and the public copy key.
+    ordinary=('PATH','HOME','TMPDIR','TMP','TEMP','USER','LOGNAME','LANG','LC_ALL','LC_CTYPE','CI','NPM_CONFIG_CACHE','NODE_OPTIONS','SSL_CERT_FILE','NODE_EXTRA_CA_CERTS')
+    build_env={name:os.environ[name] for name in ordinary if name in os.environ}
+    env={**build_env,'VITE_SUPABASE_PROJECT_ID':TARGET,'VITE_SUPABASE_URL':f'https://{TARGET}.supabase.co','VITE_SUPABASE_PUBLISHABLE_KEY':anon,'VITE_PUBLIC_APP_HOST':COPY_ORIGIN}
+    for cmd in [['npm','ci','--ignore-scripts','--no-audit','--no-fund','--loglevel=error'],['node','scripts/verify-auth-mutation-ingress.mjs'],['npx','vite','build']]:
         p=subprocess.run(cmd,cwd=stage,env=env,capture_output=True,text=True)
         if p.returncode:raise RuntimeError('copy_build_failed_'+cmd[0])
     dist=stage/'dist';source_mentions=0
@@ -129,7 +147,10 @@ def main():
     (dist/'404.html').write_bytes(index.read_bytes());(dist/'.nojekyll').write_text('');(dist/'CNAME').write_text(COPY_HOST+'\n')
     result={'source_sha':sha,'copy_tool_sha':tool_sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'access_mode':args.access_mode,'removed_export_assets':removed,'published':False}
     if args.access_mode=='qa' and (git(root,'rev-parse','HEAD')!=tool_sha or git(root,'status','--porcelain','--untracked-files=no')):raise RuntimeError('qa_tooling_changed_during_build')
-    if args.access_mode=='qa':result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
+    if args.access_mode=='qa':
+        result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
+        result['auth_ingress_verifier_passed']=True
+        result['auth_ingress_verifier_sha256']=hashlib.sha256((stage/'scripts/verify-auth-mutation-ingress.mjs').read_bytes()).hexdigest()
     (dist/'copy-version.json').write_text(json.dumps({k:v for k,v in result.items() if k not in ['dist','published']})+'\n')
     args.artifacts.mkdir(parents=True,exist_ok=True)
     (args.artifacts/f'copy-frontend-bound-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
