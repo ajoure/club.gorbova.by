@@ -51,8 +51,11 @@ def run(args):
             result['dispatching_bucket']=bucket['id'];save()
             storage('/bucket/'+urllib.parse.quote(bucket['id'],safe=''),'PUT',{'name':bucket['id'],'public':False,'file_size_limit':bucket['file_size_limit'],'allowed_mime_types':bucket['allowed_mime_types']})
             readback=storage('/bucket/'+urllib.parse.quote(bucket['id'],safe=''))
-            if readback.get('public') is not False:raise RuntimeError('storage_readback_mismatch')
+            if readback.get('public') is not False or readback.get('file_size_limit')!=bucket['file_size_limit'] or readback.get('allowed_mime_types')!=bucket['allowed_mime_types']:raise RuntimeError('storage_readback_mismatch')
             result['completed_buckets'].append(bucket['id']);result.pop('dispatching_bucket');save()
+        after_keys=api('/api-keys')
+        if sorted((x.get('name'),x.get('api_key')) for x in keys)!=sorted((x.get('name'),x.get('api_key')) for x in after_keys):raise RuntimeError('existing_key_drift')
+        result['keys_unchanged_verified']=True
         result.update(state='verified',public_buckets_after=sum(bool(x.get('public')) for x in storage('/bucket')))
         if result['public_buckets_after']!=0:raise RuntimeError('remaining_public_buckets')
         save();print(json.dumps({'state':result['state'],'auth_verified':True,'realtime_suspended_verified':True,'closed_buckets':len(public),'public_buckets_after':0,'keys_changed':False}))
