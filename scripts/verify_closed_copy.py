@@ -16,7 +16,7 @@ def main():
   except urllib.error.HTTPError as e:return e.code,e.read()
  def mgmt(path,data=None):
   status,raw=request(api+path,{'Authorization':'Bearer '+pat,'Content-Type':'application/json'},data,'GET' if data is None else 'POST')
-  if status!=200:raise RuntimeError('management_read_failed')
+  if status not in (200,201):raise RuntimeError('management_read_failed')
   return json.loads(raw)
  keys=mgmt('/api-keys');anon=next(x['api_key'] for x in keys if x.get('name')=='anon');service=next(x['api_key'] for x in keys if x.get('name')=='service_role')
  headers={'apikey':anon,'Authorization':'Bearer '+anon,'Content-Type':'application/json'}
