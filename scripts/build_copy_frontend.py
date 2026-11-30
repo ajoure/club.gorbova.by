@@ -43,15 +43,35 @@ def closed_frontend(dist, sha):
     return {'source_sha':sha,'dist':str(dist),'access_mode':'closed','noindex':True,'application_included':False,'api_keys_included':False,'published':False}
 
 
+def bind_qa_application(stage, tools_root):
+    target=stage/'src/copy-preview';target.mkdir(exist_ok=False)
+    template=(tools_root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_text()
+    marker="'__GORBOVA_COPY_API_URL__'"
+    if template.count(marker)!=1:raise RuntimeError('qa_frontend_binding_drift')
+    (target/'CopyQaApplicationGate.tsx').write_text(template.replace(marker,repr('https://'+TARGET+'.supabase.co')))
+    p=stage/'src/main.tsx';s=p.read_text()
+    old='import App from "./App.tsx";'
+    if s.count(old)!=1 or s.count('.render(<App />);')!=1:raise RuntimeError('qa_bootstrap_drift')
+    s=s.replace(old,'import { lazy, Suspense } from "react";\nimport { CopyQaApplicationGate } from "./copy-preview/CopyQaApplicationGate";\nconst App=lazy(()=>import("./App.tsx"));')
+    s=s.replace('.render(<App />);','.render(<CopyQaApplicationGate><Suspense fallback={<p>Загружаем приложение…</p>}><App /></Suspense></CopyQaApplicationGate>);')
+    p.write_text(s)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project-ref',required=True,choices=[TARGET])
     parser.add_argument('--revision',required=True)
-    parser.add_argument('--access-mode',choices=['closed','application'],default='closed')
+    parser.add_argument('--access-mode',choices=['closed','application','qa'],default='closed')
     parser.add_argument('--artifacts',type=Path,default=Path('/Users/fs/CodexWorkspace/Artifacts/gorbova-supabase-migration-plan-2026-11-09'))
     args=parser.parse_args()
     root=Path(git(Path(__file__).resolve().parent,'rev-parse','--show-toplevel'))
     sha=git(root,'rev-parse','--verify',args.revision+'^{commit}')
+    tool_sha=git(root,'rev-parse','HEAD')
+    if args.access_mode=='qa':
+        if git(root,'status','--porcelain','--untracked-files=no'):raise RuntimeError('qa_build_requires_committed_tooling')
+        gate_path='scripts/copy-runtime/CopyQaApplicationGate.tsx'
+        committed=subprocess.check_output(['git','-C',str(root),'show',tool_sha+':'+gate_path])
+        if committed!=(root/gate_path).read_bytes():raise RuntimeError('qa_gate_not_exact_committed_source')
     script_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     stamp=dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     stage=Path('/Users/fs/CodexWorkspace/Temp')/f'gorbova-copy-front-{sha[:9]}-{stamp}'
@@ -59,7 +79,7 @@ def main():
     if args.access_mode == 'closed':
         result=closed_frontend(stage/'dist',sha)
         result['script_sha256']=script_hash
-        (stage/'dist/copy-version.json').write_text(json.dumps(result)+'\n')
+        (stage/'dist/copy-version.json').write_text(json.dumps({k:v for k,v in result.items() if k not in ['dist','published']})+'\n')
         args.artifacts.mkdir(parents=True,exist_ok=True)
         (args.artifacts/f'copy-frontend-closed-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result));return
@@ -68,6 +88,7 @@ def main():
     archive=subprocess.check_output(['git','-C',str(root),'archive',sha,*paths])
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
     bind_frontend(stage)
+    if args.access_mode=='qa':bind_qa_application(stage,root)
     p=subprocess.run(['supabase','projects','api-keys','--project-ref',TARGET,'-o','json'],capture_output=True,text=True)
     if p.returncode:raise RuntimeError('copy_key_lookup_failed')
     keys=json.loads(p.stdout);anon=next(x['api_key'] for x in keys if x.get('name')=='anon')
@@ -77,6 +98,14 @@ def main():
         p=subprocess.run(cmd,cwd=stage,env=env,capture_output=True,text=True)
         if p.returncode:raise RuntimeError('copy_build_failed_'+cmd[0])
     dist=stage/'dist';source_mentions=0
+    # Do not publish old exports/test datasets with an authenticated QA shell.
+    # Runtime bundles remain in assets; static public media stay available.
+    removed=0
+    for path in list(dist.rglob('*')):
+        if not path.is_file():continue
+        rel=path.relative_to(dist)
+        if path.suffix.lower() in {'.xlsx','.xls','.csv','.sql','.zip','.gz','.bak'} or rel.parts[0] in {'test-data','.well-known'}:
+            path.unlink();removed+=1
     for path in dist.rglob('*'):
         if not path.is_file():continue
         data=path.read_bytes()
@@ -97,8 +126,9 @@ def main():
     index=dist/'index.html';text=index.read_text().replace('<head>','<head>\n<meta name="robots" content="noindex, nofollow" />',1);index.write_text(text)
     (dist/'robots.txt').write_text('User-agent: *\nDisallow: /\n')
     (dist/'404.html').write_bytes(index.read_bytes());(dist/'.nojekyll').write_text('');(dist/'CNAME').write_text(COPY_HOST+'\n')
-    result={'source_sha':sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'published':False}
-    (dist/'copy-version.json').write_text(json.dumps(result)+'\n')
+    result={'source_sha':sha,'copy_tool_sha':tool_sha,'script_sha256':script_hash,'dist':str(dist),'files':sum(p.is_file() for p in dist.rglob('*')),'noindex':True,'source_ref_remaining':False,'private_keys_present':False,'app_host':COPY_ORIGIN,'canonical_payment_host':COPY_ORIGIN,'main_host_binding':True,'access_mode':args.access_mode,'removed_export_assets':removed,'published':False}
+    if args.access_mode=='qa':result['qa_gate_sha256']=hashlib.sha256((root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_bytes()).hexdigest()
+    (dist/'copy-version.json').write_text(json.dumps({k:v for k,v in result.items() if k not in ['dist','published']})+'\n')
     args.artifacts.mkdir(parents=True,exist_ok=True)
     (args.artifacts/f'copy-frontend-bound-build-{stamp}.json').write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result))

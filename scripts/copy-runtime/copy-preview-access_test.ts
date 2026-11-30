@@ -16,7 +16,7 @@ Deno.test('copy requires native verification of a server JWT and fails closed', 
     return new Response(null, { status: nativeStatus });
   };
   try {
-    const handler = guardCopyHandler(() => { called++; return new Response('called'); });
+    const handler = guardCopyHandler(() => { called++; return new Response('called'); }, 'public-product');
     for (const header of ['', 'Bearer wrong', 'Bearer {"role":"service_role"}', 'Bearer ' + jwt('authenticated'), 'Bearer ' + jwt('service_role', 'other-project')]) {
       if ((await handler(new Request(copyUrl, { headers: { authorization: header } }))).status !== 403) throw new Error('client_allowed');
     }
@@ -32,4 +32,32 @@ Deno.test('copy requires native verification of a server JWT and fails closed', 
     try { await handler(request()); throw new Error('mismatch_allowed'); }
     catch (e) { if (!(e instanceof Error) || e.message !== 'copy_preview_target_mismatch') throw e; }
   } finally { globalThis.fetch = originalFetch; Deno.env.delete('SUPABASE_URL'); }
+});
+Deno.test('QA identity needs native user and current private lease; outbound paths are always closed',async()=>{
+ Deno.env.set('SUPABASE_URL',copyUrl);Deno.env.set('SUPABASE_ANON_KEY','synthetic-anon');
+ const original=globalThis.fetch;let lease=true,userOk=true,calls=0,handled=0;
+ const uid='ffffffff-0000-4000-8000-000000000004';
+ const token=(iss=copyUrl+'/auth/v1')=>btoa('{}')+'.'+btoa(JSON.stringify({role:'authenticated',iss,sub:uid}))+'.synthetic';
+ globalThis.fetch=async(input,init)=>{
+  calls++;const url=String(input);
+  if(url===copyUrl+'/auth/v1/user')return Response.json({id:uid},{status:userOk?200:401});
+  if(url===copyUrl+'/rest/v1/rpc/copy_preview_is_qa_user'){
+   if(init?.method!=='POST' || JSON.parse(String(init.body)).uid!==uid)throw Error('wrong_lease_probe');
+   return Response.json(lease);
+  }
+  throw Error('unexpected_native_request');
+ };
+ try {
+  const h=guardCopyHandler(()=>{handled++;return new Response('ok');},'public-product');
+  const req=(t=token(),query='')=>new Request(copyUrl+'/functions/v1/public-product'+query,{headers:{authorization:'Bearer '+t}});
+  if((await h(req())).status!==200 || handled!==1)throw Error('verified_QA_denied');
+  lease=false;if((await h(req())).status!==403 || handled!==1)throw Error('removed_QA_allowed');
+  lease=true;userOk=false;if((await h(req())).status!==403)throw Error('invalid_signature_allowed');
+  userOk=true;const before=calls;if((await h(req(token('https://foreign.supabase.co/auth/v1')))).status!==403 || calls!==before)throw Error('foreign_issuer_probed');
+  if((await h(req(token(),'?user_id=ffffffff-0000-4000-8000-000000000005'))).status!==403)throw Error('foreign_user_lookup_allowed');
+  for(const name of ['bepaid-create-token','telegram-admin-chat','send-invoice','sms-send','process-scheduled-broadcasts','__unbound__']){
+   const n=calls;const denied=guardCopyHandler(()=>{throw Error('outbound_handler_called');},name);
+   if((await denied(new Request(copyUrl,{headers:{authorization:'Bearer '+jwt()}}))).status!==403 || calls!==n)throw Error('outbound_reached_native_or_handler');
+  }
+ } finally {globalThis.fetch=original;Deno.env.delete('SUPABASE_URL');Deno.env.delete('SUPABASE_ANON_KEY');}
 });
