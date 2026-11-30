@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Temporary native Auth/RLS QA on the closed copy. Secrets stay in process memory."""
-import argparse,json,os,time,uuid,urllib.request,urllib.error
+import argparse,json,os,time,uuid,signal,urllib.request,urllib.error
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -44,6 +44,7 @@ def run(a):
   if proof.get('target_ref')!=TARGET or proof.get('state')!='verified':raise RuntimeError('verified_closed_copy_required')
   if a.receipt.exists():raise RuntimeError('previous_qa_requires_reconciliation')
   config=mgmt('/config/auth')
+  if config.get('security_captcha_enabled'):raise RuntimeError('captcha_requires_supported_qa_flow_no_bypass')
   if config.get('disable_signup') is not True or config.get('external_email_enabled') is not False or config.get('hook_custom_access_token_enabled') is not True or config.get('hook_custom_access_token_uri')!=HOOK:raise RuntimeError('closed_config_required')
   before=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa_registry,(SELECT count(*) FROM net.http_request_queue) http,(SELECT count(*) FROM cron.job WHERE active) cron;")[0]
   if before['users']!=513 or before['objects']!=3526 or before['qa_registry'] or before['http'] or before['cron']:raise RuntimeError('baseline_drift')
@@ -78,7 +79,7 @@ def run(a):
   if not a.cleanup_only:
    passwords={};tokens={};refreshes={}
    for n in (1,2):
-    email='copy-http-qa-'+result['nonce']+'-'+str(n)+'@example.invalid';password=os.urandom(24).hex();passwords[email]=password
+    email='copy-http-qa-'+result['nonce']+'-'+str(n)+'@example.invalid';password=os.urandom(24).hex()+'Aa1!';passwords[email]=password
     if sql("SELECT count(*) n FROM public.profiles WHERE lower(trim(email))="+literal(email))[0]['n']:raise RuntimeError('synthetic_email_collision')
     item={'email':email,'create_dispatching':True};result['users'].append(item);save()
     status,user=auth('/admin/users',{'email':email,'password':password,'email_confirm':True,'app_metadata':{'copy_qa_run':result['nonce']},'user_metadata':{'full_name':'Synthetic Copy QA '+str(n)}},'POST',admin=True)
@@ -123,5 +124,8 @@ def main():
  if not a.cleanup_only and not a.closed_proof:p.error('closed_proof_required')
  run(a)
 if __name__=='__main__':
+ def terminate(signum,frame):raise SystemExit(124)
+ signal.signal(signal.SIGTERM,terminate)
+ signal.signal(signal.SIGINT,terminate)
  try:main()
  except Exception as e:print(json.dumps({'state':'STOP','error_type':type(e).__name__,'reason':str(e) if isinstance(e,RuntimeError) else 'details_suppressed'}));raise SystemExit(1)
