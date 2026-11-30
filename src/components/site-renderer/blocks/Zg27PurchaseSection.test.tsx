@@ -14,6 +14,7 @@ vi.mock('@/hooks/useComposableQuoteSummary',()=>({useComposableQuoteSummary:(...
 vi.mock('@/hooks/usePermissions',()=>({usePermissions:()=>({isAdmin:false,isSuperAdmin:false})}));
 vi.mock('@/hooks/useTelegramLink',()=>({useTelegramLinkStatus:()=>({isLinked:true,isLoading:false}),useStartTelegramLink:()=>({})}));
 vi.mock('@/components/auth/InlineAuthForm',()=>({InlineAuthForm:(props:any)=>{mock.inlineAuth(props);return <div>Каноническая форма входа</div>}}));
+vi.mock('@/components/payment/InvoiceCheckoutDialog',()=>({InvoiceCheckoutDialog:(props:any)=><div data-testid="invoice-dialog">{props.offerId}|{props.amount}|{props.tariffName}</div>}));
 const content = { product_id: 'e71c0dbb-baf2-4b6c-a950-bf0f728708af', page_slug: 'zg27povtor' };
 const quote = { status: 'ready', category: 'repeat', policy_version: 'zg27-v1', product_id: content.product_id,
   offers: [[89000],[44500,44500],[29667,29667,29666]].map((amounts, i) => ({ offer_id: `offer-${i+1}`, tariff_id: 'tariff-repeat',
@@ -27,6 +28,16 @@ function view(autoOpen=true) {
 beforeEach(() => { mock.user = null; mock.invoke.mockReset();mock.inlineAuth.mockClear();mock.legacyQuote.mockReset().mockReturnValue({items:[],total:null}); mock.getSession.mockReset().mockImplementation(async () => ({ data: { session: mock.user ? { user: mock.user, access_token: 'synthetic' } : null } })); });
 afterEach(cleanup);
 describe('ZG27 purchase section commercial scenario', () => {
+  it('offers the legal entity invoice only when the server quotes it and opens the shared invoice dialog',async()=>{
+    mock.user={id:'user-a'};mock.invoke.mockResolvedValue({data:{...quote,invoice_offer:{offer_id:'invoice-offer',tariff_id:'tariff-repeat',total_minor:89000}},error:null});
+    view();fireEvent.click(await screen.findByRole('button',{name:'Оплатить от юрлица / ИП'}));
+    expect(screen.getByTestId('invoice-dialog')).toHaveTextContent('invoice-offer|890|Повторное участие');
+    expect(screen.queryByText(/Повторное участие:/)).not.toBeInTheDocument();
+  });
+  it('hides the legal entity invoice without a server invoice offer',async()=>{
+    mock.user={id:'user-a'};mock.invoke.mockResolvedValue({data:quote,error:null});view();
+    await screen.findByText(/Повторное участие:/);expect(screen.queryByRole('button',{name:'Оплатить от юрлица / ИП'})).not.toBeInTheDocument();
+  });
   it('renderer headless metadata ignores visual padding settings and adds no wrapper/layout block',()=>{
     mock.user={id:'user-a'};
     const v=render(<QueryClientProvider client={new QueryClient()}><MemoryRouter future={{v7_startTransition:true,v7_relativeSplatPath:true}}><SitePageRenderer pageId="page" blocks={[

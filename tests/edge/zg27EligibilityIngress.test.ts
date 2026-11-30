@@ -112,7 +112,7 @@ it('direct Stripe helper rejects invoice offers before credentials, order claims
   expect(f.effect).not.toHaveBeenCalled(); expect(h.effects).not.toHaveBeenCalled();
 });
 
-for (const endpoint of ['invoice-checkout-issue', 'bepaid-create-token', 'public-create-installment-link']) {
+for (const endpoint of ['bepaid-create-token', 'public-create-installment-link']) {
   it(`actual ${endpoint} denies invoice offers without any document, link, order or provider writes`, async () => {
     const f = fixture(); Object.assign(f.state.offer, { offer_type: 'invoice', payment_method: 'bank_transfer' });
     f.db.auth.getUser = async () => ({ data: { user: { id: 'recipient', email: 'synthetic@example.invalid' } }, error: null });

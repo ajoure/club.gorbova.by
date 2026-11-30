@@ -1,4 +1,4 @@
-import { assertZg27Checkout, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
+import { assertZg27Checkout, Zg27CheckoutError, type Zg27InvoiceAccessContext } from '../_shared/zg27-checkout-guard.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 /**
  * invoice-checkout-issue
@@ -154,10 +154,20 @@ Deno.serve(async (req) => {
     return json({ error: "quote_product_mismatch" }, 400);
   }
 
+  // ZG27: the authenticated buyer may invoice only the full price of their own
+  // participation category, without add-ons or price adjustments.
+  let zg27InvoiceAccess: Zg27InvoiceAccessContext | undefined;
   try {
     const quote = await assertZg27Checkout({ db: admin, userId: user.id, productId: body.product_id,
-      tariffId: primaryQuoteItem.tariff_id, offerId: body.offer_id, amountMinor: Math.round(Number(composableQuote.total) * 100), currency: composableQuote.currency });
-    if (quote.applicable) return json({ error: 'zg27_invoice_unavailable' }, 409);
+      tariffId: primaryQuoteItem.tariff_id, offerId: body.offer_id, amountMinor: Math.round(Number(composableQuote.total) * 100),
+      currency: composableQuote.currency, installmentCount: 1, allowSelfInvoice: true });
+    if (quote.applicable) {
+      if (!quote.invoiceAccess) return json({ error: 'zg27_invoice_unavailable' }, 409);
+      if (composableQuote.items.length !== 1 || Number(composableQuote.adjustment_amount ?? 0) !== 0) {
+        return json({ error: 'zg27_invoice_composition_unsupported' }, 403);
+      }
+      zg27InvoiceAccess = quote.invoiceAccess;
+    }
   } catch (error) { return json({ error: error instanceof Zg27CheckoutError ? error.code : 'zg27_eligibility_unavailable' }, error instanceof Zg27CheckoutError ? error.status : 503); }
 
   // 1. Профиль пользователя (profiles.user_id = auth.user.id).
@@ -236,10 +246,13 @@ Deno.serve(async (req) => {
       requisites: requisitesSnapshot,
       captured_at: new Date().toISOString(),
     },
+    ...(zg27InvoiceAccess ? { zg27_invoice_access: zg27InvoiceAccess } : {}),
     composable_checkout: composableQuote,
     // Подсказка для canonical-document-generate-strict: он умеет брать
     // client_legal_details по _provenance.customer_legal_details_id.
     document_data: {
+      ...(zg27InvoiceAccess ? { service_period_from: zg27InvoiceAccess.service_period_from,
+        service_period_to: zg27InvoiceAccess.service_period_to, months_count: null } : {}),
       service_name: (() => {
         const items = composableQuote.items ?? [];
         const primary = items.find((i: any) => i?.role === 'primary') ?? items[0];
@@ -285,6 +298,10 @@ Deno.serve(async (req) => {
     customer_email: profile.email,
     reconcile_source: "invoice_checkout",
     meta: orderMeta,
+    ...(zg27InvoiceAccess ? { purchase_snapshot: {
+      course_access: { kind: "fixed_exclusive_end", timezone: "Europe/Minsk", end_exclusive: zg27InvoiceAccess.access_end_exclusive },
+      planned_access_end_at: zg27InvoiceAccess.access_end_exclusive,
+    } } : {}),
   };
   if (routingSnapshot) {
     orderInsert.pipeline_id = routingSnapshot.pipeline_id;
