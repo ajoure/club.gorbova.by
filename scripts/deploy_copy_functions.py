@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Plan/deploy exact committed Edge Functions, with independent configuration readback."""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+
+TARGET = 'ypwsuumurrtkxatoyqhk'
+SOURCE = 'hdjgkjceownmmnrqqtuz'
+DEFAULT_ARTIFACTS = '/Users/fs/CodexWorkspace/Artifacts/gorbova-supabase-migration-plan-2026-11-09'
+
+
+def git(root, *args):
+    return subprocess.check_output(['git', '-C', str(root), *args], text=True)
+
+
+def explicit_jwt(text):
+    """Missing values inherit from history; an explicit false overrides older true."""
+    result = {}
+    section = None
+    for line in text.splitlines():
+        header = re.fullmatch(r'\s*\[functions\.([\w-]+)\]\s*(?:#.*)?', line)
+        if header:
+            section = header[1]
+        elif re.match(r'\s*\[', line):
+            section = None
+        value = re.fullmatch(r'\s*verify_jwt\s*=\s*(true|false)\s*(?:#.*)?', line)
+        if section and value:
+            result[section] = value[1] == 'true'
+    return result
+
+
+def manifest(root, revision):
+    sha = git(root, 'rev-parse', '--verify', revision + '^{commit}').strip()
+    names = sorted({p.split('/')[2] for p in git(root, 'ls-tree', '-r', '--name-only', sha,
+                   'supabase/functions').splitlines() if re.fullmatch(r'supabase/functions/[\w-]+/index\.ts', p)})
+    if not names:
+        raise RuntimeError('No functions found')
+    latest = {}
+    for commit in git(root, 'rev-list', sha, '--', 'supabase/config.toml').splitlines():
+        for name, value in explicit_jwt(git(root, 'show', commit + ':supabase/config.toml')).items():
+            latest.setdefault(name, value)
+    return {'sha': sha, 'project_ref': TARGET, 'functions': [
+        {'name': name, 'verify_jwt': latest.get(name, False)} for name in names]}
+
+
+def safe_cli(args, cwd):
+    # Raw CLI output can contain credentials or signed upload URLs. Keep it in
+    # memory only; the durable log contains names, exit codes and digests.
+    proc = subprocess.run(['supabase', *args], cwd=cwd, capture_output=True, text=True)
+    digest = hashlib.sha256((proc.stdout + proc.stderr).encode()).hexdigest()
+    return proc, digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--project-ref', required=True, choices=[TARGET])
+    parser.add_argument('--revision', default='HEAD')
+    parser.add_argument('--expected-functions', type=int, default=375)
+    parser.add_argument('--expected-jwt', type=int, default=35)
+    parser.add_argument('--artifacts', type=Path, default=Path(DEFAULT_ARTIFACTS))
+    parser.add_argument('--execute', action='store_true')
+    args = parser.parse_args()
+    root = Path(git(Path(__file__).resolve().parent, 'rev-parse', '--show-toplevel').strip())
+    plan = manifest(root, args.revision)
+    count = len(plan['functions'])
+    jwt_count = sum(f['verify_jwt'] for f in plan['functions'])
+    if (count, jwt_count) != (args.expected_functions, args.expected_jwt):
+        raise SystemExit(f'STOP manifest drift: actual={count}/{jwt_count}, expected={args.expected_functions}/{args.expected_jwt}')
+    args.artifacts.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    run = args.artifacts / f'copy-functions-{stamp}'
+    run.mkdir(mode=0o700)
+    (run / 'manifest.json').write_text(json.dumps(plan, indent=2) + '\n')
+    print(f'PLAN sha={plan["sha"]} functions={count} jwt={jwt_count} artifacts={run}', flush=True)
+    if not args.execute:
+        return
+    if git(root, 'status', '--porcelain', '--untracked-files=no').strip():
+        raise SystemExit('STOP tracked worktree changes; commit the reviewed script first')
+    lock = Path('/Users/fs/CodexWorkspace/Coordination/locks/supabase-' + TARGET + '.lock')
+    # Existing locks, even stale ones, must never be removed or bypassed.
+    with lock.open('x') as handle:
+        handle.write(f'owner=codex\ntask=GORBOVA-COPY-FUNCTIONS-DEPLOY\nsince={stamp}\npurpose=exact-SHA copy functions deploy\n')
+    summary = {'sha': plan['sha'], 'project_ref': TARGET, 'deployed': [], 'verified': False}
+    try:
+        with tempfile.TemporaryDirectory(prefix='gorbova-copy-functions-') as tmp:
+            scratch = Path(tmp)
+            # Export only committed function source, never env files or linked project state.
+            archive = subprocess.check_output(['git', '-C', str(root), 'archive', plan['sha'],
+                                               'supabase/functions'])
+            import io
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                tar.extractall(scratch, filter='data')
+            cfg = f'project_id = "{TARGET}"\n\n' + '\n'.join(
+                f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
+            (scratch / 'supabase/config.toml').write_text(cfg)
+            mcp = scratch / 'supabase/functions/mcp/index.ts'
+            content = mcp.read_text()
+            if content.count(f'var projectRef = "{SOURCE}";') != 1:
+                raise RuntimeError('STOP unexpected mcp projectRef source')
+            mcp.write_text(content.replace(f'var projectRef = "{SOURCE}";', f'var projectRef = "{TARGET}";'))
+            if SOURCE in mcp.read_text():
+                raise RuntimeError('STOP source ref remains in mcp')
+            for item in plan['functions']:
+                cmd = ['functions', 'deploy', item['name'], '--project-ref', TARGET, '--use-api']
+                if not item['verify_jwt']:
+                    cmd.append('--no-verify-jwt')
+                if item['name'] == 'training-copy-move':
+                    cmd += ['--import-map', 'supabase/functions/deno.json']
+                proc, digest = safe_cli(cmd, scratch)
+                record = {'name': item['name'], 'exit_code': proc.returncode, 'output_sha256': digest}
+                with (run / 'deploy.jsonl').open('a') as log:
+                    log.write(json.dumps(record) + '\n')
+                if proc.returncode:
+                    summary['failed'] = record
+                    raise RuntimeError(f'STOP deploy failed: {item["name"]}; inspect target before retry')
+                summary['deployed'].append(item['name'])
+                print(f'DEPLOY {len(summary["deployed"])}/{count} {item["name"]} PASS', flush=True)
+            proc, digest = safe_cli(['functions', 'list', '--project-ref', TARGET, '--output', 'json'], scratch)
+            if proc.returncode:
+                raise RuntimeError('STOP configuration readback failed')
+            remote = json.loads(proc.stdout)
+            actual = {f.get('slug', f.get('name')): f for f in remote}
+            mismatches = [f['name'] for f in plan['functions'] if f['name'] not in actual or
+                          actual[f['name']].get('verify_jwt') != f['verify_jwt']]
+            summary.update(verified=not mismatches, mismatches=mismatches,
+                           remote_count=len(remote), extras=sorted(set(actual) - {f['name'] for f in plan['functions']}))
+            if mismatches:
+                raise RuntimeError('STOP verify_jwt/name mismatch after deploy')
+    finally:
+        (run / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        lock.unlink()
+    print(f'PASS deployed={count} errors=0 readback=PASS', flush=True)
+
+
+if __name__ == '__main__':
+    main()
