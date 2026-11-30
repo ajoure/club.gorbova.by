@@ -7,6 +7,8 @@ DO $$ BEGIN
  OR (SELECT count(*) FROM auth.users)<>513 OR (SELECT count(*) FROM public.profiles)<>12099
  OR (SELECT count(*) FROM storage.objects)<>3526 OR EXISTS(SELECT 1 FROM copy_preview.qa_users)
  OR EXISTS(SELECT 1 FROM storage.buckets WHERE public) OR EXISTS(SELECT 1 FROM cron.job WHERE active) OR EXISTS(SELECT 1 FROM net.http_request_queue)
+ OR (SELECT count(*) FROM pg_policies WHERE schemaname='storage' AND policyname='copy_qa_original_public_assets_read')<>1
+ OR (SELECT md5(coalesce(jsonb_agg(to_jsonb(p) ORDER BY schemaname,tablename,policyname)::text,'')) FROM pg_policies p WHERE schemaname='storage' AND policyname<>'copy_qa_original_public_assets_read')<>'f4195f938953bc9c704bc1a068908011'
  OR EXISTS(SELECT 1 FROM pg_policies WHERE schemaname='storage' AND policyname LIKE 'copy_qa_ro_%')
  THEN RAISE EXCEPTION 'copy_qa_storage_baseline_or_target_drift'; END IF;
 END $$;
