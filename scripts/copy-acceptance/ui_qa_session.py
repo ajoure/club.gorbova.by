@@ -5,7 +5,7 @@ from pathlib import Path
 from http.server import HTTPServer,BaseHTTPRequestHandler
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
-from copy_qa_native import native_magic_link
+from copy_qa_native import native_magic_link,cleanup_test_consent_sql
 from cleanup_qa_referrals import cleanup_sql
 ORIGIN='https://new.gorbova.by';PORT=8772
 
@@ -108,6 +108,7 @@ def main(args):
     if not owned(user,u['email']):raise RuntimeError('cleanup_owner_guard')
     uid=str(uuid.UUID(user['id']));u['id']=uid;save();sql("DELETE FROM copy_preview.qa_users WHERE user_id="+lit(uid)+"::uuid")
     if u.get('admin_role_assigned'):sql("DELETE FROM public.user_roles_v2 WHERE user_id="+lit(uid)+"::uuid AND role_id IN (SELECT id FROM public.roles WHERE code='admin')")
+    u['test_consent_rows_removed']=len(sql(cleanup_test_consent_sql(uid,u['email'],state['nonce'])));save()
     profiles=sql("SELECT id::text FROM public.profiles WHERE user_id="+lit(uid)+"::uuid AND email="+lit(u['email']))
     if len(profiles)!=1:raise RuntimeError('cleanup_profile_owner_guard')
     u['profile_ids']=[str(uuid.UUID(x['id'])) for x in profiles];save()
