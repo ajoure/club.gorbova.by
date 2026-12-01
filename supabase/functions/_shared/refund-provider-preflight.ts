@@ -24,19 +24,23 @@ export async function readRefundProviderProof(
     // This endpoint is not a refund ledger; absence of a refunds field is not proof of zero refunds.
     refund_history_verified: false,
   };
-  const subscriptions = await Promise.all(subscriptionIds.map(async id => {
-    const r = await get(`https://api.bepaid.by/subscriptions/${encodeURIComponent(id)}`);
-    const s = r.data?.subscription ?? r.data;
-    const state = status(s?.state ?? s?.status);
-    const idMatches = (s?.id ?? s?.subscription_id) === id;
-    return { id, http: r.http, status: state, id_matches: idMatches,
-      terminal: idMatches && r.http === 200 && ['canceled','cancelled','completed'].includes(state),
-      next_charge_at: date(s?.renew_at ?? s?.next_billing_at),
-      created_at: date(s?.created_at), canceled_at: date(s?.canceled_at ?? s?.cancelled_at),
-      billing_cycles: count(s?.plan?.billing_cycles ?? s?.billing_cycles),
-      paid_billing_cycles: count(s?.paid_billing_cycles),
-    };
-  }));
+  const subscriptions = [];
+  // Bound provider concurrency independently of the number of local records.
+  for (let start = 0; start < subscriptionIds.length; start += 5) {
+    subscriptions.push(...await Promise.all(subscriptionIds.slice(start, start + 5).map(async id => {
+      const r = await get(`https://api.bepaid.by/subscriptions/${encodeURIComponent(id)}`);
+      const s = r.data?.subscription ?? r.data;
+      const state = status(s?.state ?? s?.status);
+      const idMatches = (s?.id ?? s?.subscription_id) === id;
+      return { id, http: r.http, status: state, id_matches: idMatches,
+        terminal: idMatches && r.http === 200 && ['canceled','cancelled','completed'].includes(state),
+        next_charge_at: date(s?.renew_at ?? s?.next_billing_at),
+        created_at: date(s?.created_at), canceled_at: date(s?.canceled_at ?? s?.cancelled_at),
+        billing_cycles: count(s?.plan?.billing_cycles ?? s?.billing_cycles),
+        paid_billing_cycles: count(s?.paid_billing_cycles),
+      };
+    })));
+  }
   return { checked_at: new Date().toISOString(), transaction, subscriptions,
     all_subscriptions_terminal: subscriptions.length > 0 && subscriptions.every(s => s.terminal) };
 }
