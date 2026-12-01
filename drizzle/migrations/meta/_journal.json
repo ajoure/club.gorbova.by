@@ -295,6 +295,27 @@
       "when": 1795802816656,
       "tag": "0041_historical_manual_installments",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796128216944,
+      "tag": "0042_equivalent_club_rule_source_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796128305301,
+      "tag": "0043_club_paid_credit_transfer",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796128389189,
+      "tag": "0044_historical_cb_participation",
+      "breakpoints": true
     }
   ]
 }
