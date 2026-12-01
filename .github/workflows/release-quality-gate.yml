@@ -55,6 +55,8 @@ jobs:
         run: |
           node tests/sql/telegram-funnel-timed-next.mjs
           node tests/sql/telegram-funnel-crm-stages.mjs
+      - name: ZG27 historical participation SQL and service-role contracts
+        run: node tests/sql/zg27-eligibility.mjs
       - name: BKB custdev ownership, autosave and SQL contracts
         run: |
           node --experimental-strip-types --test scripts/tests/custdev-workspace.test.mjs scripts/tests/custdev-handler.test.mjs
