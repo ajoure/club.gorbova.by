@@ -367,7 +367,7 @@ export function useCreateTariffPrice() {
 export function useUpdateTariffPrice() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, ...price }: Partial<TariffPrice> & { id: string }) => {
+    mutationFn: async ({ id, final_price: _generatedFinalPrice, ...price }: Partial<TariffPrice> & { id: string }) => {
       const { data, error } = await supabase
         .from("tariff_prices")
         .update(price)
