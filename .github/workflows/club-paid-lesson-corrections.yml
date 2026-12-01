@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'supabase/migrations/*_club_paid_lesson_corrections.sql'
+      - 'supabase/migrations/*_club_paid_credit_transfer.sql'
       - 'scripts/club-paid-lessons/**'
       - '.github/workflows/club-paid-lesson-corrections.yml'
   push:
     branches: [main]
     paths:
       - 'supabase/migrations/*_club_paid_lesson_corrections.sql'
+      - 'supabase/migrations/*_club_paid_credit_transfer.sql'
       - 'scripts/club-paid-lessons/**'
       - '.github/workflows/club-paid-lesson-corrections.yml'
   workflow_dispatch:
