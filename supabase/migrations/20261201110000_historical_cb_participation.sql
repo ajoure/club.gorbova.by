@@ -49,7 +49,7 @@ CREATE TRIGGER historical_cb_participation_audit_append_only BEFORE UPDATE OR DE
 
 CREATE FUNCTION public.has_confirmed_historical_cb_participation_v1(p_user_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
- SELECT p_user_id IS NOT NULL AND EXISTS(
+ SELECT coalesce(auth.role()='service_role',false) AND p_user_id IS NOT NULL AND EXISTS(
  SELECT 1 FROM private.historical_cb_participation_confirmations c
  JOIN public.profiles p ON p.id=c.profile_id AND p.user_id=c.user_id
  WHERE c.user_id=p_user_id AND c.revoked_at IS NULL
@@ -57,7 +57,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  WHERE a.confirmation_id=c.id AND a.event='confirm' AND a.operation_key=c.operation_key
  AND a.snapshot=to_jsonb(c) AND a.evidence_ref=c.evidence_ref AND a.approval_ref=c.approval_ref AND a.operator_ref=c.operator_ref));
 $$;
-CREATE FUNCTION public.record_historical_cb_participation_v1(
+CREATE FUNCTION private.record_historical_cb_participation_v1(
  p_operation_key text,p_user_id uuid,p_profile_id uuid,p_product_id uuid,
  p_evidence_ref text,p_approval_ref text,p_operator_ref text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -83,7 +83,7 @@ DECLARE c private.historical_cb_participation_confirmations; BEGIN
  VALUES(c.id,p_operation_key,'confirm',p_evidence_ref,p_approval_ref,p_operator_ref,to_jsonb(c));
  RETURN jsonb_build_object('id',c.id,'created',true,'revoked',false);
 END $$;
-CREATE FUNCTION public.revoke_historical_cb_participation_v1(
+CREATE FUNCTION private.revoke_historical_cb_participation_v1(
  p_id uuid,p_operation_key text,p_evidence_ref text,p_approval_ref text,p_operator_ref text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE c private.historical_cb_participation_confirmations; a private.historical_cb_participation_audit; BEGIN
@@ -107,11 +107,9 @@ DECLARE c private.historical_cb_participation_confirmations; a private.historica
  RETURN jsonb_build_object('id',p_id,'revoked',true,'created',true);
 END $$;
 REVOKE ALL ON FUNCTION public.has_confirmed_historical_cb_participation_v1(uuid),
- public.record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text),
- public.revoke_historical_cb_participation_v1(uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.has_confirmed_historical_cb_participation_v1(uuid),
- public.record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text),
- public.revoke_historical_cb_participation_v1(uuid,text,text,text,text) TO service_role;
+ private.record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text),
+ private.revoke_historical_cb_participation_v1(uuid,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.has_confirmed_historical_cb_participation_v1(uuid) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.zg27_purchase_eligibility_v1(p_user_id uuid,p_product_id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
@@ -199,6 +197,6 @@ DO $post$ BEGIN
  IF EXISTS(SELECT 1 FROM private.historical_cb_participation_confirmations)
  OR EXISTS(SELECT 1 FROM private.historical_cb_participation_audit)
  OR has_function_privilege('authenticated','public.has_confirmed_historical_cb_participation_v1(uuid)','EXECUTE')
- OR has_function_privilege('anon','public.record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text)','EXECUTE')
+ OR has_function_privilege('anon','private.record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text)','EXECUTE')
  THEN RAISE EXCEPTION 'cb_participation_postcondition_failed'; END IF;
 END $post$;

@@ -9,9 +9,11 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
  CREATE TABLE public.payments_v2(id uuid,order_id uuid,status text,is_deleted boolean,refunded_amount numeric,transaction_type text,amount numeric,currency text);
  CREATE TABLE public.entitlements(id uuid,user_id uuid,profile_id uuid,product_id uuid,product_code text,status text,meta jsonb DEFAULT '{}',order_id uuid);
  CREATE TABLE public.subscriptions_v2(id uuid,user_id uuid,profile_id uuid,product_id uuid,order_id uuid,status text,is_trial boolean,access_start_at timestamptz,meta jsonb DEFAULT '{}');`);
+await db.exec('GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;');
 await db.exec(sql);
 await db.exec(sql); // The function migration must be replay-safe.
-await db.exec('CREATE SCHEMA private; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY);');
+await db.exec('CREATE SCHEMA private; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE ROLE sandbox_exec_hdjgkjceownmmnrqqtuz; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO sandbox_exec_hdjgkjceownmmnrqqtuz;');
+await db.exec(`CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_setting('role',true) $$; GRANT USAGE ON SCHEMA auth TO service_role,sandbox_exec_hdjgkjceownmmnrqqtuz;`);
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261201110000_historical_cb_participation.sql', import.meta.url), 'utf8'));
 const user='00000000-0000-4000-8000-000000000001';
 const profile='00000000-0000-4000-8000-000000000002';
@@ -22,7 +24,7 @@ const product='e71c0dbb-baf2-4b6c-a950-bf0f728708af';
 const order='00000000-0000-4000-8000-000000000010';
 const checks=[];
 async function reset(){ await db.exec('TRUNCATE profiles,products_v2,orders_v2,payments_v2,entitlements,subscriptions_v2 CASCADE;'); await db.query('INSERT INTO profiles VALUES($1,$2)',[profile,user]); await db.query('INSERT INTO products_v2 VALUES($1,$2)',[cb,'cb20']); }
-async function result(actor=user, prod=product){ return (await db.query('SELECT zg27_purchase_eligibility_v1($1,$2) result',[actor,prod])).rows[0].result; }
+async function result(actor=user, prod=product){ await db.exec('SET ROLE service_role'); try { return (await db.query('SELECT zg27_purchase_eligibility_v1($1,$2) result',[actor,prod])).rows[0].result; } finally { await db.exec('RESET ROLE'); } }
 async function expectCategory(name,expected,actor=user,prod=product){ const r=await result(actor,prod); if(r.category!==expected || r.eligible!==(expected==='first'||expected==='repeat')) throw Error(name+JSON.stringify(r)); checks.push(name); }
 async function enroll(pid=cb,meta={},actor=user,status='expired',oid=null){ await db.query('INSERT INTO entitlements(user_id,product_id,status,meta,order_id) VALUES($1,$2,$3,$4,$5)',[actor,pid,status,meta,oid]); }
 async function paid(meta={},actor=user,pid=cb,price=100){ await db.query("INSERT INTO orders_v2(id,user_id,product_id,status,final_price,deal_date,currency,meta) VALUES($1,$2,$3,'paid',$4,'2025-01-01','BYN',$5)",[order,actor,pid,price,meta]); }
@@ -63,7 +65,7 @@ const snapshotSql = `SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(t)) FRO
  (SELECT jsonb_agg(to_jsonb(t)) FROM subscriptions_v2 t)) snapshot`;
 const before=JSON.stringify((await db.query(snapshotSql)).rows[0].snapshot);
 async function record(key='synthetic-confirm-owner-v1', actor=user, prof=profile, prod=cb, evidence='https://evidence.invalid/message/1') {
- return (await db.query('SELECT record_historical_cb_participation_v1($1,$2,$3,$4,$5,$6,$7) result',
+ return (await db.query('SELECT private.record_historical_cb_participation_v1($1,$2,$3,$4,$5,$6,$7) result',
  [key,actor,prof,prod,evidence,'synthetic-owner-approval','synthetic-operator'])).rows[0].result;
 }
 async function denied(name, action) { try { await action(); } catch { checks.push(name); return; } throw Error('accepted invalid action: '+name); }
@@ -85,23 +87,28 @@ await db.query('UPDATE profiles SET user_id=$1 WHERE id=$2',[user,profile]);
 await db.exec('GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role;');
 await db.exec('SET ROLE service_role');
 await expectCategory('actual service role resolves helper without private schema usage','first');
+await db.exec('SET ROLE service_role');
 await denied('service cannot read private confirmation table',()=>db.exec('SELECT * FROM private.historical_cb_participation_confirmations'));
 await db.exec('RESET ROLE');
+await db.exec('SET ROLE sandbox_exec_hdjgkjceownmmnrqqtuz');
+if((await db.query('SELECT public.has_confirmed_historical_cb_participation_v1($1) allowed',[user])).rows[0].allowed)throw Error('sandbox confirmation leak');
+await db.exec('RESET ROLE');checks.push('production default sandbox EXECUTE cannot reveal confirmation');
 if(before!==JSON.stringify((await db.query(snapshotSql)).rows[0].snapshot))throw Error('confirmation mutated business rows');
 checks.push('orders payments entitlements subscriptions unchanged');
 await enroll(old);await expectCategory('real old-ZG evidence still required for repeat','repeat');
 await db.exec('TRUNCATE entitlements');
-const revoke=async()=> (await db.query('SELECT revoke_historical_cb_participation_v1($1,$2,$3,$4,$5) result',
+const revoke=async()=> (await db.query('SELECT private.revoke_historical_cb_participation_v1($1,$2,$3,$4,$5) result',
  [c.id,'synthetic-revoke-owner-v1','https://evidence.invalid/revoke/1','synthetic-owner-revoke','synthetic-operator'])).rows[0].result;
 if(!(await revoke()).created||(await revoke()).created)throw Error('revoke idempotency failed');
 checks.push('revocation once with idempotent replay');
 await expectCategory('revoked confirmation closes eligibility without purchase relabeling','not_eligible');
 const audits=(await db.query('SELECT count(*)::int n FROM private.historical_cb_participation_audit')).rows[0].n;
 if(audits!==2)throw Error('audit not exactly confirm and revoke');checks.push('exactly one confirm and one revoke audit');
-for(const role of ['anon','authenticated']) for(const fn of ['has_confirmed_historical_cb_participation_v1(uuid)',
+for(const role of ['anon','authenticated','service_role','sandbox_exec_hdjgkjceownmmnrqqtuz']) for(const fn of ['has_confirmed_historical_cb_participation_v1(uuid)',
  'record_historical_cb_participation_v1(text,uuid,uuid,uuid,text,text,text)',
  'revoke_historical_cb_participation_v1(uuid,text,text,text,text)']) {
- if((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') allowed",[role,'public.'+fn])).rows[0].allowed)throw Error('confirmation privilege leak');
+ if(fn.startsWith('has_') && ['service_role','sandbox_exec_hdjgkjceownmmnrqqtuz'].includes(role))continue;
+ if((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') allowed",[role,(fn.startsWith('has_')?'public.':'private.')+fn])).rows[0].allowed)throw Error('confirmation privilege leak');
  checks.push(role+' denied '+fn.split('(')[0]);
 }
 console.log(JSON.stringify({status:'PASS',tests:checks.length,checks},null,2)); await db.close();
