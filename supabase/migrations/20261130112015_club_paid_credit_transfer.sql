@@ -1,6 +1,5 @@
 -- Explicit owner-approved transfer of existing audited, exact-lesson credits.
 -- Original corrections, their audit, payments, orders and subscriptions are immutable here.
-BEGIN;
 DO $baseline$ BEGIN
  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_lesson_claim_valid(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM '482a569569022edc2a1ad6481313452c'
  OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_lesson_claim_valid_legacy(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM 'c930d75b027f5c2b74f16aa021bce680'
@@ -79,7 +78,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
  -- Historical consultation credit is evidenced as a credit, never relabelled as a Club payment.
  AND hp.profile_id=p.id AND hp.user_id=p.user_id AND hp.status::text='succeeded' AND hp.currency='BYN'
  AND hp.transaction_type='payment' AND NOT coalesce(hp.is_deleted,false)
- AND coalesce(hp.refunded_amount,0)>=0 AND hp.amount-greatest(coalesce(hp.refunded_amount,0),coalesce((SELECT sum(abs(z.amount)) FROM private.club_credit_reversals(hp.id,h.id) z WHERE NOT coalesce(z.is_deleted,false) AND lower(z.status::text) IN('succeeded','refunded','chargeback')),0))>=c.agreement_amount
+ AND coalesce(hp.refunded_amount,0)>=0 AND hp.amount-greatest(coalesce(hp.refunded_amount,0),coalesce((SELECT sum(abs(z.amount)) FROM private.club_credit_reversals(hp.id,h.id) z WHERE NOT coalesce(z.is_deleted,false) AND lower(z.status::text) IN('succeeded','refunded','partially_refunded','chargeback')),0))>=c.agreement_amount
  AND s.status::text='active' AND NOT coalesce(s.is_trial,false) AND s.access_start_at<=now() AND s.access_end_at>now()
  AND x.valid_until<=s.access_end_at AND x.valid_until>c.valid_until
  AND o.user_id=p.user_id AND o.profile_id=p.id AND o.product_id=s.product_id AND o.tariff_id=c.tariff_id
@@ -88,7 +87,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
  AND cp.status::text='succeeded' AND cp.currency='BYN' AND private.club_receipt_payment_kind(cp.transaction_type)
  AND NOT coalesce(cp.is_deleted,false) AND coalesce(cp.refunded_amount,0)=0 AND cp.amount>=o.final_price
  AND cp.paid_at>=s.access_start_at AND cp.paid_at<s.access_end_at AND cp.paid_at<=now()
- AND NOT EXISTS(SELECT 1 FROM private.club_credit_reversals(cp.id,s.id) rev WHERE NOT coalesce(rev.is_deleted,false) AND lower(rev.status::text) IN('succeeded','refunded','chargeback'))
+ AND NOT EXISTS(SELECT 1 FROM private.club_credit_reversals(cp.id,s.id) rev WHERE NOT coalesce(rev.is_deleted,false) AND lower(rev.status::text) NOT IN('failed','canceled','cancelled'))
  AND (SELECT count(*) FROM public.subscriptions_v2 q WHERE q.order_id=s.order_id AND q.user_id=p.user_id AND q.profile_id=p.id AND q.product_id=s.product_id AND q.tariff_id=s.tariff_id AND q.status::text='active' AND q.access_start_at<=now() AND q.access_end_at>now())=1
  AND l.is_active AND left(l.content_month::text,7)=c.deal_month AND public.training_release_guard(l.id)
  AND r.is_active AND r.grant_target_type='training_content' AND r.product_id=s.product_id AND r.tariff_id=s.tariff_id
@@ -149,12 +148,16 @@ END $$;
 DO $acl$ DECLARE f record; BEGIN
  FOR f IN SELECT p.oid::regprocedure signature,n.nspname='public' AS writer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname='private' AND p.proname IN('club_credit_reversals','club_credit_history','club_credit_current','club_credit_transfer_valid','club_paid_lesson_claim_valid')) OR (n.nspname='public' AND p.proname IN('preview_club_paid_credit_transfer','record_club_paid_credit_transfer')) LOOP
  EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated,service_role',f.signature);
- IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec_hdjgkjceownmmnrqqtuz') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM sandbox_exec_hdjgkjceownmmnrqqtuz',f.signature); END IF;
  IF f.writer THEN
  EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role',f.signature);
- IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec_hdjgkjceownmmnrqqtuz') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO sandbox_exec_hdjgkjceownmmnrqqtuz',f.signature); END IF;
  END IF;
  END LOOP;
- IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec_hdjgkjceownmmnrqqtuz') THEN REVOKE ALL ON private.club_paid_credit_transfers FROM sandbox_exec_hdjgkjceownmmnrqqtuz; END IF;
 END $acl$;
-COMMIT;
+DO $postcheck$ BEGIN
+ IF EXISTS(SELECT 1 FROM private.club_paid_credit_transfers)
+ OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_lesson_claim_valid_legacy(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM 'c930d75b027f5c2b74f16aa021bce680'
+ OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_receipt_valid(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM '056c6cac4337ee3c5fedb40dd3909f81'
+ OR has_function_privilege('authenticated','public.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE')
+ OR has_function_privilege('anon','public.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE')
+ THEN RAISE EXCEPTION 'credit_transfer_postcondition_failed'; END IF;
+END $postcheck$;

@@ -111,6 +111,16 @@ BEGIN
  IF public.user_has_training_lesson_access(u,l) THEN RAISE EXCEPTION 'separate current refund accepted';END IF;
  RAISE EXCEPTION 'rollback_test_mutation';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'rollback_test_mutation' THEN RAISE;END IF;END;
  PERFORM pg_temp.transfer_check(true,'separate current reversal refused');
+ -- Pending/processing/partially-refunded reversals must close the current source.
+ FOR cmd IN SELECT v FROM unnest(ARRAY['pending','processing','partially_refunded']) v LOOP
+ BEGIN
+ INSERT INTO public.payments_v2(id,profile_id,user_id,status,amount,reference_payment_id)
+ VALUES('00000000-0000-0000-0000-000000005031',p,u,cmd,1,cp);
+ IF public.user_has_training_lesson_access(u,l) THEN RAISE EXCEPTION 'noncancelled current refund accepted';END IF;
+ RAISE EXCEPTION 'rollback_test_mutation';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'rollback_test_mutation' THEN RAISE;END IF;END;
+ PERFORM pg_temp.transfer_check(true,'noncancelled current reversal refused: '||cmd);
+ END LOOP;
  UPDATE public.subscriptions_v2 SET access_end_at=cap+interval '1 month' WHERE id=s;
  PERFORM pg_temp.transfer_check((SELECT valid_until=cap FROM private.club_paid_credit_transfers WHERE correction_key=k),'renewal never extends transfer cap');
  UPDATE public.subscriptions_v2 SET access_end_at=cap WHERE id=s;
