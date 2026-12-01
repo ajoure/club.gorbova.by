@@ -15,6 +15,7 @@ await db.exec(read('supabase/migrations/20261119162522_club_paid_lesson_correcti
 // Base entities also used by legacy Python contract fixture.
 await db.exec(`INSERT INTO public.tariffs VALUES('00000000-0000-0000-0000-000000000003'),('00000000-0000-0000-0000-000000000081'); INSERT INTO public.training_modules VALUES('00000000-0000-0000-0000-000000000009',NULL,'11c9f1b8-0355-4753-bd74-40b42aa53616',true),('00000000-0000-0000-0000-000000000008','00000000-0000-0000-0000-000000000009',NULL,true); INSERT INTO public.access_rules VALUES('00000000-0000-0000-0000-000000000010','11c9f1b8-0355-4753-bd74-40b42aa53616','00000000-0000-0000-0000-000000000003','training_content','00000000-0000-0000-0000-000000000009',true,'{"access_mode":"full","allowed_lesson_ids":[],"allowed_module_ids":[],"match_purchase_month":true}');`);
 await db.exec(read('scripts/club-paid-lessons/receipt_contract.sql'));
+await db.exec('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO sandbox_exec_hdjgkjceownmmnrqqtuz;');
 await db.exec(read('supabase/migrations/20261130112015_club_paid_credit_transfer.sql'));
 await db.exec(read('scripts/club-paid-lessons/credit_transfer_contract.sql'));
 console.log(JSON.stringify({engine:'PGlite PostgreSQL',result:'PASS',assertions:(await db.query('SELECT count(*)::int n FROM receipt_checks')).rows[0].n,transfer_assertions:(await db.query('SELECT count(*)::int n FROM transfer_checks')).rows[0].n}));await db.close();

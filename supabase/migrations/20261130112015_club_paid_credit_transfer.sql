@@ -107,7 +107,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path='' AS $$
  THEN private.club_paid_lesson_claim_valid_legacy(c) ELSE private.club_paid_receipt_valid(c) END
 $$;
 
-CREATE FUNCTION public.preview_club_paid_credit_transfer(k uuid,s uuid,pay uuid,cap timestamptz)
+CREATE FUNCTION private.preview_club_paid_credit_transfer(k uuid,s uuid,pay uuid,cap timestamptz)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_transfers; BEGIN
  SELECT * INTO c FROM private.club_paid_lesson_corrections WHERE correction_key=k;
@@ -116,7 +116,7 @@ DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_trans
  x.original_claim:=to_jsonb(c);x.historical_snapshot:=private.club_credit_history(c);
  RETURN jsonb_build_object('eligible',private.club_credit_transfer_valid(c,x),'fingerprint',md5(jsonb_build_array(x.original_claim,x.historical_snapshot,private.club_credit_current(s,pay))::text),'valid_until',cap,'application_snapshot',private.club_credit_current(s,pay));
 END $$;
-CREATE FUNCTION public.record_club_paid_credit_transfer(k uuid,s uuid,pay uuid,cap timestamptz,expected_hash text,evidence text,operator_ref text)
+CREATE FUNCTION private.record_club_paid_credit_transfer(k uuid,s uuid,pay uuid,cap timestamptz,expected_hash text,evidence text,operator_ref text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_transfers; prior private.club_paid_credit_transfers; preview jsonb; BEGIN
  IF k IS NULL OR s IS NULL OR pay IS NULL OR cap IS NULL OR cap<=now() OR expected_hash IS NULL OR expected_hash !~ '^[0-9a-f]{32}$' OR evidence IS NULL OR length(evidence) NOT BETWEEN 16 AND 256 OR operator_ref IS NULL OR length(operator_ref) NOT BETWEEN 1 AND 96 THEN RAISE EXCEPTION 'invalid_credit_transfer_input'; END IF;
@@ -135,7 +135,7 @@ DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_trans
  PERFORM 1 FROM public.profiles WHERE id=c.profile_id FOR SHARE;
  PERFORM 1 FROM public.training_lessons WHERE id=c.lesson_id FOR SHARE;
  PERFORM 1 FROM public.access_rules WHERE id=c.rule_id FOR SHARE;
- preview:=public.preview_club_paid_credit_transfer(k,s,pay,cap);
+ preview:=private.preview_club_paid_credit_transfer(k,s,pay,cap);
  IF preview->>'fingerprint' IS DISTINCT FROM expected_hash THEN RAISE EXCEPTION 'credit_transfer_source_drift'; END IF;
  IF preview->>'eligible' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'credit_transfer_evidence_mismatch'; END IF;
  x.correction_key:=k;x.current_subscription_id:=s;x.current_payment_id:=pay;x.valid_until:=cap;
@@ -145,19 +145,19 @@ DECLARE c private.club_paid_lesson_corrections; x private.club_paid_credit_trans
  INSERT INTO private.club_paid_credit_transfers SELECT(x).*;
  RETURN jsonb_build_object('created',true,'active',private.club_credit_transfer_valid(c,x));
 END $$;
+-- Managed public-schema defaults grant sandbox EXECUTE. Keep all new writers private.
 DO $acl$ DECLARE f record; BEGIN
- FOR f IN SELECT p.oid::regprocedure signature,n.nspname='public' AS writer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname='private' AND p.proname IN('club_credit_reversals','club_credit_history','club_credit_current','club_credit_transfer_valid','club_paid_lesson_claim_valid')) OR (n.nspname='public' AND p.proname IN('preview_club_paid_credit_transfer','record_club_paid_credit_transfer')) LOOP
+ FOR f IN SELECT p.oid::regprocedure signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='private' AND p.proname IN('club_credit_reversals','club_credit_history','club_credit_current',
+ 'club_credit_transfer_valid','club_paid_lesson_claim_valid','preview_club_paid_credit_transfer','record_club_paid_credit_transfer') LOOP
  EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,anon,authenticated,service_role',f.signature);
- IF f.writer THEN
- EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role',f.signature);
- END IF;
  END LOOP;
 END $acl$;
 DO $postcheck$ BEGIN
  IF EXISTS(SELECT 1 FROM private.club_paid_credit_transfers)
  OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_lesson_claim_valid_legacy(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM 'c930d75b027f5c2b74f16aa021bce680'
  OR (SELECT md5(prosrc) FROM pg_proc WHERE oid='private.club_paid_receipt_valid(private.club_paid_lesson_corrections)'::regprocedure) IS DISTINCT FROM '056c6cac4337ee3c5fedb40dd3909f81'
- OR has_function_privilege('authenticated','public.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE')
- OR has_function_privilege('anon','public.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE')
+ OR has_function_privilege('authenticated','private.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE')
+ OR has_function_privilege('anon','private.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE')
  THEN RAISE EXCEPTION 'credit_transfer_postcondition_failed'; END IF;
 END $postcheck$;
