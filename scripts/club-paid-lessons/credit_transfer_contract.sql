@@ -42,17 +42,17 @@ BEGIN
  PERFORM pg_temp.transfer_check(NOT public.user_has_training_lesson_access(u,l),'expired original remains blocked before approval');
  FOR i IN 0..3 LOOP
  key_i:=('00000000-0000-0000-0000-'||lpad((5010+i)::text,12,'0'))::uuid;
- pr:=public.preview_club_paid_credit_transfer(key_i,s,cp,cap);
+ pr:=private.preview_club_paid_credit_transfer(key_i,s,cp,cap);
  PERFORM pg_temp.transfer_check((pr->>'eligible')::boolean,'explicit existing historical credit eligible');
  BEGIN
- PERFORM public.record_club_paid_credit_transfer(key_i,s,cp,cap,repeat('0',32),'synthetic-owner-transfer-approval','synthetic-operator');
+ PERFORM private.record_club_paid_credit_transfer(key_i,s,cp,cap,repeat('0',32),'synthetic-owner-transfer-approval','synthetic-operator');
  RAISE EXCEPTION 'bad CAS accepted'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'credit_transfer_source_drift' THEN RAISE;END IF;END;
- res:=public.record_club_paid_credit_transfer(key_i,s,cp,cap,pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
+ res:=private.record_club_paid_credit_transfer(key_i,s,cp,cap,pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
  PERFORM pg_temp.transfer_check((res->>'created')::boolean AND (res->>'active')::boolean,'exact transfer active');
- res:=public.record_club_paid_credit_transfer(key_i,s,cp,cap,pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
+ res:=private.record_club_paid_credit_transfer(key_i,s,cp,cap,pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
  PERFORM pg_temp.transfer_check(NOT(res->>'created')::boolean,'repeat idempotent');
  BEGIN
- PERFORM public.record_club_paid_credit_transfer(key_i,s,cp,cap+interval '1 day',pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
+ PERFORM private.record_club_paid_credit_transfer(key_i,s,cp,cap+interval '1 day',pr->>'fingerprint','synthetic-owner-transfer-approval','synthetic-operator');
  RAISE EXCEPTION 'conflicting repeat accepted'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'credit_transfer_idempotency_conflict' THEN RAISE;END IF;END;
  END LOOP;
  PERFORM pg_temp.transfer_check((SELECT count(*)=4 FROM private.club_paid_credit_transfers),'exactly four transfers');
@@ -101,7 +101,7 @@ BEGIN
  -- Even a freshly captured preview must not ignore the separate 50 refund.
  BEGIN
  UPDATE public.payments_v2 SET amount=51 WHERE id=ref;
- pr:=public.preview_club_paid_credit_transfer(k,s,cp,cap);
+ pr:=private.preview_club_paid_credit_transfer(k,s,cp,cap);
  IF (pr->>'eligible')::boolean THEN RAISE EXCEPTION 'fresh preview ignored net credit';END IF;
  RAISE EXCEPTION 'rollback_test_mutation';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'rollback_test_mutation' THEN RAISE;END IF;END;
  PERFORM pg_temp.transfer_check(true,'fresh preview counts legacy unlinked refund on historical Club order');
@@ -126,7 +126,8 @@ BEGIN
  UPDATE public.subscriptions_v2 SET access_end_at=cap WHERE id=s;
  SELECT md5(jsonb_build_array((SELECT jsonb_agg(to_jsonb(q) ORDER BY id) FROM public.orders_v2 q),(SELECT jsonb_agg(to_jsonb(q) ORDER BY id) FROM public.payments_v2 q),(SELECT jsonb_agg(to_jsonb(q) ORDER BY id) FROM public.subscriptions_v2 q),(SELECT jsonb_agg(to_jsonb(q) ORDER BY correction_key) FROM private.club_paid_lesson_corrections q),(SELECT jsonb_agg(to_jsonb(q) ORDER BY correction_key) FROM private.club_paid_lesson_correction_audit q))::text) INTO after;
  PERFORM pg_temp.transfer_check(before=after,'financial history original corrections and audit unchanged');
- PERFORM pg_temp.transfer_check(NOT has_function_privilege('authenticated','public.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE') AND NOT has_function_privilege('anon','public.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE'),'client writer and preview denied');
- PERFORM pg_temp.transfer_check(has_function_privilege('service_role','public.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE'),'controlled writer granted');
+ PERFORM pg_temp.transfer_check(NOT has_function_privilege('authenticated','private.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE') AND NOT has_function_privilege('anon','private.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE'),'client writer and preview denied');
+ PERFORM pg_temp.transfer_check(NOT has_function_privilege('service_role','private.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE'),'managed writer not exposed to application service role');
+ PERFORM pg_temp.transfer_check(NOT has_function_privilege('sandbox_exec_hdjgkjceownmmnrqqtuz','private.record_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz,text,text,text)','EXECUTE') AND NOT has_function_privilege('sandbox_exec_hdjgkjceownmmnrqqtuz','private.preview_club_paid_credit_transfer(uuid,uuid,uuid,timestamptz)','EXECUTE'),'managed default sandbox grants cannot reach private transfer writers');
  PERFORM pg_temp.transfer_check(NOT has_table_privilege('service_role','private.club_paid_credit_transfers','INSERT'),'no direct service write');
 END $test$;

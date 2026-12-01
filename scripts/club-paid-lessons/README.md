@@ -129,3 +129,13 @@ credits, payment/subscription changes, messages or impersonation.
 
 The same native PostgreSQL CI and offline PostgreSQL contracts cover the transfer,
 idempotency, drift/refund/expiry/revocation, exact UI keys and unchanged history.
+
+## Transfer writer and managed default privileges
+
+The new credit-transfer preview and writer live in `private`, without EXECUTE
+for any application role. Only the canonical privileged managed data channel
+can call them after approval. No new public RPC is created. Production public
+function defaults grant sandbox EXECUTE, so revoking only PUBLIC is insufficient.
+The offline and PostgreSQL CI fixtures reproduce that default explicitly and
+verify the sandbox cannot execute either private transfer function. Existing
+legacy/receipt writers, frozen verifiers and their permissions are unchanged.
