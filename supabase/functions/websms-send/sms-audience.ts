@@ -1,9 +1,11 @@
+import { parseBroadcastEmailActivity, assertBroadcastEmailActivityReady } from './broadcastEmailActivity.ts';
 import { parseTelegramFunnelSegment } from '../_shared/telegram-funnel-segments.ts';
 import { filterUsersByEducationCondition, parseEducationCondition } from '../_shared/broadcastEducation.ts';
 import { filterUsersByWebinarRegistration } from './webinarRegistration.ts';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Invalid exclusions must never silently turn a restricted SMS into a full-base send. */
 export function validateSmsAudienceFilters(filters:Record<string,any>){
+ if(Object.prototype.hasOwnProperty.call(filters,'email_activity'))parseBroadcastEmailActivity(filters.email_activity);
  if(Object.prototype.hasOwnProperty.call(filters,'funnel_segment'))parseTelegramFunnelSegment(filters.funnel_segment);
  for(const field of ['include','exclude']){
   if(filters[field]===undefined)continue;
@@ -23,6 +25,7 @@ export function validateSmsAudienceFilters(filters:Record<string,any>){
 /** Reuse contact filters, then the same education/webinar eligibility as other channels. */
 export async function resolveSmsAudience(db:any,filters:Record<string,any>){
  validateSmsAudienceFilters(filters);
+ await assertBroadcastEmailActivityReady(db,filters);
  if(filters.education!==undefined&&!parseEducationCondition(filters.education))throw Error('sms_education_filter_invalid');
  const rows:any[]=[];
  for(let offset=0;;offset+=200){

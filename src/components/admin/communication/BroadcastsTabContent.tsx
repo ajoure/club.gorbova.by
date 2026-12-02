@@ -103,6 +103,7 @@ import { WebinarRegistrationAudienceFilter } from "./WebinarRegistrationAudience
 import { isFullBroadcastAudience } from "@/lib/broadcastConfirmation";
 import { BroadcastSegmentFilter, broadcastSegmentError, assertBroadcastSegmentPreview } from "./BroadcastSegmentFilter";
 import type { TelegramFunnelSegment } from "./funnels/contracts";
+import { BroadcastEmailActivityFilter, broadcastEmailActivityError, assertBroadcastEmailActivityPreview, type BroadcastEmailActivity } from "./BroadcastEmailActivityFilter";
 import { smsAudienceCount, smsBroadcastRequestId, smsBroadcastCampaignId, smsTextFromMetadata } from "@/lib/smsBroadcast";
 import { readSitePageAutomationRequest, siteFormConditionForSave } from "@/lib/sitePageAutomation";
 
@@ -119,6 +120,7 @@ interface AudienceRule {
 }
 
 interface BroadcastFilters {
+  email_activity?: BroadcastEmailActivity;
   funnel_segment?: TelegramFunnelSegment;
   include: AudienceEntry[];
   exclude: AudienceEntry[];
@@ -326,11 +328,13 @@ export function BroadcastsTabContent() {
     education: filters.education,
     webinar_registration: filters.webinar_registration,
     funnel_segment: filters.funnel_segment,
+    email_activity: filters.email_activity,
     ...(filters.funnel_segment === undefined ? {} : { bot_ids: filters.bot_ids }),
     include_archived: includeArchived,
   }), [filters, includeArchived]);
 
-  const segmentError = broadcastSegmentError(filters.funnel_segment);
+  const segmentError = broadcastSegmentError(filters.funnel_segment) || broadcastEmailActivityError(filters.email_activity);
+  const requiresConfirmedAudience = filters.funnel_segment !== undefined || filters.email_activity !== undefined;
 
   // cf warning: check if message/email contains cf.product tokens
   const hasCfTokens = useMemo(() => {
@@ -486,6 +490,7 @@ export function BroadcastsTabContent() {
       }
       const r = (data ?? {}) as Record<string, unknown>;
       assertBroadcastSegmentPreview(filters.funnel_segment, r);
+      assertBroadcastEmailActivityPreview(filters.email_activity, r);
       return {
         funnelTotal: typeof r.funnel_total === "number" ? r.funnel_total : undefined,
         funnelAvailableCount: typeof r.funnel_available_count === "number" ? r.funnel_available_count : undefined,
@@ -511,7 +516,7 @@ export function BroadcastsTabContent() {
       return smsAudienceCount(data);
     }, retry: false,
   });
-  const hasAudienceError = !!segmentError || ((sendToTelegram || sendToEmail || filters.funnel_segment !== undefined) && !!audienceError) || (sendToSms && !!smsAudienceError);
+  const hasAudienceError = !!segmentError || ((sendToTelegram || sendToEmail || requiresConfirmedAudience) && !!audienceError) || (sendToSms && !!smsAudienceError);
 
   const { data: historyItems } = useQuery({
     queryKey: ["broadcast-history"],
@@ -1069,7 +1074,7 @@ export function BroadcastsTabContent() {
       }
       const af = (tpl.audience_filters as Record<string, unknown>) || {};
       setIncludeArchived(Boolean(af.include_archived));
-      if (af.include || af.exclude || af.club_ids || af.education || af.webinar_registration || Object.prototype.hasOwnProperty.call(af, "funnel_segment")) {
+      if (af.include || af.exclude || af.club_ids || af.education || af.webinar_registration || Object.prototype.hasOwnProperty.call(af, "funnel_segment") || Object.prototype.hasOwnProperty.call(af, "email_activity")) {
         setFilters({
           include: ((af.include as AudienceEntry[]) || []),
           exclude: ((af.exclude as AudienceEntry[]) || []),
@@ -1079,9 +1084,10 @@ export function BroadcastsTabContent() {
           education: af.education as BroadcastFilters["education"],
           webinar_registration: af.webinar_registration as BroadcastFilters["webinar_registration"],
           funnel_segment: af.funnel_segment as BroadcastFilters["funnel_segment"],
+          email_activity: af.email_activity as BroadcastFilters["email_activity"],
         });
       } else {
-        setFilters(current => ({ ...current, funnel_segment: undefined }));
+        setFilters(current => ({ ...current, funnel_segment: undefined, email_activity: undefined }));
       }
       const mode = String(tpl.send_mode || "manual");
       templateMetadataRef.current = (tpl.metadata && typeof tpl.metadata === "object" && !Array.isArray(tpl.metadata)) ? tpl.metadata as Record<string, unknown> : {};
@@ -1259,8 +1265,8 @@ export function BroadcastsTabContent() {
 
   const handleSend = () => {
     if (segmentError) { toast.error(segmentError); return; }
-    if (filters.funnel_segment !== undefined && (audienceFetching || !audience || audienceError)) {
-      toast.error("Дождитесь подтверждённого расчёта сегмента перед отправкой");
+    if (requiresConfirmedAudience && (audienceFetching || !audience || audienceError)) {
+      toast.error("Дождитесь подтверждённого расчёта аудитории перед отправкой");
       return;
     }
     if (!pageAutomationReady) {
@@ -1351,7 +1357,7 @@ export function BroadcastsTabContent() {
   };
 
   const isSendDisabled =
-    (filters.funnel_segment !== undefined && (audienceFetching || !audience)) ||
+    (requiresConfirmedAudience && (audienceFetching || !audience)) ||
     !pageAutomationReady ||
     (!sendToTelegram && !sendToEmail && !sendToSms) ||
     hasAudienceError ||
@@ -2338,6 +2344,7 @@ export function BroadcastsTabContent() {
             </CardHeader>
             <CardContent className="space-y-4">
               <BroadcastSegmentFilter value={filters.funnel_segment} onChange={funnel_segment => setFilters(current => ({ ...current, funnel_segment }))} />
+              <BroadcastEmailActivityFilter value={filters.email_activity} onChange={email_activity => setFilters(current => ({ ...current, email_activity }))} />
 
               <WebinarRegistrationAudienceFilter value={filters.webinar_registration} onChange={value => setFilters(current => ({ ...current, webinar_registration: value }))} />
               <Separator />

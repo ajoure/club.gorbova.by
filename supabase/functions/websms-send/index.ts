@@ -1,3 +1,4 @@
+import { assertBroadcastEmailActivityReady } from './broadcastEmailActivity.ts';
 import { resolveSmsAudience, validateSmsAudienceFilters } from './sms-audience.ts';
 import { evaluateWebinarBroadcastGuards } from './webinarRegistration.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
@@ -42,6 +43,7 @@ Deno.serve(async(req)=>{
    const text=String(body.text??'').trim();
    const filters=body.filters&&typeof body.filters==='object'&&!Array.isArray(body.filters)?body.filters:{};
    try{validateSmsAudienceFilters(filters);}catch{return json(400,{error:'sms_filter_invalid'});}
+   await assertBroadcastEmailActivityReady(db,filters);
    if(!isSystem&&Object.keys(filters).some(k=>k.startsWith('__')||k==='direct_user_ids'||k==='direct_profile_ids'))return json(400,{error:'sms_filter_invalid'});
    const self=body.action==='test_self';if(self&&isSystem)return json(403,{error:'self_test_requires_user'});
    if(body.dry_run===true){
