@@ -1,3 +1,4 @@
+import { assertBroadcastEmailActivityReady, BroadcastEmailActivityError } from '../_shared/broadcastEmailActivity.ts';
 import { resolveBroadcastFunnelPreview } from '../_shared/broadcastFunnelSegment.ts';
 import { parseTelegramFunnelSegment, TelegramFunnelSegmentError } from '../_shared/telegram-funnel-segments.ts';
 import { filterUsersByWebinarRegistration } from "../broadcast-audience-preview/webinarRegistration.ts";
@@ -58,6 +59,8 @@ Deno.serve(async (req) => {
       return json({ error: "Некорректная страница получателей" }, 400);
     }
     const filters: Record<string, unknown> = body?.filters && typeof body.filters === "object" ? body.filters : {};
+    await assertBroadcastEmailActivityReady(admin, filters);
+    const emailMarker = Object.prototype.hasOwnProperty.call(filters, "email_activity") ? { email_activity_applied: true } : {};
     // The resolver delegates to contact/user-level RPCs which only accept the
     // bypass marker when auth.uid() is NULL (service role). The marker can
     // therefore never be used to escalate a browser session directly.
@@ -79,7 +82,7 @@ Deno.serve(async (req) => {
         if (filters.webinar_registration !== undefined) eligible = await filterUsersByWebinarRegistration(admin, [...eligible], filters.webinar_registration);
         return eligible;
       });
-      return json(preview);
+      return json({ ...preview, ...emailMarker });
     }
     if (filters.education || filters.webinar_registration !== undefined) {
       // Read bounded batches so PostgREST's row cap cannot hide later recipients.
@@ -116,6 +119,7 @@ Deno.serve(async (req) => {
       const telegramCount = activeProfiles.filter((profile) => profile.telegram_user_id).length;
       const emailCount = activeProfiles.filter((profile) => profile.email).length;
       return json({
+        ...emailMarker,
         telegram_count: telegramCount,
         email_count: emailCount,
         email_active_count: emailCount,
@@ -142,7 +146,7 @@ Deno.serve(async (req) => {
       console.error("[broadcast-audience-preview] resolve failed", error.code, error.message);
       return json({ error: "Не удалось рассчитать аудиторию. Повторите попытку." }, 500);
     }
-    return json(data ?? {
+    return json({ ...emailMarker, ...(data ?? {
       telegram_count: 0,
       email_count: 0,
       email_active_count: 0,
@@ -150,8 +154,9 @@ Deno.serve(async (req) => {
       email_no_account_count: 0,
       total_count: 0,
       users: [],
-    });
+    }) });
   } catch (error) {
+    if (error instanceof BroadcastEmailActivityError) return json({ error: "Некорректный фильтр по письмам" }, 400);
     if (error instanceof TelegramFunnelSegmentError) return json({ error: "Некорректный сегмент аудитории" }, 400);
     console.error("[broadcast-audience-preview] unexpected error", error);
     return json({ error: "Внутренняя ошибка расчёта аудитории" }, 500);

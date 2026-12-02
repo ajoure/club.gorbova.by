@@ -1,3 +1,3 @@
 // This digest covers the four CB21 function directories and shared function code.
 // The repository test recalculates it whenever those sources change.
-export const CB21_RELEASE_DIGEST = "565c1fefba8f6da8707a42044abb6db3af93012f14d99273e82f76bb868c6f26";
+export const CB21_RELEASE_DIGEST = "d1d8cb8aea33ea473c2a1a641d192d8d4747de1541816040c784c54913c0c73a";

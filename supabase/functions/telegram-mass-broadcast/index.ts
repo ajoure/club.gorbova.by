@@ -1,3 +1,4 @@
+import { assertBroadcastEmailActivityReady } from '../_shared/broadcastEmailActivity.ts';
 import { resolveBroadcastFunnelReachability } from '../_shared/broadcastFunnelSegment.ts';
 import { parseTelegramFunnelSegment } from '../_shared/telegram-funnel-segments.ts';
 import { drainFunnelQueue } from '../_shared/telegram-funnel.ts';
@@ -409,18 +410,20 @@ Deno.serve(async (req) => {
       }
     }
 
+    const hasEmailActivity = Object.prototype.hasOwnProperty.call(filters || {}, 'email_activity');
+    await assertBroadcastEmailActivityReady(supabase, filters || {});
     const hasFunnelSegment = Object.prototype.hasOwnProperty.call(filters || {}, 'funnel_segment');
     // Never let an invalid segment fall through to a full-base or legacy path.
     if (hasFunnelSegment) parseTelegramFunnelSegment((filters as any).funnel_segment);
     const hasIncludeArr = Array.isArray((filters as any)?.include);
     const hasExcludeArr = Array.isArray((filters as any)?.exclude);
     const hasClubIdsArr = Array.isArray((filters as any)?.club_ids);
-    const hasNewSchemaShape = hasFunnelSegment || hasIncludeArr || hasExcludeArr || hasClubIdsArr;
+    const hasNewSchemaShape = hasEmailActivity || hasFunnelSegment || hasIncludeArr || hasExcludeArr || hasClubIdsArr;
     const hasConditionAudience = Boolean((filters as any)?.education)
       || (isSystemActor
         && Array.isArray((filters as any)?.direct_user_ids)
         && (filters as any).direct_user_ids.length > 0);
-    const newSchemaHasContent = hasFunnelSegment ||
+    const newSchemaHasContent = hasEmailActivity || hasFunnelSegment ||
       (hasIncludeArr && ((filters as any).include as unknown[]).length > 0) ||
       (hasExcludeArr && ((filters as any).exclude as unknown[]).length > 0) ||
       (hasClubIdsArr && ((filters as any).club_ids as unknown[]).length > 0);
@@ -478,13 +481,14 @@ Deno.serve(async (req) => {
     });
 
     // Resolve audience via canonical RPC (supports include/exclude/clubs/channel)
-    const useNewSchema = hasFunnelSegment || Array.isArray(filters.include) || Array.isArray(filters.exclude) || Array.isArray(filters.club_ids);
+    const useNewSchema = hasEmailActivity || hasFunnelSegment || Array.isArray(filters.include) || Array.isArray(filters.exclude) || Array.isArray(filters.club_ids);
 
     let allowedUserIds: Set<string> | null = null;
 
     if (useNewSchema) {
       const rpcFilters = {
         ...(hasFunnelSegment ? { funnel_segment: (filters as any).funnel_segment } : {}),
+        ...(hasEmailActivity ? { email_activity: (filters as any).email_activity } : {}),
         include: filters.include || [],
         exclude: filters.exclude || [],
         club_ids: filters.club_ids || [],
@@ -494,7 +498,7 @@ Deno.serve(async (req) => {
       // Authorization has already been checked above. Use the service-only
       // wrapper so the obsolete entitlements.manage gate inside the legacy
       // resolver cannot reject valid contact-center managers.
-      if (hasFunnelSegment) {
+      if (hasFunnelSegment || hasEmailActivity) {
         allowedUserIds = new Set<string>();
         for (let offset = 0; ; offset += 200) {
           const { data, error } = await supabase.rpc('resolve_broadcast_audience_user_ids_system', { _filters: rpcFilters }).order('user_id').range(offset, offset + 199);
@@ -519,7 +523,7 @@ Deno.serve(async (req) => {
 
     // Build user query (include telegram_link_bot_id for per-bot segmentation)
     let allProfiles: any[] | null;
-    if (hasFunnelSegment) {
+    if (hasFunnelSegment || hasEmailActivity) {
       allProfiles = [];
       const ids = [...(allowedUserIds || [])];
       for (let offset = 0; offset < ids.length; offset += 200) {
