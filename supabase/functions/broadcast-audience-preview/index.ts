@@ -1,3 +1,5 @@
+import { resolveBroadcastFunnelPreview } from '../_shared/broadcastFunnelSegment.ts';
+import { parseTelegramFunnelSegment, TelegramFunnelSegmentError } from '../_shared/telegram-funnel-segments.ts';
 import { filterUsersByWebinarRegistration } from "../broadcast-audience-preview/webinarRegistration.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { filterUsersByEducationCondition } from "../_shared/broadcastEducation.ts";
@@ -63,6 +65,22 @@ Deno.serve(async (req) => {
       ...filters, __system_bypass: true,
       __preview_offset: pageOffset, __preview_limit: pageLimit,
     };
+    if (Object.prototype.hasOwnProperty.call(filters, "funnel_segment")) {
+      // Funnel selection has the same manage boundary as the funnel editor.
+      if (!isAdmin && !isSuperAdmin) {
+        const { data: canManage } = await admin.rpc("has_admin_section_access", {
+          _user_id: userId, _section_code: "communication", _min_level: "manage",
+        });
+        if (canManage !== true) return json({ error: "Недостаточно прав для выбора сегмента" }, 403);
+      }
+      parseTelegramFunnelSegment(filters.funnel_segment);
+      const preview = await resolveBroadcastFunnelPreview(admin, filters, pageOffset, pageLimit, async (userIds) => {
+        let eligible = await filterUsersByEducationCondition(admin, userIds, filters.education);
+        if (filters.webinar_registration !== undefined) eligible = await filterUsersByWebinarRegistration(admin, [...eligible], filters.webinar_registration);
+        return eligible;
+      });
+      return json(preview);
+    }
     if (filters.education || filters.webinar_registration !== undefined) {
       // Read bounded batches so PostgREST's row cap cannot hide later recipients.
       const userIds: string[] = [];
@@ -134,6 +152,7 @@ Deno.serve(async (req) => {
       users: [],
     });
   } catch (error) {
+    if (error instanceof TelegramFunnelSegmentError) return json({ error: "Некорректный сегмент аудитории" }, 400);
     console.error("[broadcast-audience-preview] unexpected error", error);
     return json({ error: "Внутренняя ошибка расчёта аудитории" }, 500);
   }

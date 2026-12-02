@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const guardSource=await readFile(new URL('../../supabase/functions/_shared/broadcast-guards.ts',import.meta.url),'utf8');
-const guards=await import(`data:text/javascript;base64,${Buffer.from(transpile(guardSource)).toString('base64')}`);
 const load=async(path,names,deps={})=>new Function(...Object.keys(deps),transpile((await readFile(new URL(path,import.meta.url),'utf8')).replace(/^import .*;\n/gm,'').replace(/export /g,''))+';return {'+names+'};')(...Object.values(deps));
+const {parseTelegramFunnelSegment}=await load('../../supabase/functions/_shared/telegram-funnel-segments.ts','parseTelegramFunnelSegment');
+const guards=await load('../../supabase/functions/_shared/broadcast-guards.ts','evaluateBroadcastGuards',{parseTelegramFunnelSegment});
 const {evaluateWebinarBroadcastGuards}=await load('../../supabase/functions/websms-send/webinarRegistration.ts','evaluateWebinarBroadcastGuards',{evaluateBroadcastGuards:guards.evaluateBroadcastGuards});
-const {validateSmsAudienceFilters}=await load('../../supabase/functions/websms-send/sms-audience.ts','validateSmsAudienceFilters');
+const {validateSmsAudienceFilters}=await load('../../supabase/functions/websms-send/sms-audience.ts','validateSmsAudienceFilters',{parseTelegramFunnelSegment});
 const source=await readFile(new URL('../../supabase/functions/websms-send/index.ts',import.meta.url),'utf8');
 const code=transpile(source.replace(/^import .*;\n/gm,''));
 const id='00000000-0000-4000-8000-000000000001';
@@ -36,4 +36,6 @@ f=fixture();r=await f.call({action:'broadcast',request_id:id,text:'Synthetic mes
 f=fixture();r=await f.call({action:'status',sms_id:id});assert.equal(r.status,200);assert.equal((await r.json()).status,'delivered');assert.equal(f.provider,1);assert.equal(f.updates[0].status,'delivered');passes++;
 for(const filters of [{exclude:[{mode:'typo'}]},{exclude:[{unknown:true}]},{exclude:[{mode:'purchased',tariff_ids:[null]}]},{bot_ids:[id]}]){f=fixture();r=await f.call({action:'broadcast',request_id:id,text:'Synthetic message',filters});assert.equal(r.status,400);assert.equal(f.provider,0);passes++;}
 f=fixture();r=await f.call({action:'broadcast',request_id:id,text:'Synthetic message',filters:{webinar_registration:{page_id:id,block_id:id}}});assert.equal(r.status,200);assert.equal(f.drained,0);passes++;
+f=fixture();r=await f.call({action:'broadcast',dry_run:true,filters:{funnel_segment:null}});assert.equal(r.status,400);assert.equal(f.selected,0);assert.equal(f.provider,0);passes++;
+f=fixture();r=await f.call({action:'broadcast',dry_run:true,filters:{funnel_segment:{version:1,root:{id:'country',kind:'field',field:'country',operator:'eq',value:'BY'}}}});assert.equal(r.status,200);assert.equal(f.provider,0);passes++;
 console.log('SMS real handler auth/preview/guards/idempotency/status: '+passes+' PASS');

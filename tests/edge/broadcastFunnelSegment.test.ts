@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest';
+import { resolveBroadcastFunnelBotIds, resolveBroadcastFunnelPreview, resolveBroadcastFunnelReachability } from '../../supabase/functions/_shared/broadcastFunnelSegment';
+
+const id = (n: number) => `${n.toString(16).padStart(8, '0')}-1111-4111-8111-111111111111`;
+const bot = id(10001), otherBot = id(10002);
+const segment = { version: 1, root: { id: 'group', kind: 'tag', tag: 'segment-a', negate: false } };
+const recipient = (n: number, has_dialog = n % 2 === 0) => ({ profile_id: id(n), user_id: id(n + 1000), full_name: null, has_dialog });
+
+function pagesDb(rows: ReturnType<typeof recipient>[], override?: (offset: number, page: any) => any) {
+  return { rpc: vi.fn(async (_name: string, args: any) => {
+    const page = { total: rows.length, available_count: rows.filter(row => row.has_dialog).length, recipients: rows.slice(args.p_offset, args.p_offset + args.p_limit) };
+    return { data: override ? override(args.p_offset, page) : page, error: null };
+  }) };
+}
+
+describe('canonical funnel reachability in broadcasts', () => {
+  it('reads bounded pages and counts only same-bot dialogs', async () => {
+    const rows = Array.from({ length: 205 }, (_, i) => recipient(i + 1));
+    const db = pagesDb(rows);
+    const result = await resolveBroadcastFunnelReachability(db, segment, [bot]);
+    expect(result.total).toBe(205);
+    expect(result.availableCount).toBe(102);
+    expect(result.profileIdsByBot.get(bot)?.size).toBe(102);
+    expect(db.rpc).toHaveBeenCalledTimes(2);
+    expect(db.rpc.mock.calls.every(([name, args]) => name === 'telegram_funnel_audience_service' && args.p_limit === 200 && args.p_bot === bot)).toBe(true);
+  });
+  it('unions reachability across bots without counting a profile twice', async () => {
+    const db = { rpc: vi.fn(async (_name, args) => ({ error: null, data: {
+      total: 3, available_count: 2,
+      recipients: [recipient(1, args.p_bot === bot), recipient(2, true), recipient(3, args.p_bot === otherBot)],
+    } })) };
+    const result = await resolveBroadcastFunnelReachability(db, segment, [bot, otherBot]);
+    expect(result.availableCount).toBe(3);
+    expect(result.profileIdsByBot.get(bot)?.has(id(3))).toBe(false);
+    expect(result.profileIdsByBot.get(otherBot)?.has(id(1))).toBe(false);
+  });
+  it('rejects a changing snapshot, incomplete page and a lying availability count', async () => {
+    const rows = Array.from({ length: 201 }, (_, i) => recipient(i + 1));
+    await expect(resolveBroadcastFunnelReachability(pagesDb(rows, (offset, page) => ({ ...page, total: offset ? 202 : 201 })), segment, [bot])).rejects.toThrow('audience_changed');
+    await expect(resolveBroadcastFunnelReachability(pagesDb(rows, (_offset, page) => ({ ...page, recipients: page.recipients.slice(0, 1) })), segment, [bot])).rejects.toThrow('audience_incomplete');
+    await expect(resolveBroadcastFunnelReachability(pagesDb([recipient(1, false)], (_offset, page) => ({ ...page, available_count: 1 })), segment, [bot])).rejects.toThrow('audience_changed');
+  });
+  it('rejects invalid AST before RPC and never falls back to all profiles', async () => {
+    const db = pagesDb([recipient(1)]);
+    await expect(resolveBroadcastFunnelReachability(db, null, [bot])).rejects.toThrow('telegram_funnel_segment_');
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+  it('chooses the same primary default, and rejects inactive requested bots', async () => {
+    const db = { from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ error: null, data: [{ id: otherBot, is_primary: false }, { id: bot, is_primary: true }] }) }) }) }) };
+    expect(await resolveBroadcastFunnelBotIds(db, [])).toEqual([bot]);
+    expect(await resolveBroadcastFunnelBotIds(db, [otherBot])).toEqual([otherBot]);
+    await expect(resolveBroadcastFunnelBotIds(db, [id(99999)])).rejects.toThrow('bot_unavailable');
+  });
+});
+
+function previewDb() {
+  const profiles = [1, 2].map(n => ({ id: id(n), user_id: id(n + 1000), full_name: `Profile ${n}`, email: `${n}@example.invalid`, telegram_user_id: 100 + n, is_archived: false, status: 'active' }));
+  const contacts = [...profiles.map(p => ({ profile_id: p.id, user_id: p.user_id, full_name: p.full_name, email: p.email, has_account: true, is_archived: false })),
+    { profile_id: id(3), user_id: null, full_name: 'Guest', email: 'guest@example.invalid', has_account: false, is_archived: false }];
+  return {
+    rpc: vi.fn((name: string, args: any) => {
+      if (name === 'telegram_funnel_audience_service') return Promise.resolve({ error: null, data: { total: 3, available_count: 1, recipients: [recipient(1, true), recipient(2, false), { ...recipient(3, false), user_id: null }] } });
+      const rows = name === 'resolve_broadcast_audience_user_ids_system' ? profiles.map(p => ({ user_id: p.user_id })) : contacts;
+      return { order: () => ({ range: async (start: number, end: number) => ({ error: null, data: rows.slice(start, end + 1) }) }) };
+    }),
+    from: (table: string) => ({ select: () => table === 'telegram_bots'
+      ? { eq: () => ({ order: async () => ({ error: null, data: [{ id: bot, is_primary: true }] }) }) }
+      : { in: async (_field: string, ids: string[]) => ({ error: null, data: profiles.filter(p => ids.includes(p.user_id)) }) } }),
+  };
+}
+
+describe('preview segment intersection', () => {
+  it('keeps canonical reference totals separate from deliverable channel counts', async () => {
+    const result = await resolveBroadcastFunnelPreview(previewDb(), { funnel_segment: segment }, 0, 50, async ids => new Set(ids));
+    expect(result).toMatchObject({ funnel_total: 3, funnel_available_count: 1, telegram_count: 1, email_count: 3, email_no_account_count: 1, total_count: 3 });
+    const users = result.users as any[];
+    expect(users.find(row => row.id === id(2)).has_telegram).toBe(false);
+    expect(users.find(row => row.id === id(1)).has_telegram).toBe(true);
+  });
+  it('composes education eligibility after the segment without admitting guest contacts', async () => {
+    const result = await resolveBroadcastFunnelPreview(previewDb(), { funnel_segment: segment, education: { lesson_id: id(99), status: 'lesson_completed' } }, 0, 50, async ids => new Set(ids.filter(value => value === id(1001))));
+    expect(result).toMatchObject({ funnel_total: 3, funnel_available_count: 1, telegram_count: 1, email_count: 1, total_count: 1 });
+  });
+});

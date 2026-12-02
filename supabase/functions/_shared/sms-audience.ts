@@ -1,8 +1,10 @@
+import { parseTelegramFunnelSegment } from './telegram-funnel-segments.ts';
 import { filterUsersByEducationCondition, parseEducationCondition } from './broadcastEducation.ts';
 import { filterUsersByWebinarRegistration } from '../broadcast-audience-preview/webinarRegistration.ts';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Invalid exclusions must never silently turn a restricted SMS into a full-base send. */
 export function validateSmsAudienceFilters(filters:Record<string,any>){
+ if(Object.prototype.hasOwnProperty.call(filters,'funnel_segment'))parseTelegramFunnelSegment(filters.funnel_segment);
  for(const field of ['include','exclude']){
   if(filters[field]===undefined)continue;
   if(!Array.isArray(filters[field]))throw Error('sms_filter_invalid');
