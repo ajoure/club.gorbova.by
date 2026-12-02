@@ -101,6 +101,8 @@ import { RuleListEditor, type AudienceEntry } from "./RuleListEditor";
 import { BroadcastFullAudienceDialog, type FullAudienceConfirmation } from "./BroadcastFullAudienceDialog";
 import { WebinarRegistrationAudienceFilter } from "./WebinarRegistrationAudienceFilter";
 import { isFullBroadcastAudience } from "@/lib/broadcastConfirmation";
+import { BroadcastSegmentFilter, broadcastSegmentError, assertBroadcastSegmentPreview } from "./BroadcastSegmentFilter";
+import type { TelegramFunnelSegment } from "./funnels/contracts";
 import { smsAudienceCount, smsBroadcastRequestId, smsBroadcastCampaignId, smsTextFromMetadata } from "@/lib/smsBroadcast";
 import { readSitePageAutomationRequest, siteFormConditionForSave } from "@/lib/sitePageAutomation";
 
@@ -117,6 +119,7 @@ interface AudienceRule {
 }
 
 interface BroadcastFilters {
+  funnel_segment?: TelegramFunnelSegment;
   include: AudienceEntry[];
   exclude: AudienceEntry[];
   club_ids: string[];
@@ -132,6 +135,8 @@ interface BroadcastFilters {
 }
 
 interface AudiencePreview {
+  funnelTotal?: number;
+  funnelAvailableCount?: number;
   telegramCount: number;
   emailCount: number;
   emailActiveCount: number;
@@ -320,8 +325,12 @@ export function BroadcastsTabContent() {
     club_membership: filters.club_membership,
     education: filters.education,
     webinar_registration: filters.webinar_registration,
+    funnel_segment: filters.funnel_segment,
+    ...(filters.funnel_segment === undefined ? {} : { bot_ids: filters.bot_ids }),
     include_archived: includeArchived,
   }), [filters, includeArchived]);
+
+  const segmentError = broadcastSegmentError(filters.funnel_segment);
 
   // cf warning: check if message/email contains cf.product tokens
   const hasCfTokens = useMemo(() => {
@@ -463,9 +472,11 @@ export function BroadcastsTabContent() {
   // Audience preview via RPC (single source of truth, used by edge funcs too).
   // ВАЖНО: ошибки RPC НЕ маскируем под нулевую аудиторию — иначе админ видит
   // «0 получателей» вместо явной причины и думает, что фильтр пустой.
-  const { data: audience, isLoading: audienceLoading, error: audienceError, refetch: refetchAudience } = useQuery<AudiencePreview, Error>({
+  const { data: audience, isLoading: audienceLoading, isFetching: audienceFetching, error: audienceError, refetch: refetchAudience } = useQuery<AudiencePreview, Error>({
     queryKey: ["broadcast-audience-rpc", rpcFilters],
+    enabled: !segmentError,
     queryFn: async () => {
+      if (segmentError) throw new Error(segmentError);
       const { data, error } = await supabase.functions.invoke("broadcast-audience-preview", {
         body: { filters: rpcFilters },
       });
@@ -474,7 +485,10 @@ export function BroadcastsTabContent() {
         throw new Error("Не удалось рассчитать аудиторию. Проверьте доступ к контакт-центру и повторите попытку.");
       }
       const r = (data ?? {}) as Record<string, unknown>;
+      assertBroadcastSegmentPreview(filters.funnel_segment, r);
       return {
+        funnelTotal: typeof r.funnel_total === "number" ? r.funnel_total : undefined,
+        funnelAvailableCount: typeof r.funnel_available_count === "number" ? r.funnel_available_count : undefined,
         telegramCount: Number(r.telegram_count || 0),
         emailCount: Number(r.email_count || 0),
         emailActiveCount: Number(r.email_active_count || 0),
@@ -489,14 +503,15 @@ export function BroadcastsTabContent() {
   });
   const { data: smsCount, isLoading: smsAudienceLoading, error: smsAudienceError, refetch: refetchSmsAudience } = useQuery<number, Error>({
     queryKey: ["sms-broadcast-audience", rpcFilters],
-    enabled: mainTab === "quick" || sendToSms,
+    enabled: !segmentError && (mainTab === "quick" || sendToSms),
     queryFn: async () => {
+      if (segmentError) throw new Error(segmentError);
       const { data, error } = await operationalSupabase.functions.invoke("websms-send", { body: { action: "broadcast", dry_run: true, filters: rpcFilters } });
       if (error || data?.error) throw new Error("Не удалось рассчитать аудиторию SMS. Отправка не запускалась.");
       return smsAudienceCount(data);
     }, retry: false,
   });
-  const hasAudienceError = ((sendToTelegram || sendToEmail) && !!audienceError) || (sendToSms && !!smsAudienceError);
+  const hasAudienceError = !!segmentError || ((sendToTelegram || sendToEmail || filters.funnel_segment !== undefined) && !!audienceError) || (sendToSms && !!smsAudienceError);
 
   const { data: historyItems } = useQuery({
     queryKey: ["broadcast-history"],
@@ -1054,7 +1069,7 @@ export function BroadcastsTabContent() {
       }
       const af = (tpl.audience_filters as Record<string, unknown>) || {};
       setIncludeArchived(Boolean(af.include_archived));
-      if (af.include || af.exclude || af.club_ids || af.webinar_registration) {
+      if (af.include || af.exclude || af.club_ids || af.education || af.webinar_registration || Object.prototype.hasOwnProperty.call(af, "funnel_segment")) {
         setFilters({
           include: ((af.include as AudienceEntry[]) || []),
           exclude: ((af.exclude as AudienceEntry[]) || []),
@@ -1063,7 +1078,10 @@ export function BroadcastsTabContent() {
           bot_ids: ((af.bot_ids as string[]) || []),
           education: af.education as BroadcastFilters["education"],
           webinar_registration: af.webinar_registration as BroadcastFilters["webinar_registration"],
+          funnel_segment: af.funnel_segment as BroadcastFilters["funnel_segment"],
         });
+      } else {
+        setFilters(current => ({ ...current, funnel_segment: undefined }));
       }
       const mode = String(tpl.send_mode || "manual");
       templateMetadataRef.current = (tpl.metadata && typeof tpl.metadata === "object" && !Array.isArray(tpl.metadata)) ? tpl.metadata as Record<string, unknown> : {};
@@ -1240,6 +1258,11 @@ export function BroadcastsTabContent() {
   };
 
   const handleSend = () => {
+    if (segmentError) { toast.error(segmentError); return; }
+    if (filters.funnel_segment !== undefined && (audienceFetching || !audience || audienceError)) {
+      toast.error("Дождитесь подтверждённого расчёта сегмента перед отправкой");
+      return;
+    }
     if (!pageAutomationReady) {
       toast.error("Дождитесь загрузки сохранённой формы или вернитесь в настройки страницы");
       return;
@@ -1328,6 +1351,7 @@ export function BroadcastsTabContent() {
   };
 
   const isSendDisabled =
+    (filters.funnel_segment !== undefined && (audienceFetching || !audience)) ||
     !pageAutomationReady ||
     (!sendToTelegram && !sendToEmail && !sendToSms) ||
     hasAudienceError ||
@@ -1497,7 +1521,7 @@ export function BroadcastsTabContent() {
                   <AlertTriangle className="h-4 w-4" />
                   <AlertDescription className="space-y-2">
                     <div className="font-medium">Ошибка расчёта аудитории</div>
-                    <div className="text-xs opacity-90 break-words">{readableBroadcastError(smsAudienceError || audienceError)}</div>
+                    <div className="text-xs opacity-90 break-words">{segmentError || readableBroadcastError(smsAudienceError || audienceError)}</div>
                     <Button type="button" variant="outline" size="sm" onClick={() => { void refetchAudience(); if (sendToSms) void refetchSmsAudience(); }}>
                       Повторить расчёт
                     </Button>
@@ -2313,6 +2337,8 @@ export function BroadcastsTabContent() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              <BroadcastSegmentFilter value={filters.funnel_segment} onChange={funnel_segment => setFilters(current => ({ ...current, funnel_segment }))} />
+
               <WebinarRegistrationAudienceFilter value={filters.webinar_registration} onChange={value => setFilters(current => ({ ...current, webinar_registration: value }))} />
               <Separator />
               {/* Include rules */}
@@ -2522,7 +2548,14 @@ export function BroadcastsTabContent() {
                   <Users className="h-4 w-4" />
                   Аудитория
                 </h4>
-                {audienceLoading ? (
+                {filters.funnel_segment !== undefined && !segmentError && !audienceLoading && !hasAudienceError && (
+                  <div className="space-y-1 rounded-md bg-muted/40 p-2 text-sm" role="status" aria-label="Численность сегмента">
+                    <p>В сегменте, как в «Воронках»: <strong>{audience?.funnelTotal ?? "Не рассчитано"}</strong></p>
+                    <p>Доступны в выбранных ботах: <strong>{audience?.funnelAvailableCount ?? "Не рассчитано"}</strong></p>
+                    <p className="text-xs text-muted-foreground">Ниже — получатели после применения остальных фильтров и выбора каналов.</p>
+                  </div>
+                )}
+                {audienceLoading && !segmentError ? (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     Подсчёт...
@@ -2532,7 +2565,7 @@ export function BroadcastsTabContent() {
                     <AlertTriangle className="h-4 w-4" />
                     <AlertDescription className="text-xs space-y-2">
                       <div className="font-medium">Ошибка расчёта</div>
-                      <div className="break-words opacity-90">{readableBroadcastError(smsAudienceError || audienceError)}</div>
+                      <div className="break-words opacity-90">{segmentError || readableBroadcastError(smsAudienceError || audienceError)}</div>
                       <Button type="button" variant="outline" size="sm" onClick={() => { void refetchAudience(); if (sendToSms) void refetchSmsAudience(); }}>
                         Повторить
                       </Button>
@@ -2562,12 +2595,12 @@ export function BroadcastsTabContent() {
               {/* Preview Button */}
               <Sheet open={previewOpen} onOpenChange={setPreviewOpen}>
                 <SheetTrigger asChild>
-                  <Button variant="outline" className="w-full gap-2">
+                  <Button variant="outline" className="w-full gap-2" disabled={!!segmentError}>
                     <Eye className="h-4 w-4" />
                     Просмотр получателей
                   </Button>
                 </SheetTrigger>
-                {previewOpen && (
+                {previewOpen && !segmentError && (
                   <BroadcastRecipientsSheet key={JSON.stringify(rpcFilters)} filters={rpcFilters} />
                 )}
               </Sheet>

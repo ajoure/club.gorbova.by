@@ -1,3 +1,4 @@
+import { parseTelegramFunnelSegment } from '../_shared/telegram-funnel-segments.ts';
 import { evaluateWebinarBroadcastGuards as evaluateBroadcastGuards } from "./webinarRegistration.ts";
 import { filterUsersByWebinarRegistration } from "./webinarRegistration.ts";
 import { prepareAnalyticsDeliveries, prepareAnalyticsTracking } from "./boundedAnalytics.ts";
@@ -470,15 +471,18 @@ Deno.serve(async (req) => {
 
     // ===== P0 GUARD: prevent catastrophic full-scan =====
     // Detect "new schema" presence (any of include/exclude/club_ids supplied as arrays).
+    const hasFunnelSegment = Object.prototype.hasOwnProperty.call(filters || {}, 'funnel_segment');
+    // Never let an invalid segment fall through to a full-base or legacy path.
+    if (hasFunnelSegment) parseTelegramFunnelSegment((filters as any).funnel_segment);
     const hasIncludeArr = Array.isArray(filters?.include);
     const hasExcludeArr = Array.isArray(filters?.exclude);
     const hasClubIdsArr = Array.isArray(filters?.club_ids);
-    const hasNewSchemaShape = hasIncludeArr || hasExcludeArr || hasClubIdsArr;
+    const hasNewSchemaShape = hasFunnelSegment || hasIncludeArr || hasExcludeArr || hasClubIdsArr;
     const hasConditionAudience = Boolean(filters?.education)
       || (isSystemActor
         && Array.isArray(filters?.direct_user_ids)
         && filters.direct_user_ids.length > 0);
-    const newSchemaHasContent =
+    const newSchemaHasContent = hasFunnelSegment ||
       (hasIncludeArr && (filters!.include as unknown[]).length > 0) ||
       (hasExcludeArr && (filters!.exclude as unknown[]).length > 0) ||
       (hasClubIdsArr && (filters!.club_ids as unknown[]).length > 0);
@@ -554,7 +558,7 @@ Deno.serve(async (req) => {
     // ===== Resolve audience via canonical CONTACT-LEVEL RPC =====
     // Source of truth: profiles + orders_v2 (purchased) / entitlements (active_access).
     // Returns one row per email-contact (profile_id + email), including ghost / no-account profiles.
-    const useNewSchema = Array.isArray(filters?.include) || Array.isArray(filters?.exclude) || Array.isArray(filters?.club_ids);
+    const useNewSchema = hasFunnelSegment || Array.isArray(filters?.include) || Array.isArray(filters?.exclude) || Array.isArray(filters?.club_ids);
     type ContactRow = {
       profile_id: string;
       email: string;
@@ -570,6 +574,7 @@ Deno.serve(async (req) => {
 
     if (useNewSchema) {
       const rpcFilters: Record<string, unknown> = {
+        ...(hasFunnelSegment ? { funnel_segment: (filters as any).funnel_segment } : {}),
         include: filters.include || [],
         exclude: filters.exclude || [],
         club_ids: filters.club_ids || [],
@@ -580,6 +585,15 @@ Deno.serve(async (req) => {
       // Authorization has already been checked above. Use the service-only
       // wrapper to avoid the obsolete entitlements.manage gate in the legacy
       // contact resolver.
+      if (hasFunnelSegment) {
+        audienceContacts = [];
+        for (let offset = 0; ; offset += 200) {
+          const { data, error } = await supabase.rpc('resolve_broadcast_audience_contacts_system', { _filters: rpcFilters }).order('profile_id').range(offset, offset + 199);
+          if (error) throw new Error('segment_audience_unavailable');
+          audienceContacts.push(...((data || []) as ContactRow[]));
+          if ((data || []).length < 200) break;
+        }
+      } else {
       const r = await supabase.rpc('resolve_broadcast_audience_contacts_system', { _filters: rpcFilters });
       audienceContacts = (r.data as ContactRow[]) || [];
       const rpcErr = r.error as { message: string } | null;
@@ -589,6 +603,7 @@ Deno.serve(async (req) => {
           JSON.stringify({ error: 'Не удалось рассчитать аудиторию рассылки' }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
+      }
       }
     }
 

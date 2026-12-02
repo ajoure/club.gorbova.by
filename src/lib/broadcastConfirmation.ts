@@ -9,6 +9,7 @@ type ConfirmationFilters = {
   bot_ids?: string[];
   education?: unknown;
   webinar_registration?: unknown;
+  funnel_segment?: unknown;
 };
 
 /** Bot selection narrows Telegram only; it cannot restrict an email audience. */
@@ -18,6 +19,7 @@ export function isFullBroadcastAudience(filters: ConfirmationFilters, channel: B
     && !filters.club_ids?.length
     && !filters.education
     && !filters.webinar_registration
+    && filters.funnel_segment === undefined
     && (channel !== "telegram" || !filters.bot_ids?.length);
 }
 

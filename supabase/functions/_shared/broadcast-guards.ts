@@ -1,3 +1,4 @@
+import { parseTelegramFunnelSegment } from './telegram-funnel-segments.ts';
 // PATCH-GUARD: Защита ручных рассылок от катастрофического full-scan / коротких сообщений.
 // Применяется ТОЛЬКО к user-path. System-actor (scheduled dispatcher) проходит без проверок.
 //
@@ -38,6 +39,11 @@ export type BroadcastGuardResult = BroadcastGuardBlock | BroadcastGuardOk;
 
 function hasAudienceRestriction(filters: any): boolean {
   if (!filters || typeof filters !== 'object') return false;
+
+  // A segment is restrictive only after the canonical parser accepts it.
+  if (Object.prototype.hasOwnProperty.call(filters, 'funnel_segment')) {
+    try { parseTelegramFunnelSegment(filters.funnel_segment); return true; } catch { return false; }
+  }
 
   // New schema
   if (Array.isArray(filters.include) && filters.include.length > 0) return true;
