@@ -82,3 +82,38 @@ describe('preview segment intersection', () => {
     expect(result).toMatchObject({ funnel_total: 3, funnel_available_count: 1, telegram_count: 1, email_count: 1, total_count: 1 });
   });
 });
+
+
+describe('large preview read concurrency', () => {
+  it('collects every page with at most three in flight and preserves canonical counts', async () => {
+    const rows = Array.from({ length: 12010 }, (_, i) => recipient(i + 1));
+    const original = pagesDb(rows);
+    let inFlight = 0, maximum = 0;
+    const db = { rpc: vi.fn(async (name: string, args: any) => {
+      inFlight++; maximum = Math.max(maximum, inFlight);
+      try { await new Promise(resolve => setTimeout(resolve, args.p_offset % 600 === 200 ? 3 : 1)); return await original.rpc(name, args); }
+      finally { inFlight--; }
+    }) };
+    const result = await resolveBroadcastFunnelReachability(db, segment, [bot], 3);
+    expect(result.total).toBe(12010);
+    expect(result.profileIds.size).toBe(12010);
+    expect(result.availableCount).toBe(6005);
+    expect(maximum).toBe(3);
+    expect(db.rpc).toHaveBeenCalledTimes(61);
+  });
+  it('retains sequential reads for senders using the default mode', async () => {
+    const db = pagesDb(Array.from({ length: 601 }, (_, i) => recipient(i + 1)));
+    let active = 0, maximum = 0;
+    const wrapper = { rpc: async (name: string, args: any) => {
+      active++; maximum = Math.max(maximum, active);
+      try { await Promise.resolve(); return await db.rpc(name, args); } finally { active--; }
+    } };
+    await resolveBroadcastFunnelReachability(wrapper, segment, [bot]);
+    expect(maximum).toBe(1);
+  });
+  it('rejects duplicate or changing later pages in parallel mode', async () => {
+    const rows = Array.from({ length: 601 }, (_, i) => recipient(i + 1));
+    await expect(resolveBroadcastFunnelReachability(pagesDb(rows, (offset, page) => offset === 400 ? { ...page, available_count: page.available_count + 1 } : page), segment, [bot], 3)).rejects.toThrow('audience_changed');
+    await expect(resolveBroadcastFunnelReachability(pagesDb(rows, (offset, page) => offset === 400 ? { ...page, recipients: [rows[0], ...page.recipients.slice(1)] } : page), segment, [bot], 3)).rejects.toThrow('audience_changed');
+  });
+});
