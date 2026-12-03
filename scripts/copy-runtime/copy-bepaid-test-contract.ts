@@ -1,0 +1,14 @@
+export const COPY_TEST_REF='ypwsuumurrtkxatoyqhk';
+export const COPY_TEST_URL=`https://${COPY_TEST_REF}.supabase.co`;
+export const TEST_AMOUNT=100;
+export const TEST_CURRENCY='BYN';
+export function testTransaction(body:unknown){
+ const tx=(body as any)?.transaction;
+ if(!tx || tx.test!==true || tx.amount!==TEST_AMOUNT || tx.currency!==TEST_CURRENCY || tx.type!=='payment')throw Error('test_transaction_required');
+ if(typeof tx.tracking_id!=='string' || !/^copy-bepaid-qa-[a-f0-9]{32}$/.test(tx.tracking_id))throw Error('owned_tracking_required');
+ if(typeof tx.uid!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(tx.uid))throw Error('uid_required');
+ if(!['successful','failed','pending','incomplete','error'].includes(tx.status))throw Error('status_required');
+ const h=tx.tracking_id.slice('copy-bepaid-qa-'.length);
+ const run=[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');
+ return {run,tracking:tx.tracking_id,uid:tx.uid,status:tx.status,amount:TEST_AMOUNT,currency:TEST_CURRENCY,test:true};
+}
