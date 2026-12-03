@@ -330,6 +330,13 @@
       "when": 1796277738945,
       "tag": "0046_broadcast_email_activity_audience",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796295543635,
+      "tag": "0047_broadcast_email_segment_conditions",
+      "breakpoints": true
     }
   ]
 }
