@@ -56,7 +56,7 @@ export async function resolveBroadcastFunnelReachability(db: any, input: unknown
       // Validate in deterministic page order even when transport completes out of order.
       pages.forEach((page, index) => acceptPage(page, offsets[index]));
     }
-    if (reachable.size !== expectedAvailable || profileIds && (profileIds.size !== seen.size || [...seen].some(id => !profileIds!.has(id)))) throw new Error('broadcast_funnel_audience_changed');
+    if (seen.size !== total || reachable.size !== expectedAvailable || profileIds && (profileIds.size !== seen.size || [...seen].some(id => !profileIds!.has(id)))) throw new Error('broadcast_funnel_audience_changed');
     profileIds = seen;
     profileIdsByBot.set(botId, reachable);
     for (const id of reachable) availableIds.add(id);

@@ -101,6 +101,19 @@ describe('large preview read concurrency', () => {
     expect(maximum).toBe(3);
     expect(db.rpc).toHaveBeenCalledTimes(61);
   });
+  it.each([0, 1, 200, 201, 400])('preserves exact boundary %i', async count => {
+    const db = pagesDb(Array.from({ length: count }, (_, i) => recipient(i + 1)));
+    const result = await resolveBroadcastFunnelReachability(db, segment, [bot], 3);
+    expect(result.total).toBe(count);
+    expect(result.profileIds.size).toBe(count);
+    expect(db.rpc).toHaveBeenCalledTimes(Math.max(1, Math.ceil(count / 200)));
+  });
+  it('fails closed when any concurrent page request fails', async () => {
+    const db = pagesDb(Array.from({ length: 601 }, (_, i) => recipient(i + 1)));
+    const wrapper = { rpc: async (name: string, args: any) => args.p_offset === 400
+      ? { data: null, error: { code: '57014' } } : db.rpc(name, args) };
+    await expect(resolveBroadcastFunnelReachability(wrapper, segment, [bot], 3)).rejects.toThrow('selection_timeout');
+  });
   it('retains sequential reads for senders using the default mode', async () => {
     const db = pagesDb(Array.from({ length: 601 }, (_, i) => recipient(i + 1)));
     let active = 0, maximum = 0;
