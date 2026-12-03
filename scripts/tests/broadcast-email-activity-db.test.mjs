@@ -9,14 +9,16 @@ const root = resolve(import.meta.dirname, '../..');
 const homebrew = '/opt/homebrew/opt/postgresql@17/bin';
 const detected = spawnSync('pg_config', ['--bindir'], { encoding: 'utf8' });
 const bin = process.env.BROADCAST_SEGMENTS_PG_BIN || (existsSync(join(homebrew, 'initdb')) ? homebrew : detected.stdout?.trim());
-assert.ok(bin && existsSync(join(bin, 'initdb')), 'Install PostgreSQL server tools or set BROADCAST_SEGMENTS_PG_BIN');
+const nativeCI = process.env.BROADCAST_EMAIL_SEGMENT_NATIVE_TEST === '1';
+if (nativeCI) { assert.ok(['127.0.0.1','localhost'].includes(process.env.PGHOST)); assert.equal(process.env.PGDATABASE,'sms_broadcast_native_test'); }
+assert.ok(bin && existsSync(join(bin, nativeCI ? 'psql' : 'initdb')), 'Install PostgreSQL server tools or set BROADCAST_SEGMENTS_PG_BIN');
 const temp = mkdtempSync(join(tmpdir(), 'email-act-pg-'));
 const data = join(temp, 'data'), socket = join(temp, 'socket'); mkdirSync(socket);
 function command(name, args, input) {
   const r = spawnSync(join(bin, name), args, { encoding: 'utf8', input });
   assert.equal(r.status, 0, r.stderr); return r.stdout.trim();
 }
-const args = ['-h', socket, '-p', '55441', '-d', 'postgres', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'];
+const args = ['-h', nativeCI ? process.env.PGHOST : socket, '-p', nativeCI ? process.env.PGPORT : '55441', '-d', nativeCI ? 'broadcast_email_segment_native_test' : 'postgres', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'];
 const sql = text => command('psql', args, text);
 const source = path => readFileSync(join(root, path), 'utf8');
 function definition(text, name) {
@@ -46,10 +48,13 @@ const phones = f => JSON.parse(sql(`SELECT coalesce(json_agg(t.profile_id ORDER 
 const denied = (text, pattern) => { const r = spawnSync(join(bin, 'psql'), args, { encoding: 'utf8', input: text }); assert.notEqual(r.status, 0); assert.match(r.stderr, pattern); };
 
 test('email activity intersects canonical audiences and preserves identity, permissions and deduplication', async t => {
-  command('initdb', ['-D', data, '-A', 'trust', '--no-locale', '--encoding=UTF8']);
-  command('pg_ctl', ['-D', data, '-l', join(temp, 'server.log'), '-o', `-h '' -k '${socket}' -p 55441`, '-w', 'start']);
+  if (nativeCI) command('psql',['-d','postgres','-X','-v','ON_ERROR_STOP=1'], 'CREATE DATABASE broadcast_email_segment_native_test;');
+  else {
+    command('initdb', ['-D', data, '-A', 'trust', '--no-locale', '--encoding=UTF8']);
+    command('pg_ctl', ['-D', data, '-l', join(temp, 'server.log'), '-o', `-h '' -k '${socket}' -p 55441`, '-w', 'start']);
+  }
   try {
-    sql(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE SCHEMA auth; CREATE SCHEMA private;
+    sql(`DO $$DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I',r); END IF; END LOOP; END$$; CREATE SCHEMA auth; CREATE SCHEMA private;
     CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$SELECT coalesce(nullif(current_setting('request.jwt.claim.role',true),''),'service_role')$$;
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT null::uuid$$;
     CREATE FUNCTION public.has_permission(uuid,text) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT false$$;
@@ -204,6 +209,71 @@ test('email activity intersects canonical audiences and preserves identity, perm
       assert.deepEqual(matching({event:'sent',campaign_id:id(95)}),[id(7)]);
       assert.ok(JSON.parse(sql(`SELECT json_agg(id) FROM broadcast_email_activity_campaign_options()`)).includes(id(95)));
     });
+    // Extend the same matcher in place; legacy and PR799 paths must remain identical.
+    const segmentMigration = source('supabase/migrations/20261203080104_broadcast_email_segment_conditions.sql');
+    const beforeExtension = [filters(),activity('sent'),activity('opened',id(91)),filters({funnel_segment:segment})].map(f => ({users:users(f),contacts:contacts(f),phones:phones(f)}));
+    sql(segmentMigration); sql(segmentMigration);
+    await t.test('canonical email migration is idempotent and preserves all previous audience paths',()=>{
+      assert.deepEqual([filters(),activity('sent'),activity('opened',id(91)),filters({funnel_segment:segment})].map(f => ({users:users(f),contacts:contacts(f),phones:phones(f)})),beforeExtension);
+    });
+    const emailNode = (event,negate=false,campaign=id(92),key='email') => ({id:key,kind:'email_activity',event,negate,...(campaign?{campaign_id:campaign}:{})});
+    const withNode = root => filters({funnel_segment:{version:1,root}});
+    await t.test('canonical email leaf positive sets agree with existing identity matcher across all channels',()=>{
+      for(const event of ['sent','opened','clicked']) for(const campaign of [undefined,id(91),id(92),id(94)]) {
+        const node=emailNode(event,false,campaign || null);
+        for(const resolve of [users,contacts,phones]) assert.deepEqual(resolve(withNode(node)),resolve({...activity(event,campaign),funnel_segment:{version:1,root:{id:'all',kind:'field',field:'status',operator:'is_set'}}}));
+      }
+    });
+    await t.test('No open/click includes sent contacts without that event, excludes never sent/archive/merged',()=>{
+      assert.deepEqual(contacts(withNode(emailNode('opened',true))),[id(3)]);
+      assert.deepEqual(contacts(withNode(emailNode('clicked',true))),[id(4)]); // machine-only click counter is not a click
+      assert.deepEqual(phones(withNode(emailNode('clicked',true))),[id(4)]);
+      assert.deepEqual(users(withNode(emailNode('clicked',true))),[id(14)]);
+      assert.deepEqual(contacts(withNode(emailNode('opened',true,id(94)))),[]); // queued evidence is not confirmed sending
+      assert.deepEqual(contacts({...withNode(emailNode('sent',true)),include_archived:true}),[id(7),id(8),id(9)]);
+    });
+    await t.test('canonical AND/OR supports multiple emails plus groups and excludes buyers before dedup',()=>{
+      const both={id:'both',op:'and',args:[segment.root,emailNode('sent',false,null),emailNode('opened',true,id(92),'not-open')]};
+      assert.deepEqual(contacts(withNode(both)),[id(3)]);
+      const either={id:'either',op:'or',args:[emailNode('clicked',false,id(91)),emailNode('clicked',true,id(92),'not-click')]};
+      assert.deepEqual(contacts(withNode(either)),[id(2),id(4)]);
+      assert.deepEqual(contacts(withNode({id:'without-buyers',op:'and',args:[either,segment.root.args[1]]})),[id(2)]);
+    });
+    await t.test('canonical email validation and missing evidence fail closed, compatibility helper agrees',()=>{
+      const node=emailNode('clicked',true);
+      assert.equal(sql(`SELECT telegram_funnel_segment_matches('${id(4)}',${q(node)})`),'t');
+      assert.equal(sql(`SELECT telegram_funnel_segment_matches('${id(3)}',${q(node)})`),'f');
+      denied(`SELECT telegram_funnel_segment_evaluate(${q(node)},'{}')`,/email_facts_required/);
+      for(const invalid of [{...node,negate:null},{...node,event:'read'},{...node,campaign_id:''},{...node,campaign_id:null},{...node,unknown:true}])
+        for(const fn of ['resolve_broadcast_audience_user_ids','resolve_broadcast_audience_contacts','resolve_sms_broadcast_contacts']) denied(`SELECT * FROM ${fn}(${q(withNode(invalid))})`,/funnel_segment_/);
+      denied(`SELECT * FROM resolve_broadcast_audience_contacts(${q(withNode(emailNode('sent',false,id(93))))})`,/email_activity_campaign_unavailable/);
+      denied(`SET request.jwt.claim.role='authenticated';SELECT * FROM resolve_broadcast_audience_contacts(${q(withNode(node))})`,/forbidden/);
+    });
+    await t.test('negative conditions exclude queued attempts, shared mailbox and merged identity chains',()=>{
+      sql(`INSERT INTO profiles(id,email,phone,full_name) VALUES ('${id(10)}','shared@example.test','+375000000010','same mailbox');
+        INSERT INTO broadcast_campaigns(id,name,channels) VALUES ('${id(96)}','Merged recipient',ARRAY['email']);
+        INSERT INTO broadcast_deliveries(id,campaign_id,profile_id,channel,recipient_key,status,accepted_at,first_opened_at)
+        VALUES ('${id(120)}','${id(96)}','${id(6)}','email','merged@example.test','accepted',now(),now());`);
+      assert.deepEqual(contacts(withNode(emailNode('opened',false,id(96)))),[]); // positive identity unchanged
+      const notSent=contacts(withNode(emailNode('sent',true,id(96))));
+      assert.ok(!notSent.includes(id(2)) && !notSent.includes(id(10)) && !notSent.includes(id(6)));
+      const notQueued=contacts(withNode(emailNode('sent',true,id(94))));
+      assert.ok(!notQueued.includes(id(8)) && !notQueued.includes(id(9)));
+      denied(`SET ROLE authenticated;SELECT * FROM private.broadcast_email_activity_negative_exclusions(${q({event:'sent'})})`,/permission denied/);
+    });
+    await t.test('limits email leaf scans without changing ordinary segment complexity',()=>{
+      const root={id:'too-many',op:'and',args:Array.from({length:11},(_,n)=>emailNode('sent',false,id(92),'mail-'+n))};
+      denied(`SELECT telegram_funnel_validate_segment(${q({version:1,root})})`,/email_limit/);
+    });
+    await t.test('ten email leaves share bounded evidence scans at 12000 profiles and 8000 deliveries',()=>{
+      sql(`INSERT INTO profiles(id,email,phone,full_name) SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'scale-'||n||'@example.test','+375'||n,'scale fixture' FROM generate_series(1000,12999)n;
+        INSERT INTO broadcast_campaigns(id,name,channels) VALUES ('${id(97)}','Scale fixture',ARRAY['email']);
+        INSERT INTO broadcast_deliveries(id,campaign_id,profile_id,channel,recipient_key,status,accepted_at)
+        SELECT ('00000000-0000-4000-8001-'||lpad(n::text,12,'0'))::uuid,'${id(97)}',('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'email','scale-'||n||'@example.test','accepted',now() FROM generate_series(1000,8999)n;`);
+      sql('ANALYZE profiles; ANALYZE broadcast_deliveries; ANALYZE email_logs;');
+      const s={version:1,root:{id:'scale',op:'and',args:Array.from({length:10},(_,i)=>emailNode('sent',true,id(97),'scale-'+i))}};
+      assert.equal(sql(`SET statement_timeout='8s';SELECT count(*) FROM private.telegram_funnel_matching_profiles(${q(s)})`),'4008');
+    });
     await t.test('service-only version marker cannot be invoked by authenticated or anon',()=>{
       assert.equal(sql('SELECT broadcast_email_activity_contract_version()'),'1');
       denied("SET request.jwt.claim.role='authenticated';SELECT broadcast_email_activity_contract_version()",/forbidden/);
@@ -211,5 +281,5 @@ test('email activity intersects canonical audiences and preserves identity, perm
       denied('SET ROLE anon;SELECT broadcast_email_activity_contract_version()',/permission denied/);
       denied(`SET ROLE authenticated;SELECT * FROM private.broadcast_email_activity_matching_profiles(${q({event:'sent'})})`,/permission denied/);
     });
-  } finally { command('pg_ctl',['-D',data,'-m','fast','-w','stop']); }
+  } finally { if (nativeCI) command('psql',['-d','postgres','-X','-v','ON_ERROR_STOP=1'],'DROP DATABASE broadcast_email_segment_native_test;'); else command('pg_ctl',['-D',data,'-m','fast','-w','stop']); }
 });
