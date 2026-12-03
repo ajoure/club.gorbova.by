@@ -1,57 +1,88 @@
-# PR766 payment reallocation: focused read-only review (merged b4b90a42)
+# План: загрузка изображений для email-рассылок (только план, без исполнения)
 
-Verdict: CONDITIONAL PASS. Money, amount, period, ACL and the canceled provider all PASS. One high-severity operational finding (F1) needs root's decision before the migration is applied. Nothing was changed.
+## 1. Состояние на момент ревизии (только чтение)
 
-## Source
-- HEAD `b4b90a42d` = merge of PR766 (`65feb6087`) on top of `78bf69c38`. Tree clean.
-- Migration `supabase/migrations/20261126133000_contact_payment_reallocation.sql`: 365 lines, sha256 `1ec264cf63d2fa632ad21e2784bf2f789625ec08994856e0c06b13f5c5949664`.
-- Diff 78bf69c3..b4b90a42: 13 files. Edge runtime code: `grant-access-for-order/index.ts` (+14), new `_shared/payment-reallocation-replay.ts`, digest-only `_shared/cb21-release.ts` and preflight manifest. UI: `PaymentReallocationDialog` and the button in `ContactPaymentsTab`.
+- Исходники: HEAD `e50a4dfc6201169a95a95d41208f7c1e31fad5ff`, рабочее дерево чистое.
+- Публикация: public, `published_at=2026-12-03T06:27:24Z` (выпуск PR799). Журнал миграций — 49 записей.
+- Признак «есть неопубликованные изменения» в этом ходе инструментом не возвращён; по git изменений нет. Незавершённого выпуска по доступным данным не видно, прямого подтверждения нет.
+- Хранилище `broadcast-email-images` отсутствует. Всего хранилищ 19, упоминаний `broadcast` в правилах нет.
+- Правил на `storage.objects`: 53, все разрешающие, ограничивающих нет.
+- Каждое правило привязано к одному хранилищу условием `bucket_id = '<имя>'`. Правил без условия по хранилищу, с `ANY`, `<>` или шаблоном — 0. Записи «через все хранилища» сейчас не разрешает ни одно правило.
+- Пользовательские триггеры на `storage.objects`: только платформенные `protect_objects_delete`, `update_objects_updated_at`; не трогаются.
 
-## Migration scope
-- New table `payment_reallocations`: RLS on, no policies, revoked from public/anon/authenticated, service_role select only.
-- `payment_reallocation_graph`: SECURITY DEFINER, `search_path=pg_catalog,public,pg_temp`, EXECUTE revoked from public/anon/authenticated.
-- `admin_preview_*`, `admin_commit_*`, `admin_get_*`: SECURITY DEFINER, check `auth.uid()` + `has_role_v2` admin/super_admin (errcode 42501), EXECUTE for authenticated only.
-- Trigger function `guard_payment_reallocation_projection` plus 7 `zz_payment_reallocation_guard` triggers on orders_v2, subscriptions_v2, entitlements, telegram_access_grants, telegram_access, access_grant_ledger, entitlement_sources.
+## 2. Каноническая проверка роли
 
-## Guards (source)
-- Amount: payment, order, allocation and item are all exactly 250 BYN, refunded 0, single payment, single allocation and single group item. No refunds, referral attributions or credits. No payments row is written. Post-check compares the payment and provider-set md5 before and after.
-- Period: target end must fall in [paid_at, paid_at+2d], and target_end+30d must be in the future. Source end = old −1 calendar month. The receipt must be ≤7 days old. A legitimate previous Club order with a succeeded 250 payment is required.
-- Canceled BBB: an expired target needs auto_renew=false, a provider in state `canceled`, and no active/trial/pending provider. Provider rows are only locked and hashed, never written (`provider_cancellation_included=false`).
-- Bonus: same join as root's (user_id + target_product_id + source_order_id + `rule_engine_bonus` + `extended` + exact expiry). Rejects later granted/extended/reactivated rows and entitlement_sources. Exactly 10 distinct are required.
-- Concurrency: advisory lock per payment, FOR UPDATE on the user's graph, before_hash compare, idempotent request_id/payment_id replay. A PG17 test covers 13 stale interleavings, the lock-wait case, double submit and audit rollback.
-- Edge guard: an order with `payment_reallocation_request_id` gets `retained` (200 skip) only with a matching applied proof. Otherwise it returns 409 fail-closed.
-- UI: admin-only. Saves the request id before sending, and an unknown result blocks a retry.
+- База: `public.has_role_v2(uuid, text)` — SECURITY DEFINER, STABLE, `search_path=public`, EXECUTE у `authenticated`. Коды ролей: `super_admin`, `admin`, `support`, `editor`, `user`, `admin_gost`, `menedzher`.
+- `has_role(uuid, app_role)` — старая обёртка (`superadmin` → `super_admin`); в новом правиле не использовать.
+- Не использовать код `employee` (зонтичный «любой сотрудник») и `has_admin_section_access` — они шире требуемого admin/super_admin.
+- Интерфейс: `usePermissions().isAdmin()` = `admin || super_admin` — совпадает с правилом базы.
+- Образец того же вида уже есть: правило загрузки для `prompt-attachments`.
 
-## Live graph (read-only, 2026-11-27 18:30 UTC). Every graph precondition holds
-- Payment `a0909ea9…`: succeeded, 250, refunded 0, paid_at 2026-11-25 06:26:26 UTC. 1 payment and 1 allocation on the order. Refund requests, referral attributions and referral credits: all 0. CRM automation rules: 0.
-- Order `db763045…`: paid 250/250, Club product, access_days 30.
-- Club sub `33054404…`: active until 2027-01-10 12:00, auto_renew false, extended_by_orders = [`0c66f431…`, `db763045…`]. Prior order `0c66f431…` has a succeeded 250 payment from 2026-11-10 (plus one failed attempt, which is allowed).
-- BBB sub `f51fec1e…`: expired, ends 2026-11-26 20:59:59, auto_renew false. Provider `6a88f21a…` is `canceled`. No active/trial/pending provider exists for Club or BBB.
-- Entitlements: Club active until 2027-01-10 on this order. BBB expired until 2026-11-26 20:59:59. entitlement_sources 0.
-- Bonus: 10 rows / 10 distinct, min previous 2026-12-10 12:00Z, max new 2027-01-10 12:00Z. Matches root.
-- Telegram: 3 active Club grants (ends 11-10, 12-10, and 2027-01-10 for this order); max of the others = 12-10 = source_new_end. telegram_access rows: 2.
-- Target BBB offer: exactly 1 active pay_now full_payment 250.
-- Planned result: Club → 2026-12-10 12:00Z. BBB 2026-11-26 20:59:59 → 2026-12-26 20:59:59 (active).
+## 3. Предлагаемые изменения
 
-## Baselines (before migration)
-- Drizzle history 44. Reallocation functions 0, table absent, guard triggers 0.
-- User-defined triggers on the 7 guarded tables: 23, md5 of their defs `5c337de19e1c6d98150ba305d296c5b1`.
-- `has_role_v2(uuid,text)` def md5 `6806d51a78bd1567a745dfcc15247530`.
-- Payment row md5 `b4f19bbba266a4666a8d7ea738eca636`, order md5 `34a995fa5210a46ffa8b82e6ad99327e`, user provider-set md5 `76c4e6d4a304e426c7159804c73b4c98`. These differ from the 26.11 values because a different column set was hashed then; the server before_hash is what's authoritative.
+### 3.1 GitHub-first патч (отдельная ветка и PR)
 
-## Findings
-- F1 (HIGH, operational, needs root decision): the guard trigger is a permanent per-user fence with no end. After commit, for this user:
-  - Any `telegram_access` update whose active_until differs from the max active subscription end raises an error. That includes `telegram-revoke-access` (sets null while a sub is still active, e.g. a manual revoke or ban) and `telegram-check-expired` (sets an endAt from another access source).
-  - Any new entitlement INSERT for Club, BBB or the 10 bonus products is refused.
-  - A subscription update that rewrites meta without the request id is refused.
-  - So later normal revokes, syncs or grants for this one user may fail with an exception instead of applying. This does not affect money, but it can block access enforcement. Options: (a) accept and document a manual workaround, (b) a follow-up PR that limits the fence to the corrected windows/time, or to the grant-access-for-order and reconcile paths.
-- F2 (time-bound): the receipt-age guard expires 2026-12-02 06:26 UTC. After that, preview and commit will refuse.
-- F3 (info): the fingerprint covers all of the user's orders, payments and ledger (9539 rows). Any unrelated change between preview and commit gives `reallocation_preview_changed`. That is safe; just re-preview.
-- No critical money/ACL finding.
+- Новый изолированный компонент `BroadcastEmailImageUpload` рядом с полем «Текст письма (HTML)» в `BroadcastsTabContent.tsx` (около строки 2099); логика рассылок, аудитории и отправки не меняется.
+- Показывать только при `isAdmin()`.
+- Проверки до загрузки, отказ при любом расхождении:
+  - размер ≤ 5 242 880 байт;
+  - расширение, заявленный MIME и сигнатура файла согласованы (PNG, JPEG, GIF87a/89a, RIFF…WEBP);
+  - успешное декодирование (`createImageBitmap`), разумный предел размеров (например, до 4000 px по стороне).
+- Путь: `<crypto.randomUUID()>.<png|jpg|gif|webp>`; расширение берётся из распознанного типа, исходное имя нигде не сохраняется.
+- Загрузка: `upsert: false`, `contentType` из распознанного типа; после успеха — публичный адрес и готовый `<img>` для вставки в письмо.
+- Тесты правила: каждый допустимый тип, подмена расширения, подмена MIME, SVG/HTML под видом картинки, превышение размера, повреждённый файл.
 
-## Planned execute (only after separate approval and root's decision on F1)
-1. Verify HEAD is exactly the approved SHA and the baselines above.
-2. Apply only `20261126133000_contact_payment_reallocation.sql` byte-identical via managed migration: history 44 → 45, +1 table, +4 functions, +1 trigger fn, +7 triggers (23 → 30).
-3. Deploy only `grant-access-for-order`.
-4. Scoped readback: payment/order/provider hashes unchanged; bonus 10; Club/BBB rows unchanged; payment_reallocations 0. Unauthenticated RPC → denied.
-- Expected after a later admin commit (not part of this stage): payments 0 changed/0 created; allocation unchanged; 1 order + 1 group + 1 item re-pointed; 2 subscriptions; 12 entitlements; 1 Telegram grant; 2 telegram_access rows; 1 reallocation row; 1 audit row; provider rows unchanged.
+### 3.2 Хранилище (управляемая операция, не SQL)
+
+- На Lovable Cloud создание хранилища через SQL-миграцию отклоняется. Создаётся одним вызовом управляемого инструмента:
+  - имя `broadcast-email-images`, public = true;
+  - лимит файла 5MB;
+  - типы: `image/png, image/jpeg, image/gif, image/webp`.
+
+### 3.3 Рекомендуемая миграция (один оператор, без DML)
+
+```sql
+CREATE POLICY "broadcast_email_images_admin_insert"
+ON storage.objects
+FOR INSERT TO authenticated
+WITH CHECK (
+  bucket_id = 'broadcast-email-images'
+  AND (public.has_role_v2((SELECT auth.uid()), 'admin')
+    OR public.has_role_v2((SELECT auth.uid()), 'super_admin'))
+  AND name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|gif|webp)$'
+);
+```
+
+- Правил SELECT, UPDATE, DELETE для хранилища не создавать: чтение идёт по публичному адресу, перечисление файлов остаётся закрытым, замена и удаление невозможны.
+- Существующие хранилища, правила и функции не изменяются.
+
+## 4. Риски
+
+- Публичный адрес действует бессрочно для любого, кто его знает; защита — только случайный UUID. Персональные и конфиденциальные изображения загружать нельзя; текст-предупреждение в интерфейсе.
+- Без правила удаления ошибочно загруженный файл нельзя убрать из интерфейса; удаление — отдельная управляемая операция.
+- Проверка сигнатуры и декодирования выполняется в браузере. Сервер гарантирует только роль, размер, заявленный MIME и формат пути. Обход возможен лишь администратором напрямую; риск принят как административный.
+- WebP не отображается в части почтовых клиентов (старый Outlook); анимированный GIF показывает первый кадр. Нужна подсказка в интерфейсе.
+- Не проверено: сохраняют ли редактор письма и отправитель тег `<img>` с внешним адресом без очистки. Проверить чтением кода в начале реализации; при вырезании — отдельное решение.
+- Не проверено: разрешает ли настройка рабочего пространства новые публичные хранилища. Публичные хранилища уже есть, но запрет мог появиться позже.
+
+## 5. Блокеры
+
+1. Нужны отдельные точные разрешения: на создание хранилища управляемым инструментом, на одну миграцию с точным SHA и хешем файла, на обязательный служебный commit платформы (journal, snapshot, при необходимости типы).
+2. Порядок жёсткий: хранилище → правило → интерфейс. Публикация интерфейса раньше правила даст отказ загрузки (безопасно, но видно пользователю).
+3. Реальная пробная загрузка и проверка отказа анониму — это записи в production; требуют отдельного разрешения.
+4. Если создание публичного хранилища будет отклонено настройкой рабочего пространства — STOP, решение владельца.
+
+## 6. Приёмка без записей в production
+
+- До и после: число правил 53 → 54; контрольная сумма текста остальных 53 правил не изменилась; число хранилищ 19 → 20.
+- Чтение строки хранилища: public, лимит 5 242 880, ровно четыре типа.
+- Для нового хранилища ровно одно правило INSERT, роль `authenticated`; правил SELECT/UPDATE/DELETE нет.
+- Журнал миграций 49 → 50; файл миграции побайтно равен согласованному.
+- Тесты проверок файла проходят в CI.
+- В интерфейсе: недопустимые файлы отклоняются до обращения к хранилищу (без загрузки); не-администратор блок не видит.
+- После отдельного разрешения: одна тестовая загрузка администратором, чтение по публичному адресу без входа, отказ повторной записи по тому же пути.
+- После Publish: два снимка опубликованного результата (ПК и мобильный) без персональных данных.
+
+## 7. Что не выполнялось
+
+Код, файлы приложения, миграции, хранилища, загрузки, отправки, deploy и Publish не затрагивались; выполнялись только запросы на чтение метаданных и агрегатов.
