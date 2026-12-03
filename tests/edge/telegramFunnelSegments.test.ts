@@ -144,13 +144,13 @@ describe('canonical email activity leaves', () => {
     expect(() => evaluateTelegramFunnelSegment({version:1,root:{id:'or',op:'or',args:[{id:'empty',kind:'tag',tag:'yes',negate:true},node]}},base)).toThrow('facts_incomplete');
   });
   it('does not classify never-sent as negative open, while allowing positive lagging evidence', () => {
-    const run = (matched: boolean, sent: boolean, negate=true, event='opened') => evaluateTelegramFunnelSegment({version:1,root:{...node,event,negate}}, {...base,email_activity:{mail:{matched,sent,blocked:matched}}});
+    const run = (matched: boolean, sent: boolean, negate=true, event='opened') => evaluateTelegramFunnelSegment({version:1,root:{...node,event,negate}}, {...base,email_activity:{[event+':'+product]:{matched,sent,blocked:matched}}});
     expect(run(false,false)).toBe(false);
     expect(run(false,true)).toBe(true);
     expect(run(true,true)).toBe(false);
     expect(run(true,false,false)).toBe(true);
     expect(run(false,false,true,'sent')).toBe(true);
     expect(run(false,false,true,'clicked')).toBe(false);
-    expect(evaluateTelegramFunnelSegment(segment,{...base,email_activity:{mail:{matched:false,sent:true,blocked:true}}})).toBe(false);
+    expect(evaluateTelegramFunnelSegment(segment,{...base,email_activity:{['opened:'+product]:{matched:false,sent:true,blocked:true}}})).toBe(false);
   });
 });

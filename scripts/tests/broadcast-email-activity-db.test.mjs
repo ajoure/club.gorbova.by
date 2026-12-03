@@ -265,6 +265,15 @@ test('email activity intersects canonical audiences and preserves identity, perm
       const root={id:'too-many',op:'and',args:Array.from({length:11},(_,n)=>emailNode('sent',false,id(92),'mail-'+n))};
       denied(`SELECT telegram_funnel_validate_segment(${q({version:1,root})})`,/email_limit/);
     });
+    await t.test('ten email leaves share bounded evidence scans at 12000 profiles and 8000 deliveries',()=>{
+      sql(`INSERT INTO profiles(id,email,phone,full_name) SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'scale-'||n||'@example.test','+375'||n,'scale fixture' FROM generate_series(1000,12999)n;
+        INSERT INTO broadcast_campaigns(id,name,channels) VALUES ('${id(97)}','Scale fixture',ARRAY['email']);
+        INSERT INTO broadcast_deliveries(id,campaign_id,profile_id,channel,recipient_key,status,accepted_at)
+        SELECT ('00000000-0000-4000-8001-'||lpad(n::text,12,'0'))::uuid,'${id(97)}',('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'email','scale-'||n||'@example.test','accepted',now() FROM generate_series(1000,8999)n;`);
+      sql('ANALYZE profiles; ANALYZE broadcast_deliveries; ANALYZE email_logs;');
+      const s={version:1,root:{id:'scale',op:'and',args:Array.from({length:10},(_,i)=>emailNode('sent',true,id(97),'scale-'+i))}};
+      assert.equal(sql(`SET statement_timeout='8s';SELECT count(*) FROM private.telegram_funnel_matching_profiles(${q(s)})`),'4008');
+    });
     await t.test('service-only version marker cannot be invoked by authenticated or anon',()=>{
       assert.equal(sql('SELECT broadcast_email_activity_contract_version()'),'1');
       denied("SET request.jwt.claim.role='authenticated';SELECT broadcast_email_activity_contract_version()",/forbidden/);

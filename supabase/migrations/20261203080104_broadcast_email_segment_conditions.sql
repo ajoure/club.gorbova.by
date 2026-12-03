@@ -47,7 +47,7 @@ BEGIN
  END IF;
  CASE p_node->>'kind'
  WHEN 'email_activity' THEN
-  actual:=p_facts->'email_activity'->(p_node->>'id');
+  actual:=p_facts->'email_activity'->((p_node->>'event')||':'||coalesce(lower(p_node->>'campaign_id'),'*'));
   IF jsonb_typeof(actual->'matched') IS DISTINCT FROM 'boolean' OR jsonb_typeof(actual->'sent') IS DISTINCT FROM 'boolean' OR jsonb_typeof(actual->'blocked') IS DISTINCT FROM 'boolean' THEN RAISE EXCEPTION 'funnel_segment_email_facts_required'; END IF;
   IF (p_node->>'negate')::boolean THEN
    RETURN NOT (actual->>'blocked')::boolean AND NOT (actual->>'matched')::boolean AND (p_node->>'event'='sent' OR (actual->>'sent')::boolean);
@@ -83,11 +83,13 @@ RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $n
   WHERE d.channel='email' AND (NOT _activity?'campaign_id' OR d.campaign_id=(_activity->>'campaign_id')::uuid)
    AND (_activity->>'event'='sent' OR (_activity->>'event'='opened' AND d.first_opened_at IS NOT NULL) OR (_activity->>'event'='clicked' AND d.first_clicked_at IS NOT NULL))
  ), identities(id) AS (
-  SELECT p.id FROM public.profiles p JOIN evidence e ON p.id=e.profile_id OR p.user_id=e.user_id OR (nullif(e.email,'') IS NOT NULL AND lower(btrim(p.email))=e.email)
+  (SELECT e.profile_id FROM evidence e WHERE e.profile_id IS NOT NULL
+   UNION SELECT p.id FROM public.profiles p JOIN evidence e ON p.user_id=e.user_id WHERE e.user_id IS NOT NULL
+   UNION SELECT p.id FROM public.profiles p JOIN evidence e ON lower(btrim(p.email))=e.email WHERE nullif(e.email,'') IS NOT NULL)
   UNION
   SELECT p.merged_to_profile_id FROM identities i JOIN public.profiles p ON p.id=i.id WHERE p.merged_to_profile_id IS NOT NULL
  ), known AS MATERIALIZED (SELECT p.id,lower(btrim(p.email)) email FROM identities i JOIN public.profiles p ON p.id=i.id)
- SELECT DISTINCT p.id FROM public.profiles p JOIN known k ON p.id=k.id OR (nullif(k.email,'') IS NOT NULL AND lower(btrim(p.email))=k.email);
+ SELECT k.id FROM known k UNION SELECT p.id FROM public.profiles p JOIN known k ON lower(btrim(p.email))=k.email WHERE nullif(k.email,'') IS NOT NULL;
 $negative$;
 REVOKE ALL ON FUNCTION private.broadcast_email_activity_negative_exclusions(jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -109,16 +111,20 @@ BEGIN
  ), email_scopes AS MATERIALIZED (
   SELECT n-'id'-'kind'-'negate' activity,bool_or((n->>'negate')::boolean) need_negative FROM email_nodes GROUP BY 1
  ), email_evidence AS MATERIALIZED (
-  SELECT activity,
-   CASE WHEN need_negative THEN ARRAY(SELECT m FROM private.broadcast_email_activity_negative_exclusions(activity) m) ELSE '{}'::uuid[] END blocked,
-   ARRAY(SELECT m FROM private.broadcast_email_activity_matching_profiles(activity) m) matched,
-   CASE WHEN need_negative AND activity->>'event'<>'sent' THEN ARRAY(SELECT m FROM private.broadcast_email_activity_matching_profiles(activity||jsonb_build_object('event','sent')) m) ELSE '{}'::uuid[] END sent
-  FROM email_scopes
- ), email_sets AS MATERIALIZED (
-  SELECT n->>'id' node_id,e.blocked,e.matched,e.sent FROM email_nodes JOIN email_evidence e ON e.activity=n-'id'-'kind'-'negate'
+  SELECT es.activity,m.profile_id,true matched,false blocked,false sent FROM email_scopes es
+   CROSS JOIN LATERAL private.broadcast_email_activity_matching_profiles(es.activity) m(profile_id)
+  UNION ALL
+  SELECT es.activity,m.profile_id,false,true,false FROM email_scopes es
+   CROSS JOIN LATERAL private.broadcast_email_activity_negative_exclusions(es.activity) m(profile_id) WHERE es.need_negative
+  UNION ALL
+  SELECT es.activity,m.profile_id,false,false,true FROM email_scopes es
+   CROSS JOIN LATERAL private.broadcast_email_activity_matching_profiles(es.activity||jsonb_build_object('event','sent')) m(profile_id)
+   WHERE es.need_negative AND es.activity->>'event'<>'sent'
+ ), email_flags AS MATERIALIZED (
+  SELECT ee.activity,ee.profile_id,bool_or(ee.matched) matched,bool_or(ee.blocked) blocked,bool_or(ee.sent) sent FROM email_evidence ee GROUP BY ee.activity,ee.profile_id
  ), email_json AS MATERIALIZED (
-  SELECT p.id pid,jsonb_object_agg(es.node_id,jsonb_build_object('matched',p.id=ANY(es.matched),'sent',p.id=ANY(es.sent),'blocked',p.id=ANY(es.blocked))) v
-  FROM p CROSS JOIN email_sets es GROUP BY p.id
+  SELECT p.id pid,jsonb_object_agg((es.activity->>'event')||':'||coalesce(lower(es.activity->>'campaign_id'),'*'),jsonb_build_object('matched',coalesce(ef.matched,false),'sent',coalesce(ef.sent,false),'blocked',coalesce(ef.blocked,false))) v
+  FROM p CROSS JOIN email_scopes es LEFT JOIN email_flags ef ON ef.profile_id=p.id AND ef.activity=es.activity GROUP BY p.id
  ), order_links AS MATERIALIZED(
  SELECT p.id pid,o.id oid FROM p JOIN public.orders_v2 o ON o.profile_id=p.id WHERE o.product_id=ANY(bought)
  UNION SELECT p.id,o.id FROM p JOIN public.orders_v2 o ON p.user_id IS NOT NULL AND o.user_id=p.user_id WHERE o.product_id=ANY(bought)),

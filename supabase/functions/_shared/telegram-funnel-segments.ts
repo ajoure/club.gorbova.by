@@ -117,6 +117,7 @@ export function parseTelegramFunnelSegment(input: unknown): TelegramFunnelSegmen
 export interface TelegramFunnelEvidence {
   product_id: string; tariff_id?: string | null; year?: number | null; flow_id?: string | null;
 }
+export const emailActivityFactKey = (node: { event: string; campaign_id?: string }) => `${node.event}:${node.campaign_id?.toLowerCase() ?? '*'}`;
 export interface TelegramFunnelSegmentFacts {
   purchases: TelegramFunnelEvidence[];
   participations: TelegramFunnelEvidence[];
@@ -131,7 +132,7 @@ export function evaluateTelegramFunnelSegment(input: unknown, facts: TelegramFun
     || !Array.isArray(facts.tags) || !facts.fields || typeof facts.fields !== 'object') fail('facts_incomplete');
   const checkFields = (node: TelegramFunnelSegmentNode): void => {
     if ('op' in node) { node.args.forEach(checkFields); return; }
-    if (node.kind === 'email_activity' && (typeof facts.email_activity?.[node.id]?.matched !== 'boolean' || typeof facts.email_activity?.[node.id]?.sent !== 'boolean' || typeof facts.email_activity?.[node.id]?.blocked !== 'boolean')) fail('facts_incomplete');
+    if (node.kind === 'email_activity' && (typeof facts.email_activity?.[emailActivityFactKey(node)]?.matched !== 'boolean' || typeof facts.email_activity?.[emailActivityFactKey(node)]?.sent !== 'boolean' || typeof facts.email_activity?.[emailActivityFactKey(node)]?.blocked !== 'boolean')) fail('facts_incomplete');
     if (node.kind === 'field' && !Object.prototype.hasOwnProperty.call(facts.fields, node.field)) fail('facts_incomplete');
   };
   checkFields(segment.root);
@@ -146,7 +147,7 @@ export function evaluateTelegramFunnelSegment(input: unknown, facts: TelegramFun
       return set && (node.operator === 'eq' ? actual === node.value : actual !== node.value);
     }
     if (node.kind === 'email_activity') {
-      const evidence = facts.email_activity![node.id];
+      const evidence = facts.email_activity![emailActivityFactKey(node)];
       // A negative tracking condition is absence of recorded evidence among sent recipients.
       return node.negate ? !evidence.blocked && !evidence.matched && (node.event === 'sent' || evidence.sent) : evidence.matched;
     }
