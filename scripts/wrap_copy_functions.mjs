@@ -13,14 +13,56 @@ export function wrapEntrypoint(source, functionName = '__unbound__') {
   if (ts.createSourceFile('index.ts',output,ts.ScriptTarget.Latest,true).parseDiagnostics.length) throw new Error('copy_wrapper_syntax');
   return output;
 }
-// Adapt every direct runtime env read in the exported tree, including shared modules.
+// Adapt proven native Deno env reads in the exported tree, including const aliases.
 // This never rewrites production source or overrides the platform Deno.env object.
 export function bindCopyApiKeys(source, importPath, filename = 'runtime.ts') {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
+  // Bind symbols in this file only. Resolve lexical shadowing without loading or
+  // executing dependencies; matching an alias name alone is not sufficient.
+  const host = ts.createCompilerHost({ noLib: true, noResolve: true });
+  host.getSourceFile = name => resolve(name) === resolve(filename) ? file : undefined;
+  host.fileExists = name => resolve(name) === resolve(filename);
+  host.readFile = name => resolve(name) === resolve(filename) ? source : undefined;
+  const checker = ts.createProgram([filename], { noLib: true, noResolve: true }, host).getTypeChecker();
+  const unwrap = node => {
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)
+      || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)
+      || ts.isSatisfiesExpression(node)) node = node.expression;
+    return node;
+  };
+  const propertyBase = (input, name) => {
+    const node = unwrap(input);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === name) return node.expression;
+    if (ts.isElementAccessExpression(node) && node.argumentExpression
+      && ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === name) return node.expression;
+    return null;
+  };
+  const nativeGlobal = (input, name) => {
+    const node = unwrap(input);
+    if (!ts.isIdentifier(node) || node.text !== name) return false;
+    const symbol = checker.getSymbolAtLocation(node);
+    return !(symbol?.declarations ?? []).some(declaration => declaration.getSourceFile() === file);
+  };
+  const nativeDeno = (input, seen = new Set()) => {
+    const node = unwrap(input);
+    if (nativeGlobal(node, 'Deno')) return true;
+    const global = propertyBase(node, 'Deno');
+    if (global && nativeGlobal(global, 'globalThis')) return true;
+    if (!ts.isIdentifier(node)) return false;
+    const symbol = checker.getSymbolAtLocation(node);
+    if (!symbol || seen.has(symbol) || symbol.declarations?.length !== 1) return false;
+    const declaration = symbol.declarations[0];
+    if (!ts.isVariableDeclaration(declaration) || !declaration.initializer
+      || !ts.isVariableDeclarationList(declaration.parent)
+      || !(declaration.parent.flags & ts.NodeFlags.Const)) return false;
+    return nativeDeno(declaration.initializer, new Set([...seen, symbol]));
+  };
   const changes = [];
   const visit = node => {
-    if (ts.isCallExpression(node) && node.expression.getText(file) === 'Deno.env.get') {
-      changes.push([node.expression.getStart(file), node.expression.end]);
+    if (ts.isCallExpression(node)) {
+      const environment = propertyBase(node.expression, 'get');
+      const receiver = environment && propertyBase(environment, 'env');
+      if (receiver && nativeDeno(receiver)) changes.push([node.expression.getStart(file), node.expression.end]);
     }
     ts.forEachChild(node, visit);
   };
