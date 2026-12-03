@@ -4,6 +4,7 @@ import argparse,datetime,json,os,signal,socket,subprocess,sys,time,urllib.reques
 from pathlib import Path
 from http.server import HTTPServer,BaseHTTPRequestHandler
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from copy_api_keys import select_copy_api_keys
 from deploy_copy_functions import TARGET
 from copy_qa_native import native_magic_link,cleanup_test_consent_sql
 from cleanup_qa_referrals import cleanup_sql
@@ -32,10 +33,10 @@ def main(args):
   if st not in (200,201,204):raise RuntimeError('management_request_failed')
   return d
  def sql(q):return mgmt('/database/query',{'query':q})
- keys=mgmt('/api-keys');anon=next(x['api_key'] for x in keys if x.get('name')=='anon');service=next(x['api_key'] for x in keys if x.get('name')=='service_role')
+ keys=mgmt('/api-keys?reveal=true');anon,service=select_copy_api_keys(keys)
  def auth(path,data=None,method='GET',admin=False):
   key=service if admin else anon
-  return request(base+'/auth/v1'+path,{'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json'},data,method)
+  return request(base+'/auth/v1'+path,{'apikey':key,**({'Authorization':'Bearer '+key} if not key.startswith('sb_') else {}),'Content-Type':'application/json'},data,method)
  config=mgmt('/config/auth')
  if config.get('external_email_enabled') is not False or config.get('disable_signup') is not True or config.get('hook_custom_access_token_enabled') is not True or config.get('hook_custom_access_token_uri')!='pg-functions://postgres/public/copy_preview_access_token_hook' or config.get('security_captcha_enabled'):raise RuntimeError('closed_native_auth_required')
  readonly=sql("SELECT to_regprocedure('public.copy_preview_qa_pre_request()') IS NOT NULL AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticator' AND rolconfig @> ARRAY['pgrst.db_pre_request=public.copy_preview_qa_pre_request']) ready")[0]
@@ -121,7 +122,7 @@ def main(args):
      sql("DELETE FROM public.profiles WHERE id="+lit(profile_id)+"::uuid AND email="+lit(u['email'])+" AND user_id IS NULL AND NOT EXISTS(SELECT 1 FROM auth.users WHERE id="+lit(uid)+"::uuid)")
     u['delete_verified']=True;u.pop('create_dispatching',None);save()
   after=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa,(SELECT count(*) FROM cron.job WHERE active) cron,(SELECT count(*) FROM net.http_request_queue) http,md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure)) fence")[0]
-  afterkeys=mgmt('/api-keys');state['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in afterkeys);state['cleanup_readback']=after;state['cleanup_verified']=after==baseline and state['keys_unchanged_verified'] and not any(u.get('create_dispatching') for u in state['users']);state['state']='cleaned' if state['cleanup_verified'] else 'requires_review';save()
+  afterkeys=mgmt('/api-keys?reveal=true');state['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in afterkeys);state['cleanup_readback']=after;state['cleanup_verified']=after==baseline and state['keys_unchanged_verified'] and not any(u.get('create_dispatching') for u in state['users']);state['state']='cleaned' if state['cleanup_verified'] else 'requires_review';save()
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--receipt',type=Path,required=True);p.add_argument('--launch',action='store_true');args=p.parse_args()
  try:main(args)

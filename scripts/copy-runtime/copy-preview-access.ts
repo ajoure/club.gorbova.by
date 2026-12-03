@@ -8,14 +8,17 @@ async function verifiedServerCredential(supplied: string): Promise<boolean> {
   // to the Edge runtime's built-in credential.
   if (!supplied || supplied.length > 8192) return false;
   try {
+    const secretKey = supplied.startsWith('sb_secret_');
     const parts = supplied.split('.');
-    if (parts.length !== 3) return false;
+    if (!secretKey && parts.length !== 3) return false;
+    if (!secretKey) {
     const claims = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
     if (claims.role !== 'service_role' || typeof claims.ref !== 'string'
       || COPY_URL !== `https://${claims.ref}.supabase.co`) return false;
+    }
     const response = await fetch(`${COPY_URL}/rest/v1/profiles?select=id&limit=0`, {
       method: 'HEAD', redirect: 'error', cache: 'no-store',
-      headers: { apikey: supplied, Authorization: `Bearer ${supplied}` },
+      headers: secretKey ? { apikey: supplied } : { apikey: supplied, Authorization: `Bearer ${supplied}` },
       signal: AbortSignal.timeout(3000),
     });
     return response.status === 200 || response.status === 204;
@@ -57,7 +60,8 @@ export function guardCopyHandler(handler: (req: Request, ...rest: any[]) => Resp
       return Response.json({ error: 'copy_qa_operation_disabled', message: 'Платежи, отправки и фоновые операции отключены в QA-копии.' }, { status: 403, headers: cors });
     }
     const supplied = req.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/)?.[1] ?? '';
-    const server = await verifiedServerCredential(supplied);
+    const candidateApiKey = req.headers.get('apikey') ?? '';
+    const server = await verifiedServerCredential(candidateApiKey.startsWith('sb_secret_') ? candidateApiKey : supplied);
     const qaUid = !server && (qaReadFunctions.has(functionName) || configOnlyFunctions.has(functionName)) ? await verifiedQaCredential(supplied) : null;
     if (!server && !qaUid) return Response.json({ error: 'copy_preview_closed', message: 'Доступ разрешён только временным QA-аккаунтам.' }, { status: 403, headers: cors });
     // Keep an explicit 503 for pending OpenAI/Resend adapters, without reaching

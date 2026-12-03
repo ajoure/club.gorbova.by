@@ -74,7 +74,7 @@ def bind_copy_runtime_modules(scratch):
     # Source builds retain an inert placeholder. Only this ref-guarded copy
     # artifact gets a runtime URL; the legacy-ref guard remains unchanged.
     marker = "'__GORBOVA_COPY_API_URL__'"
-    for name in ('copy-provider-config.ts', 'copy-preview-access.ts'):
+    for name in ('copy-provider-config.ts', 'copy-preview-access.ts', 'copy-api-keys.ts'):
         path = scratch / 'supabase/functions/_shared' / name
         if not path.exists():
             continue  # historical app releases predate the optional modules
@@ -169,6 +169,7 @@ def main():
             summary['public_app_url_bindings'] = bind_copy_app_urls(scratch)
             guard = root / 'scripts/copy-runtime/copy-preview-access.ts'
             (scratch / 'supabase/functions/_shared/copy-preview-access.ts').write_bytes(guard.read_bytes())
+            (scratch / 'supabase/functions/_shared/copy-api-keys.ts').write_bytes((root / 'scripts/copy-runtime/copy-api-keys.ts').read_bytes())
             bind_copy_runtime_modules(scratch)
             wrapped = subprocess.check_output(['node', str(root / 'scripts/wrap_copy_functions.mjs'),
                                                str(scratch / 'supabase/functions')], text=True)

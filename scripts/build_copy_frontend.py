@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+from copy_api_keys import select_copy_api_keys
 import re
 import subprocess
 import tarfile
@@ -103,10 +104,10 @@ def main():
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:tar.extractall(stage,filter='data')
     bind_frontend(stage)
     if args.access_mode=='qa':bind_qa_application(stage,root)
-    p=subprocess.run(['supabase','projects','api-keys','--project-ref',TARGET,'-o','json'],capture_output=True,text=True)
+    p=subprocess.run(['supabase','projects','api-keys','--reveal','--project-ref',TARGET,'-o','json'],capture_output=True,text=True)
     if p.returncode:raise RuntimeError('copy_key_lookup_failed')
-    keys=json.loads(p.stdout);anon=next(x['api_key'] for x in keys if x.get('name')=='anon')
-    private=[x['api_key'] for x in keys if x.get('name')!='anon' and x.get('api_key')]
+    keys=json.loads(p.stdout);anon,_=select_copy_api_keys(keys)
+    private=[x['api_key'] for x in keys if x.get('api_key')!=anon and x.get('api_key')]
     if os.environ.get('SUPABASE_ACCESS_TOKEN'):private.append(os.environ['SUPABASE_ACCESS_TOKEN'])
     # CLI lookup above needs the protected management token. Package/build
     # subprocesses receive only ordinary runtime settings and the public copy key.
