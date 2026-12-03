@@ -67,12 +67,14 @@ export async function resolveBroadcastFunnelReachability(db: any, input: unknown
 /** Preview-only read. SQL resolvers apply the segment before email deduplication. */
 export async function resolveBroadcastFunnelPreview(db: any, filters: Record<string, unknown>, pageOffset: number, pageLimit: number,
   applyConditions: (userIds: string[]) => Promise<Set<string>>): Promise<Record<string, unknown>> {
+  const parsedSegment = parseTelegramFunnelSegment(filters.funnel_segment);
   const botIds = await resolveBroadcastFunnelBotIds(db, filters.bot_ids);
   const reference = botIds.length === 1
     ? await resolveTelegramFunnelAudience(db, filters.funnel_segment, { botId: botIds[0], offset: 0, limit: 1, service: true }) : null;
   // The SQL contact/user resolvers already apply the canonical segment before deduplication.
   // A large single-bot preview needs its reference counts, not every non-deliverable profile.
   // Senders and multi-bot previews keep exhaustive canonical page validation above.
+  if (reference && reference.total > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset + TELEGRAM_FUNNEL_SEGMENT_LIMITS.page) throw new Error('broadcast_funnel_audience_too_large');
   const largeSingleBot = reference !== null && reference.total > 2000;
   const reach: BroadcastFunnelReachability = largeSingleBot
     ? { total: reference.total, availableCount: reference.available_count, profileIds: new Set(), profileIdsByBot: new Map() }
@@ -85,9 +87,14 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
     ['resolve_broadcast_audience_user_ids_system', 'user_id', users],
     ['resolve_broadcast_audience_contacts_system', 'profile_id', contacts],
   ] as const) {
+    let expectedCount: number | undefined;
     const readPage = async (offset: number) => {
-      const { data, error } = await db.rpc(rpc, { _filters: rpcFilters }).order(order).range(offset, offset + contactPageSize - 1);
-      if (error || !Array.isArray(data) || data.length > contactPageSize) throw new Error('broadcast_funnel_preview_unavailable');
+      const { data, error, count } = await db.rpc(rpc, { _filters: rpcFilters }, { count: 'exact' }).order(order).range(offset, offset + contactPageSize - 1);
+      if (error || !Array.isArray(data) || !Number.isSafeInteger(count) || count < 0) throw new Error('broadcast_funnel_preview_unavailable');
+      if (count > reach.total) throw new Error('broadcast_funnel_audience_changed');
+      if (expectedCount !== undefined && expectedCount !== count) throw new Error('broadcast_funnel_audience_changed');
+      expectedCount = count;
+      if (data.length !== Math.min(contactPageSize, Math.max(0, count - offset))) throw new Error('broadcast_funnel_audience_incomplete');
       return data;
     };
     const first = await readPage(0);
@@ -126,6 +133,7 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
   if (largeSingleBot) {
     // These profile IDs are canonical: the existing SQL resolver intersects the segment
     // before applying the legacy filters and email deduplication. No client evaluator.
+    if (contacts.length > reference.total) throw new Error('broadcast_funnel_audience_changed');
     for (const contact of contacts) reach.profileIds.add(contact.profile_id);
     const candidates = profiles.filter(profile => profile.telegram_user_id);
     const botReach = new Set<string>();
@@ -137,7 +145,7 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
         // A user may own several profiles, or lack an email. Check any profile that was
         // not admitted by the canonical contact resolver using the existing SQL matcher.
         if (!reach.profileIds.has(profile.id)) {
-          const membership = await db.rpc('telegram_funnel_segment_matches', { p_profile: profile.id, p_node: parseTelegramFunnelSegment(filters.funnel_segment).root });
+          const membership = await db.rpc('telegram_funnel_segment_matches', { p_profile: profile.id, p_node: parsedSegment.root });
           if (membership.error || typeof membership.data !== 'boolean') throw new Error('broadcast_funnel_preview_unavailable');
           if (!membership.data) return null;
         }
@@ -145,6 +153,7 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
       }));
       for (const id of checked) if (id) { reach.profileIds.add(id); botReach.add(id); }
     }
+    if (botReach.size > reference.available_count) throw new Error('broadcast_funnel_audience_changed');
     reach.profileIdsByBot.set(botIds[0], botReach);
     const after = await resolveTelegramFunnelAudience(db, filters.funnel_segment, { botId: botIds[0], offset: 0, limit: 1, service: true });
     if (after.total !== reference.total || after.available_count !== reference.available_count) throw new Error('broadcast_funnel_audience_changed');

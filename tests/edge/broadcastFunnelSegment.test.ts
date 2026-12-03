@@ -63,7 +63,7 @@ function previewDb(guestCount = 1, ranges?: Array<{ rpc: string; start: number; 
       if (name === 'telegram_funnel_segment_matches') return Promise.resolve({ error: null, data: contacts.some(row => row.profile_id === args.p_profile) });
       if (name === 'telegram_funnel_audience_service') return Promise.resolve({ error: null, data: { total: guestCount + 2, available_count: 1, recipients: [recipient(1, true), recipient(2, false), ...Array.from({ length: guestCount }, (_, i) => ({ ...recipient(i + 3, false), user_id: null }))].slice(args.p_offset, args.p_offset + args.p_limit) } });
       const rows = name === 'resolve_broadcast_audience_user_ids_system' ? profiles.map(p => ({ user_id: p.user_id })) : contacts;
-      return { order: () => ({ range: async (start: number, end: number) => { ranges?.push({ rpc: name, start, end }); return { error: null, data: rows.slice(start, end + 1) }; } }) };
+      return { order: () => ({ range: async (start: number, end: number) => { ranges?.push({ rpc: name, start, end }); return { error: null, data: rows.slice(start, end + 1), count: rows.length }; } }) };
     }),
     from: (table: string) => ({ select: () => table === 'telegram_bots'
       ? { eq: () => ({ order: async () => ({ error: null, data: [{ id: bot, is_primary: true }] }) }) }
@@ -174,4 +174,29 @@ it('does not admit a second profile of a selected user without canonical members
   expect(result).toMatchObject({ telegram_count: 1, total_count: 2103 });
   expect(db.rpc).toHaveBeenCalledWith('telegram_funnel_segment_matches', { p_profile: shadow.id, p_node: segment.root });
   expect((result.users as any[]).some(row => row.id === shadow.id)).toBe(false);
+});
+
+it('matches the exhaustive canonical preview for the same large fixture', async () => {
+  const db = previewDb(2101); const from = db.from;
+  db.from = ((table: string) => table === 'telegram_bots'
+    ? { select: () => ({ eq: () => ({ order: async () => ({ error: null, data: [{ id: bot, is_primary: true }, { id: otherBot, is_primary: false }] }) }) }) }
+    : from(table)) as typeof db.from;
+  const fast = await resolveBroadcastFunnelPreview(db, { funnel_segment: segment, bot_ids: [bot] }, 1, 100, async ids => new Set(ids));
+  const exhaustive = await resolveBroadcastFunnelPreview(db, { funnel_segment: segment, bot_ids: [bot, otherBot] }, 1, 100, async ids => new Set(ids));
+  expect(fast).toEqual(exhaustive);
+});
+it('detects a lower transport cap instead of silently omitting later contacts', async () => {
+  const db = previewDb(2101); const rpc = db.rpc;
+  db.rpc = vi.fn((name: string, args: any, options?: any) => {
+    const result = rpc(name, args);
+    if (name !== 'resolve_broadcast_audience_contacts_system') return result;
+    return { order: () => ({ range: async (start: number) => ({ data: Array.from({ length: 200 }, (_, i) => ({ profile_id: id(start + i + 1) })), error: null, count: 2103 }) }) };
+  }) as typeof db.rpc;
+  await expect(resolveBroadcastFunnelPreview(db, { funnel_segment: segment }, 0, 1, async ids => new Set(ids))).rejects.toThrow('audience_incomplete');
+});
+it('rejects large references beyond the same maximum that senders enforce', async () => {
+  const db = previewDb(2101); const rpc = db.rpc;
+  db.rpc = vi.fn((name: string, args: any) => name === 'telegram_funnel_audience_service'
+    ? Promise.resolve({ error: null, data: { total: 1000201, available_count: 1, recipients: [recipient(1, true)] } }) : rpc(name, args)) as typeof db.rpc;
+  await expect(resolveBroadcastFunnelPreview(db, { funnel_segment: segment }, 0, 1, async ids => new Set(ids))).rejects.toThrow('audience_too_large');
 });
