@@ -122,3 +122,29 @@ describe('audience availability is distinct from invalid AST', () => {
  });
  it('keeps invalid AST validation before RPC and its separate correction message',async()=>{const rpc=vi.fn();let failure:unknown;try{await resolveTelegramFunnelAudience({rpc},segment({id:'tag',kind:'tag',tag:'',negate:false}),{botId:bot})}catch(e){failure=e}expect(rpc).not.toHaveBeenCalled();expect(errorText(failure)).toContain('Проверьте условия сегмента')});
 });
+
+
+describe('canonical email activity leaves', () => {
+  const node = { id: 'mail', kind: 'email_activity', event: 'opened', campaign_id: product, negate: true };
+  const segment = { version: 1, root: node };
+  const base: TelegramFunnelSegmentFacts = { purchases: [], participations: [], active_access: [], tags: [], fields: {} };
+  it('requires explicit event, campaign UUID, boolean negation and only known fields', () => {
+    expect(parseTelegramFunnelSegment(segment)).toEqual(segment);
+    for (const invalid of [{...node,negate:undefined},{...node,event:'read'},{...node,campaign_id:''},{...node,campaign_id:null},{...node,extra:true}]) {
+      expect(() => parseTelegramFunnelSegment({version:1,root:invalid})).toThrow();
+    }
+  });
+  it('requires complete server facts even in short-circuited groups', () => {
+    expect(() => evaluateTelegramFunnelSegment(segment, base)).toThrow('facts_incomplete');
+    expect(() => evaluateTelegramFunnelSegment({version:1,root:{id:'or',op:'or',args:[{id:'empty',kind:'tag',tag:'yes',negate:true},node]}},base)).toThrow('facts_incomplete');
+  });
+  it('does not classify never-sent as negative open, while allowing positive lagging evidence', () => {
+    const run = (matched: boolean, sent: boolean, negate=true, event='opened') => evaluateTelegramFunnelSegment({version:1,root:{...node,event,negate}}, {...base,email_activity:{mail:{matched,sent,blocked:matched}}});
+    expect(run(false,false)).toBe(false);
+    expect(run(false,true)).toBe(true);
+    expect(run(true,true)).toBe(false);
+    expect(run(true,false,false)).toBe(true);
+    expect(run(false,false,true,'sent')).toBe(true);
+    expect(run(false,false,true,'clicked')).toBe(false);
+  });
+});

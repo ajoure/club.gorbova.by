@@ -10,6 +10,7 @@ export type TelegramFunnelSegmentNode =
   | { id: string; kind: 'product'; relation: 'purchased' | 'attended' | 'active_access'; product_id: string; negate: boolean; tariff_ids?: string[] }
   | { id: string; kind: 'year'; product_id: string; year: number; negate: boolean }
   | { id: string; kind: 'cohort'; product_id: string; flow_id: string; negate: boolean }
+  | { id: string; kind: 'email_activity'; event: 'sent' | 'opened' | 'clicked'; campaign_id?: string; negate: boolean }
   | { id: string; kind: 'tag'; tag: string; negate: boolean }
   | { id: string; kind: 'field'; field: TelegramFunnelField; operator: 'eq' | 'neq' | 'is_set' | 'is_not_set'; value?: string | boolean };
 export interface TelegramFunnelSegment { version: 1; root: TelegramFunnelSegmentNode }
@@ -42,7 +43,7 @@ export function parseTelegramFunnelSegment(input: unknown): TelegramFunnelSegmen
   if (!encoded || new TextEncoder().encode(encoded).length > TELEGRAM_FUNNEL_SEGMENT_LIMITS.bytes) fail('size_exceeded');
   const raw = object(input); keys(raw, ['version', 'root']);
   if (raw.version !== 1) fail('version_unsupported');
-  const ids = new Set<string>(); let count = 0;
+  const ids = new Set<string>(); let count = 0; let emailCount = 0;
   const visit = (value: unknown, depth: number): TelegramFunnelSegmentNode => {
     if (++count > TELEGRAM_FUNNEL_SEGMENT_LIMITS.nodes || depth > TELEGRAM_FUNNEL_SEGMENT_LIMITS.depth) fail('complexity_exceeded');
     const node = object(value);
@@ -71,6 +72,13 @@ export function parseTelegramFunnelSegment(input: unknown): TelegramFunnelSegmen
     }
     if (typeof node.negate !== 'boolean') fail('negate_required');
     const negate = node.negate;
+    if (node.kind === 'email_activity') {
+      if (++emailCount > 10) fail('email_limit');
+      keys(node, ['id', 'kind', 'event', 'campaign_id', 'negate']);
+      if (!['sent', 'opened', 'clicked'].includes(node.event as string)) fail('email_event_invalid');
+      return { id, kind: 'email_activity', event: node.event as 'sent' | 'opened' | 'clicked', negate,
+        ...('campaign_id' in node ? { campaign_id: uuid(node.campaign_id) } : {}) };
+    }
     if (node.kind === 'product') {
       keys(node, ['id', 'kind', 'relation', 'product_id', 'negate', 'tariff_ids']);
       if (!['purchased', 'attended', 'active_access'].includes(node.relation as string)) fail('relation_unsupported');
@@ -114,6 +122,7 @@ export interface TelegramFunnelSegmentFacts {
   participations: TelegramFunnelEvidence[];
   active_access: TelegramFunnelEvidence[];
   tags: string[];
+  email_activity?: Record<string, { matched: boolean; sent: boolean; blocked: boolean }>;
   fields: Partial<Record<TelegramFunnelField, string | boolean | null>>;
 }
 export function evaluateTelegramFunnelSegment(input: unknown, facts: TelegramFunnelSegmentFacts): boolean {
@@ -122,6 +131,7 @@ export function evaluateTelegramFunnelSegment(input: unknown, facts: TelegramFun
     || !Array.isArray(facts.tags) || !facts.fields || typeof facts.fields !== 'object') fail('facts_incomplete');
   const checkFields = (node: TelegramFunnelSegmentNode): void => {
     if ('op' in node) { node.args.forEach(checkFields); return; }
+    if (node.kind === 'email_activity' && (typeof facts.email_activity?.[node.id]?.matched !== 'boolean' || typeof facts.email_activity?.[node.id]?.sent !== 'boolean' || typeof facts.email_activity?.[node.id]?.blocked !== 'boolean')) fail('facts_incomplete');
     if (node.kind === 'field' && !Object.prototype.hasOwnProperty.call(facts.fields, node.field)) fail('facts_incomplete');
   };
   checkFields(segment.root);
@@ -134,6 +144,11 @@ export function evaluateTelegramFunnelSegment(input: unknown, facts: TelegramFun
       if (node.operator === 'is_not_set') return !set;
       // Unknown/null is not proof of inequality; only explicit is_not_set selects it.
       return set && (node.operator === 'eq' ? actual === node.value : actual !== node.value);
+    }
+    if (node.kind === 'email_activity') {
+      const evidence = facts.email_activity![node.id];
+      // A negative tracking condition is absence of recorded evidence among sent recipients.
+      return node.negate ? !evidence.blocked && !evidence.matched && (node.event === 'sent' || evidence.sent) : evidence.matched;
     }
     let positive: boolean;
     if (node.kind === 'tag') positive = facts.tags.includes(node.tag);

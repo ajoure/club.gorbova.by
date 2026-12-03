@@ -38,6 +38,7 @@ function SegmentOptions({ value, onChange }: { value?: TelegramFunnelSegment; on
   const products = useQuery({ queryKey: ['telegram-funnel-products', actor.actorId, actor.generation], queryFn: () => actor.read<NamedOption[]>(client => client.from('products_v2').select('id,name').order('name')) });
   const flows = useQuery({ queryKey: ['telegram-funnel-flows', actor.actorId, actor.generation], queryFn: () => actor.read<NamedOption[]>(client => client.from('flows').select('id,name,product_id').order('start_date', { ascending: false })) });
   const tags = useQuery({ queryKey: ['telegram-funnel-segment-tags', actor.actorId, actor.generation], queryFn: async () => [...new Set((await actor.read<{ tag: string }[]>(client => client.from('telegram_funnel_profile_tags').select('tag').order('tag').limit(5000))).map(row => String(row.tag)))], retry: false });
+  const campaigns = useQuery({ queryKey: ['broadcast-email-activity-campaigns', actor.actorId, actor.generation], queryFn: () => actor.rpc<NamedOption[]>('broadcast_email_activity_campaign_options', {}), retry: false });
   const error = broadcastSegmentError(value);
   // Accept incomplete editor inputs (empty product/tag) but never render a malformed tree.
   let editable = false;
@@ -47,8 +48,8 @@ function SegmentOptions({ value, onChange }: { value?: TelegramFunnelSegment; on
     editable = true;
   } catch { /* A corrupt stored segment can only be reset, not silently dropped. */ }
   return <div className="min-w-0 space-y-3">
-    {(products.error || flows.error || tags.error) && <p role="alert" className="text-sm text-destructive">Не удалось загрузить варианты условий. Повторите открытие конструктора.</p>}
-    {editable ? <SegmentBuilder value={value!} onChange={onChange} products={products.data || []} flows={flows.data || []} tags={tags.data || []}/> : <Button type="button" variant="outline" onClick={() => onChange(emptySegment())}>Задать условия сегмента</Button>}
+    {(products.error || flows.error || tags.error || campaigns.error) && <p role="alert" className="text-sm text-destructive">Не удалось загрузить варианты условий. Повторите открытие конструктора.</p>}
+    {editable ? <SegmentBuilder value={value!} onChange={onChange} products={products.data || []} flows={flows.data || []} tags={tags.data || []} emailCampaigns={campaigns.data || []}/> : <Button type="button" variant="outline" onClick={() => onChange(emptySegment())}>Задать условия сегмента</Button>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
   </div>;
 }
