@@ -20,6 +20,11 @@ function readBool(name: string): boolean {
 
 export const REQUISITES_V2_UI_ENABLED: boolean = readBool("VITE_REQUISITES_V2_UI");
 
+// Storage is still blocked by public_buckets_blocked. Enable only in a separate
+// verified release after the managed bucket/policies are ready; never via env.
+export const BROADCAST_EMAIL_IMAGE_UPLOAD_RELEASED: boolean = false;
+
 export const featureFlags = {
   REQUISITES_V2_UI_ENABLED,
+  BROADCAST_EMAIL_IMAGE_UPLOAD_RELEASED,
 } as const;

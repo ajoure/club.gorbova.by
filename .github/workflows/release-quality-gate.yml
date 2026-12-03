@@ -210,6 +210,11 @@ jobs:
           deno test --no-lock supabase/functions/_shared/instagram-monitor_test.ts supabase/functions/_shared/instagram-apify_test.ts supabase/functions/instagram-monitor/release-health_test.ts supabase/functions/instagram-monitor-worker/provider_test.ts
       - name: Site questionnaire Edge types
         run: deno check --no-lock --no-config --node-modules-dir=none supabase/functions/site-form-submit/index.ts supabase/functions/broadcast-audience-preview/index.ts supabase/functions/email-mass-broadcast/index.ts supabase/functions/telegram-mass-broadcast/index.ts supabase/functions/process-scheduled-broadcasts/index.ts supabase/functions/verify-inline-otp/index.ts supabase/functions/site-questionnaire-visit/index.ts
+      - name: SMTP unsubscribe isolated packages
+        run: |
+          node scripts/sync-smtp-unsubscribe-policy.mjs --check
+          node scripts/check-smtp-unsubscribe-packages.mjs
+          deno test --no-lock --config supabase/functions/handle-email-unsubscribe/deno.json supabase/functions/handle-email-unsubscribe/request-token_test.ts
       - name: Isolated webinar broadcast packages
         run: |
           node scripts/webinars/sync-registration-helper.mjs --check

@@ -1,3 +1,4 @@
+import { SuppressedBroadcastRecipient } from "./unsubscribePolicy.ts";
 export interface ManualEmailJob {
   delivery_id: string;
   account_id: string;
@@ -16,6 +17,7 @@ export class BroadcastSmtpError extends Error {
 export interface QueueDependencies {
   now: () => number;
   send: (job: ManualEmailJob) => Promise<void>;
+  skipped?: (job: ManualEmailJob) => Promise<void>;
   accepted: (job: ManualEmailJob) => Promise<void>;
   settle: (job: ManualEmailJob, status: "accepted" | "failed" | "uncertain" | "queued", errorCode?: string, nextAttemptAt?: string) => Promise<void>;
   cooldown: (until: string) => Promise<void>;
@@ -28,6 +30,7 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
   let accepted = 0;
   let failed = 0;
   let deferred = 0;
+  let skipped = 0;
   for (let index = 0; index < jobs.length; index++) {
     const job = jobs[index];
     if (deps.now() - started > 60_000) {
@@ -40,6 +43,16 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
     try {
       await deps.send(job);
     } catch (error) {
+      if (error instanceof SuppressedBroadcastRecipient) {
+        if (!deps.skipped) throw new Error('suppression_journal_missing');
+        try { await deps.skipped(job); }
+        catch (journalError) {
+          for (const remaining of jobs.slice(index + 1)) await deps.settle(remaining, 'queued');
+          throw journalError;
+        }
+        skipped++;
+        continue;
+      }
       // A definite 4xx SMTP rejection is safe to retry after a cooldown.
       if (error instanceof BroadcastSmtpError && !error.ambiguous && (error.code === 0 || (error.code >= 400 && error.code < 500)) && job.attempts < 8) {
         const retryAt = new Date(deps.now() + 15 * 60_000).toISOString();
@@ -68,5 +81,5 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
     }
     accepted++;
   }
-  return { accepted, failed, deferred };
+  return { accepted, failed, deferred, ...(skipped ? { skipped } : {}) };
 }
