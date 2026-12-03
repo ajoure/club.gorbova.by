@@ -1,3 +1,4 @@
+import { BROADCAST_EMAIL_IMAGE_UPLOAD_RELEASED } from "@/lib/featureFlags";
 import { useId, useRef, useState } from "react";
 import { Copy, ImagePlus, Loader2 } from "lucide-react";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -13,6 +14,10 @@ import {
 } from "@/lib/broadcastEmailImage";
 
 export function BroadcastEmailImageUpload() {
+  return BROADCAST_EMAIL_IMAGE_UPLOAD_RELEASED ? <EnabledBroadcastEmailImageUpload /> : null;
+}
+
+function EnabledBroadcastEmailImageUpload() {
   const { isAdmin, loading } = usePermissions();
   const inputRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);

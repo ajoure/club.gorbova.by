@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, cleanup } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BroadcastEmailImageUpload } from "./BroadcastEmailImageUpload";
 
+vi.mock("@/lib/featureFlags", () => ({ BROADCAST_EMAIL_IMAGE_UPLOAD_RELEASED: true }));
+
 const mocks = vi.hoisted(() => ({
   admin: true, loading: false,
   validate: vi.fn(), decode: vi.fn(), upload: vi.fn(), from: vi.fn(), copy: vi.fn(),
