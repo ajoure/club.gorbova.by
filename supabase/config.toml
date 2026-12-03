@@ -305,3 +305,7 @@ verify_jwt = false
 # Exact managed service key is checked before the fixed repair RPC.
 [functions.referral-sale-date-repair]
 verify_jwt = false
+
+# Public recipient-token confirmation; no admin/user JWT required.
+[functions.handle-email-unsubscribe]
+verify_jwt = false

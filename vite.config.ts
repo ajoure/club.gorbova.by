@@ -6,6 +6,9 @@ import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/supabase/vite";
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
+  build: {
+    rollupOptions: { input: { app: path.resolve(__dirname, 'index.html'), unsubscribe: path.resolve(__dirname, 'email-unsubscribe.html') } },
+  },
   define: {
     __BUILD_FINGERPRINT__: JSON.stringify(new Date().toISOString()),
   },
