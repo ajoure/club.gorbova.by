@@ -1,3 +1,4 @@
+import { BroadcastEmailImageUpload } from "./BroadcastEmailImageUpload";
 import { operationalSupabase } from "@/integrations/supabase/operational-client";
 import { SiteFormEventSettings } from "./SiteFormEventSettings";
 import { readSiteFormEventCondition, type SiteFormEventCondition } from "@/lib/siteFormEventCondition";
@@ -2097,6 +2098,7 @@ export function BroadcastsTabContent() {
                 </div>
                 <div className="space-y-2">
                   <Label>Текст письма (HTML)</Label>
+                  <BroadcastEmailImageUpload />
                   <TokenizedRichInput
                     value={emailBody}
                     onChange={setEmailBody}

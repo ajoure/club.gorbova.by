@@ -1,0 +1,28 @@
+name: Broadcast email images RLS
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/*broadcast_email_images.sql'
+      - 'scripts/tests/broadcast-email-images-db.test.mjs'
+      - '.github/workflows/broadcast-email-images.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*broadcast_email_images.sql'
+      - 'scripts/tests/broadcast-email-images-db.test.mjs'
+      - '.github/workflows/broadcast-email-images.yml'
+permissions:
+  contents: read
+jobs:
+  storage-rls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install local PostgreSQL test tools
+        run: sudo apt-get update -qq && sudo apt-get install -y postgresql
+      - name: Check role and bucket isolation in ephemeral PostgreSQL
+        run: node --test scripts/tests/broadcast-email-images-db.test.mjs
