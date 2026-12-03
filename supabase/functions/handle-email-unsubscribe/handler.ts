@@ -24,7 +24,7 @@ export async function handleUnsubscribeRequest(req: Request, deps: Dependencies)
     const recipient = normalizeBroadcastEmail(record.email);
     const smtp = isSmtpUnsubscribeToken(token);
     if (req.method === 'GET') {
-      if (record.used_at || await isBroadcastEmailSuppressed(deps.db, recipient)) return respond({ valid: false, reason: 'already_unsubscribed' });
+      if (record.used_at || (smtp && await isBroadcastEmailSuppressed(deps.db, recipient))) return respond({ valid: false, reason: 'already_unsubscribed' });
       if (!smtp) {
         if (!deps.providerState) return respond({ error: 'unsubscribe_unavailable' }, 503);
         if ((await deps.providerState(recipient)).subscribed === false) return respond({ valid: false, reason: 'already_unsubscribed' });
@@ -41,7 +41,7 @@ export async function handleUnsubscribeRequest(req: Request, deps: Dependencies)
     if (!smtp && !record.used_at) {
       if (!deps.providerUnsubscribe || (await deps.providerUnsubscribe(recipient)).subscribed !== false) return respond({ error: 'unsubscribe_unavailable' }, 503);
     }
-    if (!record.used_at) {
+    if (!smtp && !record.used_at) {
       const { error: stampError } = await deps.db.from('email_unsubscribe_tokens').update({ used_at: new Date().toISOString() }).eq('token', storedToken).is('used_at', null);
       if (stampError) return respond({ error: 'unsubscribe_unavailable' }, 503);
     }
