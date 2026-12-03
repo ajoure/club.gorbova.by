@@ -5,7 +5,7 @@ spec=importlib.util.spec_from_file_location('rotation',Path(__file__).resolve().
 rotation=importlib.util.module_from_spec(spec);spec.loader.exec_module(rotation)
 class SigningProof(unittest.TestCase):
  def setUp(self):
-  self.proof=dict(old_auth_http=401,old_token_not_expired=True,old_legacy_api_http=401,fresh_auth_http=200,fresh_kid='new',fresh_profile_http=200,fresh_profile_rows=1)
+  self.proof=dict(old_hs_native_http=401,old_auth_http=401,old_token_not_expired=True,old_legacy_api_http=401,fresh_auth_http=200,fresh_kid='new',fresh_profile_http=200,fresh_profile_rows=1)
  def test_valid_native_rotation(self):self.assertTrue(rotation.rotation_proof_passes(self.proof,'new',True))
  def test_expiry_is_not_revocation_evidence(self):
   self.proof['old_token_not_expired']=False
@@ -14,3 +14,9 @@ class SigningProof(unittest.TestCase):
   for k,v in [('old_auth_http',200),('old_legacy_api_http',200),('fresh_auth_http',401),('fresh_kid','old'),('fresh_profile_rows',0),('fresh_profile_rows',2)]:
    with self.subTest(k=k,v=v):self.assertFalse(rotation.rotation_proof_passes({**self.proof,k:v},'new',True))
   self.assertFalse(rotation.rotation_proof_passes(self.proof,'new',False))
+
+ def test_legacy_api_disable_is_not_hs_signature_revocation(self):
+  p={**self.proof,'old_hs_native_http':200}
+  self.assertTrue(rotation.rotation_proof_passes(p,'new',True))
+  self.assertFalse(rotation.complete_rotation_proof_passes(p,'new',True))
+  self.assertTrue(rotation.complete_rotation_proof_passes(self.proof,'new',True))

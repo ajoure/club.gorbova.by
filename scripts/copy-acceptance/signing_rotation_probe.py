@@ -17,6 +17,9 @@ def rotation_proof_passes(proof,expected_kid,fresh_identity_matches):
    and fresh_identity_matches and proof['fresh_kid']==expected_kid
    and proof['fresh_profile_http']==200 and proof['fresh_profile_rows']==1)
 
+def complete_rotation_proof_passes(proof,expected_kid,fresh_identity_matches):
+ return rotation_proof_passes(proof,expected_kid,fresh_identity_matches) and proof['old_hs_native_http']==401
+
 def main(a):
  if a.project_ref!=TARGET:raise RuntimeError('copy_target_required')
  if a.receipt.exists():raise RuntimeError('prior_run_requires_reconciliation')
@@ -86,17 +89,22 @@ def main(a):
   if st!=200 or d.get('id')!=uid or len(current)!=1 or old_kid!=current[0]['id'] or old_kid==a.expected_new_kid or claims(old,0).get('alg')!='ES256':raise RuntimeError('old_native_token_required')
   st,_=request(base+'/rest/v1/profiles?select=id&limit=0',{'apikey':legacy,'Authorization':'Bearer '+legacy},method='HEAD')
   if st not in (200,204):raise RuntimeError('old_api_credential_not_valid_before')
-  state.update(state='ready_old_token_held_in_memory',old_kid=old_kid,old_token_expires_at=old_exp,old_native_verified=True,old_legacy_api_verified=True);save();renewed=time.time()
+  hs_st,_=native('/rest/v1/profiles?select=id&limit=0',token=legacy,method='HEAD')
+  if hs_st not in (200,204):raise RuntimeError('old_hs_signature_not_valid_before')
+  state.update(state='ready_old_token_held_in_memory',old_kid=old_kid,old_token_expires_at=old_exp,old_native_verified=True,old_legacy_api_verified=True,old_hs_native_verified=True);save();renewed=time.time()
   while not flags['stop'] and time.time()-state['created_at']<3600:
    if time.time()-renewed>300:renew();renewed=time.time()
    if flags['probe']:
     flags['probe']=False
     st,_=native('/auth/v1/user',token=old)
     legacy_st,_=request(base+'/rest/v1/profiles?select=id&limit=0',{'apikey':legacy,'Authorization':'Bearer '+legacy},method='HEAD')
+    hs_st,_=native('/rest/v1/profiles?select=id&limit=0',token=legacy,method='HEAD')
     fresh=signin();new_kid=claims(fresh,0).get('kid');fresh_st,fresh_user=native('/auth/v1/user',token=fresh)
     rest_st,rows=native('/rest/v1/profiles?select=id&user_id=eq.'+uid,token=fresh)
-    proof={'checked_at':time.time(),'old_auth_http':st,'old_token_not_expired':isinstance(old_exp,(int,float)) and time.time()<old_exp,'old_legacy_api_http':legacy_st,'fresh_auth_http':fresh_st,'fresh_kid':new_kid,'fresh_profile_http':rest_st,'fresh_profile_rows':len(rows) if isinstance(rows,list) else None}
-    proof['pass']=rotation_proof_passes(proof,a.expected_new_kid,isinstance(fresh_user,dict) and fresh_user.get('id')==uid)
+    proof={'checked_at':time.time(),'old_auth_http':st,'old_token_not_expired':isinstance(old_exp,(int,float)) and time.time()<old_exp,'old_legacy_api_http':legacy_st,'old_hs_native_http':hs_st,'fresh_auth_http':fresh_st,'fresh_kid':new_kid,'fresh_profile_http':rest_st,'fresh_profile_rows':len(rows) if isinstance(rows,list) else None}
+    identity=isinstance(fresh_user,dict) and fresh_user.get('id')==uid
+    proof['old_access_and_api_pass']=rotation_proof_passes(proof,a.expected_new_kid,identity)
+    proof['pass']=complete_rotation_proof_passes(proof,a.expected_new_kid,identity)
     state['probes'].append(proof);state['state']='rotation_native_acceptance_pass' if proof['pass'] else 'rotation_native_acceptance_pending';save()
    time.sleep(1)
  finally:
