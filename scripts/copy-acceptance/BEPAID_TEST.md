@@ -17,7 +17,9 @@ The operator forces `test: true`, one attempt, 100 minor BYN, credit card only,
 one reserved `.invalid` address and a unique nonce. It reads credentials only
 from the copy's existing connected bePaid integration inside a protected
 Keychain-launched process. Credentials and payment tokens remain in memory.
-Provider requests use the established Belarus SOCKS route. Checkout creation
+The exact historical `fenced-by-gorbova-copy` marker is not a credential and
+is rejected before any provider request. A connected integration status alone
+does not prove usable credentials. Provider requests use the established Belarus SOCKS route. Checkout creation
 is never blindly repeated after an uncertain result.
 
 The temporary callback requires the exact copy URL, merchant authentication,
@@ -45,3 +47,8 @@ fixtures, keys, users or workers.
 This verifies the provider payment/callback transport and deduplication.
 It does not prove the normal application's order/entitlement business flow:
 regular payments and notifications remain closed for QA.
+
+When diagnosing a failed checkout, receipts record its HTTP status, current
+stage, and presence booleans for a token/redirect, never their values. GET
+requests omit an empty JSON Content-Type header. An uncertain checkout must
+be reconciled before any further dispatch; a receipt is never reused for POST.

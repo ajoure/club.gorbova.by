@@ -20,7 +20,7 @@ export async function callback(req:Request):Promise<Response>{
   if(!cfg.ok)return reply(503,'copy_service_unavailable');
   const rows=await cfg.json();if(!Array.isArray(rows)||rows.length!==1)return reply(503,'one_bepaid_instance_required');
   const c=rows[0].config;
-  if(!c || !(c.test_mode===true||c.test_mode==='true') || !/^\d+$/.test(String(c.shop_id)) || !c.secret_key)return reply(503,'copy_test_config_required');
+  if(!c || !(c.test_mode===true||c.test_mode==='true') || !/^\d+$/.test(String(c.shop_id)) || !c.secret_key || c.secret_key==='fenced-by-gorbova-copy')return reply(503,'copy_test_config_required');
   // When RSA is supplied require it; do not silently prefer Basic over a bad signature.
   const authReq=req.headers.has('Content-Signature') ? new Request(req.url,{method:'POST',headers:{'Content-Signature':req.headers.get('Content-Signature')!}}) : req;
   const auth=await authenticateBepaidWebhookRequest(authReq,raw,{shopId:String(c.shop_id),secretKey:c.secret_key,publicKey:c.public_key||null});
