@@ -2,6 +2,7 @@
 """Verify closed native client surfaces; no real identity, order or provider dispatch."""
 import argparse,json,os,re,urllib.request,urllib.parse,urllib.error
 from pathlib import Path
+from copy_api_keys import select_copy_api_keys
 from deploy_copy_functions import TARGET
 
 def main():
@@ -18,8 +19,8 @@ def main():
   status,raw=request(api+path,{'Authorization':'Bearer '+pat,'Content-Type':'application/json'},data,'GET' if data is None else 'POST')
   if status not in (200,201):raise RuntimeError('management_read_failed')
   return json.loads(raw)
- keys=mgmt('/api-keys');anon=next(x['api_key'] for x in keys if x.get('name')=='anon');service=next(x['api_key'] for x in keys if x.get('name')=='service_role')
- headers={'apikey':anon,'Authorization':'Bearer '+anon,'Content-Type':'application/json'}
+ keys=mgmt('/api-keys?reveal=true');anon,service=select_copy_api_keys(keys)
+ headers={'apikey':anon,**({'Authorization':'Bearer '+anon} if not anon.startswith('sb_') else {}),'Content-Type':'application/json'}
  status,raw=request(origin+'/auth/v1/settings',headers);settings=json.loads(raw)
  if status!=200 or settings.get('disable_signup') is not True or settings.get('external',{}).get('email') is not False:raise RuntimeError('native_auth_not_confirmed_closed_no_signup_probe')
  result={'target_ref':TARGET,'auth_settings_closed':True,'state':'probing','keys_changed':False,'results':{}}
@@ -34,7 +35,7 @@ def main():
  record('data_api',status,status==403 and b'copy_preview_closed' in raw)
  for name in ['public-product','bepaid-create-token']:
   status,_=request(origin+'/functions/v1/'+name,headers,{},'POST');record('edge_'+name,status,status==403)
- status,raw=request(origin+'/functions/v1/send-invoice',{'apikey':service,'Authorization':'Bearer '+service,'Content-Type':'application/json'},{},'POST')
+ status,raw=request(origin+'/functions/v1/send-invoice',{'apikey':service,**({'Authorization':'Bearer '+service} if not service.startswith('sb_') else {}),'Content-Type':'application/json'},{},'POST')
  record('service_invoice_config',status,status==503 and b'provider_not_configured' in raw)
  # No join/broadcast is sent. A disabled native service rejects the handshake.
  status,_=request(origin+'/realtime/v1/websocket?apikey='+urllib.parse.quote(anon)+'&vsn=1.0.0',{'Connection':'Upgrade','Upgrade':'websocket','Sec-WebSocket-Version':'13','Sec-WebSocket-Key':'c3ludGhldGljLWNvcHktMQ=='})

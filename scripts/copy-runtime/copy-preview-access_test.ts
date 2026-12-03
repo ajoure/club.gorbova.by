@@ -81,3 +81,26 @@ Deno.test('reviewed catalog and AI projections are GET-only and keep lease/subje
   const no=guardCopyHandler(()=>{throw Error('payment_executed');},'bepaid-create-token');if((await no(new Request(copyUrl,{headers:{authorization:'Bearer '+token}}))).status!==403)throw Error('payment_opened');
  }finally{globalThis.fetch=prior;Deno.env.delete('SUPABASE_URL');Deno.env.delete('SUPABASE_ANON_KEY');}
 });
+
+Deno.test('new secret API key requires Native verification; public or forged keys never authorize', async () => {
+  Deno.env.set('SUPABASE_URL',copyUrl);
+  const prior=globalThis.fetch; let nativeStatus=401, calls=0, handled=0;
+  globalThis.fetch=async (input,init)=>{
+    calls++;
+    const headers=new Headers(init?.headers);
+    if(String(input)!==copyUrl+'/rest/v1/profiles?select=id&limit=0' || init?.method!=='HEAD' || headers.get('apikey')!=='sb_secret_synthetic' || headers.has('authorization')) throw Error('unsafe_key_probe');
+    return new Response(null,{status:nativeStatus});
+  };
+  try {
+    const h=guardCopyHandler(()=>{handled++; return new Response('ok');},'public-product');
+    const req=(key='sb_secret_synthetic')=>new Request(copyUrl,{headers:{apikey:key}});
+    if((await h(req('sb_publishable_synthetic'))).status!==403 || calls) throw Error('publishable_key_authorized');
+    if((await h(req())).status!==403 || handled || calls!==1) throw Error('forged_key_authorized');
+    nativeStatus=204;
+    if((await h(req())).status!==200 || handled!==1 || Number(calls)!==2) throw Error('valid_native_key_denied');
+    nativeStatus=401;
+    if((await h(req())).status!==403 || handled!==1) throw Error('revoked_key_cached');
+    const blocked=guardCopyHandler(()=>{throw Error('outbound');},'telegram-admin-chat');
+    const before=calls;if((await blocked(req())).status!==403 || calls!==before) throw Error('key_opened_outbound');
+  } finally {globalThis.fetch=prior; Deno.env.delete('SUPABASE_URL');}
+});

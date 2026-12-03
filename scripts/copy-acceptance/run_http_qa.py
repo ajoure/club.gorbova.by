@@ -4,6 +4,7 @@ import argparse,json,os,time,uuid,signal,urllib.request,urllib.error
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from copy_api_keys import select_copy_api_keys
 from deploy_copy_functions import TARGET
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from cleanup_qa_referrals import cleanup_sql
@@ -32,9 +33,10 @@ def run(a):
   if status not in (200,201,204):raise RuntimeError('management_request_failed')
   return body
  def sql(query):return mgmt('/database/query',{'query':query})
- keys=mgmt('/api-keys');anon=next(x['api_key'] for x in keys if x.get('name')=='anon');service=next(x['api_key'] for x in keys if x.get('name')=='service_role')
+ keys=mgmt('/api-keys?reveal=true');anon,service=select_copy_api_keys(keys)
  def auth(path,data=None,method='GET',token=None,admin=False):
-  return request(origin+'/auth/v1'+path,{'apikey':service if admin else anon,'Authorization':'Bearer '+(service if admin else token or anon),'Content-Type':'application/json'},data,method)
+  key=service if admin else anon;bearer=service if admin else token or anon
+  return request(origin+'/auth/v1'+path,{'apikey':key,**({'Authorization':'Bearer '+bearer} if not bearer.startswith('sb_') else {}),'Content-Type':'application/json'},data,method)
  def rest(table,query='',token=None,data=None,method='GET'):
   return request(origin+'/rest/v1/'+table+query,{'apikey':anon,'Authorization':'Bearer '+token,'Content-Type':'application/json','Prefer':'return=representation'},data,method)
  def save():
@@ -82,7 +84,7 @@ def run(a):
    # Only this run's unambiguously marked synthetic profile can be removed.
    sql("DELETE FROM public.profiles WHERE email="+literal(item['email'])+" AND (user_id IS NULL OR user_id IN (SELECT id FROM auth.users WHERE raw_app_meta_data->>'copy_qa_run'="+literal(result['nonce'])+"))")
   final=sql("SELECT (SELECT count(*) FROM auth.users) users,(SELECT count(*) FROM public.profiles) profiles,(SELECT count(*) FROM storage.objects) objects,(SELECT count(*) FROM copy_preview.qa_users) qa_registry,(SELECT count(*) FROM net.http_request_queue) http,(SELECT count(*) FROM cron.job WHERE active) cron;")[0]
-  after=mgmt('/config/auth');after_keys=mgmt('/api-keys')
+  after=mgmt('/config/auth');after_keys=mgmt('/api-keys?reveal=true')
   result['cleanup_readback']=final;result['email_closed_verified']=after.get('external_email_enabled') is False
   result['keys_unchanged_verified']=sorted((x.get('name'),x.get('api_key')) for x in keys)==sorted((x.get('name'),x.get('api_key')) for x in after_keys)
   if result.get('cleanup_error'):
