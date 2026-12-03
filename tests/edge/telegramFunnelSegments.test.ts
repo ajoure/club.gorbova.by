@@ -134,6 +134,11 @@ describe('canonical email activity leaves', () => {
       expect(() => parseTelegramFunnelSegment({version:1,root:invalid})).toThrow();
     }
   });
+  it('caps email evidence scans at ten leaves', () => {
+    const args = Array.from({length:11}, (_,i) => ({...node,id:'mail-'+i}));
+    expect(() => parseTelegramFunnelSegment({version:1,root:{id:'many',op:'and',args}})).toThrow('email_limit');
+    expect(() => parseTelegramFunnelSegment({version:1,root:{id:'many',op:'and',args:args.slice(0,10)}})).not.toThrow();
+  });
   it('requires complete server facts even in short-circuited groups', () => {
     expect(() => evaluateTelegramFunnelSegment(segment, base)).toThrow('facts_incomplete');
     expect(() => evaluateTelegramFunnelSegment({version:1,root:{id:'or',op:'or',args:[{id:'empty',kind:'tag',tag:'yes',negate:true},node]}},base)).toThrow('facts_incomplete');
@@ -146,5 +151,6 @@ describe('canonical email activity leaves', () => {
     expect(run(true,false,false)).toBe(true);
     expect(run(false,false,true,'sent')).toBe(true);
     expect(run(false,false,true,'clicked')).toBe(false);
+    expect(evaluateTelegramFunnelSegment(segment,{...base,email_activity:{mail:{matched:false,sent:true,blocked:true}}})).toBe(false);
   });
 });

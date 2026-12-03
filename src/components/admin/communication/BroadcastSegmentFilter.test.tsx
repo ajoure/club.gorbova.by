@@ -5,7 +5,7 @@ import { BroadcastSegmentFilter, broadcastSegmentError, assertBroadcastSegmentPr
 import type { TelegramFunnelSegment } from './funnels/contracts';
 import { isFullBroadcastAudience } from '@/lib/broadcastConfirmation';
 
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [], error: null }) }));
+vi.mock('@tanstack/react-query', () => ({ useQuery: ({queryKey}: {queryKey: string[]}) => ({ data: queryKey[0] === 'broadcast-email-activity-campaigns' ? [{id:'22222222-2222-4222-8222-222222222222',name:'Контрольное письмо'}] : [], error: null }) }));
 vi.mock('./funnels/FunnelActor', () => ({
   FunnelActorBoundary: ({ children }: { children: React.ReactNode }) => children,
   useFunnelActor: () => ({ actorId: 'test-actor', generation: 1 }),
@@ -79,6 +79,8 @@ it('edits email events and Yes/No inside the canonical nested builder', () => {
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.change(screen.getByRole('combobox',{name:'Письмо условия'}),{target:{value:''}});
   expect(screen.getByRole('alert').textContent).toContain('Заполните все условия');
+  fireEvent.change(screen.getByRole('combobox',{name:'Письмо условия'}),{target:{value:'22222222-2222-4222-8222-222222222222'}});
+  expect(JSON.parse(screen.getByTestId('ast').textContent!).root.args[0].campaign_id).toBe('22222222-2222-4222-8222-222222222222');
   fireEvent.change(screen.getByRole('combobox',{name:'Письмо условия'}),{target:{value:'any'}});
   expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -15,6 +15,8 @@ function newCondition(kind: string, product_id = ''): TelegramFunnelSegmentNode 
 }
 const selectClass = 'h-10 max-w-full rounded-md border bg-background px-2 text-sm';
 export function SegmentBuilder({ value, onChange, products, flows, tags = [], emailCampaigns }: { value: TelegramFunnelSegment; onChange: (v: TelegramFunnelSegment) => void; products: NamedOption[]; flows: NamedOption[]; tags?: string[]; emailCampaigns?: NamedOption[] }) {
+  const countEmails = (node: TelegramFunnelSegmentNode): number => 'op' in node ? node.args.reduce((sum, child) => sum + countEmails(child), 0) : Number(node.kind === 'email_activity');
+  const emailLimitReached = countEmails(value.root) >= 10;
   const render = (node: TelegramFunnelSegmentNode, update: (n: TelegramFunnelSegmentNode) => void, depth: number, remove?: () => void): React.ReactNode => {
     if ('op' in node) return <fieldset key={node.id} className="min-w-0 space-y-3 rounded-lg border p-3" aria-label="Группа условий">
       <div className="flex flex-wrap gap-2 items-center"><select aria-label="Связь условий" className={selectClass} value={node.op} onChange={e => update({ ...node, op: e.target.value as 'and' | 'or' })}><option value="and">Все условия (И)</option><option value="or">Любое условие (ИЛИ)</option></select>
@@ -26,7 +28,7 @@ export function SegmentBuilder({ value, onChange, products, flows, tags = [], em
     const productOptions = <><option value="">Выберите продукт</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</>;
     return <div key={node.id} className="flex flex-wrap items-center gap-2 rounded-md bg-muted/30 p-2">
       <select aria-label="Тип условия" className={selectClass} value={node.kind} onChange={e => update(newCondition(e.target.value, products[0]?.id))}>
-        <option value="product">Продукт / доступ</option><option value="year">Год участия</option><option value="cohort">Поток</option><option value="tag">Группа / метка</option><option value="field">Поле контакта</option>{emailCampaigns !== undefined && <option value="email_activity">Письмо рассылки</option>}
+        <option value="product">Продукт / доступ</option><option value="year">Год участия</option><option value="cohort">Поток</option><option value="tag">Группа / метка</option><option value="field">Поле контакта</option>{emailCampaigns !== undefined && <option value="email_activity" disabled={node.kind !== 'email_activity' && emailLimitReached}>Письмо рассылки</option>}
       </select>
       {node.kind !== 'field' && <select aria-label="Наличие условия" className={selectClass} value={String(node.negate)} onChange={e => update({ ...node, negate: e.target.value === 'true' })}><option value="false">Да</option><option value="true">Нет</option></select>}
       {node.kind === 'email_activity' && <div className="w-full min-w-0 space-y-2">
