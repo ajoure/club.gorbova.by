@@ -177,4 +177,3 @@ BEGIN
  END IF;
  RETURN public.telegram_funnel_segment_evaluate(p_node,public.telegram_funnel_profile_facts(p_profile));
 END $compat$;
-
