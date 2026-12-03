@@ -5,9 +5,9 @@ Deno.test('callback denies foreign deployment, missing auth, live test flag and 
  const originalFetch=globalThis.fetch;
  const oldUrl=Deno.env.get('SUPABASE_URL'),oldKey=Deno.env.get('SUPABASE_SECRET_KEY');
  const tx={test:true,amount:100,currency:'BYN',type:'payment',uid:'synthetic-uid',status:'successful',tracking_id:'copy-bepaid-qa-'+'a'.repeat(32)};
- let writes=0,liveConfig=false;
+ let writes=0,liveConfig=false,maskedConfig=false;
  globalThis.fetch=async (input)=>{
-  if(String(input).includes('/integration_instances?'))return Response.json([{config:{shop_id:'123',secret_key:'synthetic-not-a-provider-key',test_mode:!liveConfig}}]);
+  if(String(input).includes('/integration_instances?'))return Response.json([{config:{shop_id:'123',secret_key:maskedConfig?'fenced-by-gorbova-copy':'synthetic-not-a-provider-key',test_mode:!liveConfig}}]);
   writes++;return Response.json({accepted:true,duplicate:false});
  };
  const request=(transaction=tx,headers:Record<string,string>={})=>new Request('https://synthetic-copy.invalid/functions/v1/copy-bepaid-test-callback',{method:'POST',headers,body:JSON.stringify({transaction})});
@@ -21,6 +21,7 @@ Deno.test('callback denies foreign deployment, missing auth, live test flag and 
   await expect(callback(request({...tx,test:false},auth)),422);
   await expect(callback(request(tx,{...auth,'Content-Signature':'invalid'})),401);
   liveConfig=true;await expect(callback(request(tx,auth)),503);liveConfig=false;
+  maskedConfig=true;await expect(callback(request(tx,auth)),503);maskedConfig=false;
   if(writes!==0)throw Error('denied callback wrote ledger');
   await expect(callback(request(tx,auth)),200);
   if(Number(writes)!==1)throw Error('owned test callback did not write exactly once');

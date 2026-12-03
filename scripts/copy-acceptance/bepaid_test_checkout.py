@@ -11,6 +11,14 @@ def lit(x):return "'"+str(x).replace("'","''")+"'"
 def payment_request(run):
  nonce=uuid.UUID(run).hex
  return {'checkout':{'test':True,'transaction_type':'payment','attempts':1,'iframe':True,'order':{'amount':100,'currency':'BYN','description':'Synthetic copy QA - TEST ONLY','tracking_id':'copy-bepaid-qa-'+nonce},'customer':{'email':'copy-bepaid-qa-'+nonce+'@example.invalid'},'settings':{'notification_url':CALLBACK,'return_url':'https://new.gorbova.by/','language':'en','auto_return':0,'customer_fields':{'read_only':['email']},'save_card_toggle':{'display':False},'another_card_toggle':{'display':False}},'payment_method':{'types':['credit_card']}}}
+def require_test_config(c):
+ if not isinstance(c,dict) or not (c.get('test_mode') is True or c.get('test_mode')=='true') or not str(c.get('shop_id','')).isdigit() or not isinstance(c.get('secret_key'),str) or len(c['secret_key'])<20:raise RuntimeError('copy_test_credentials_required')
+ if c['secret_key']=='fenced-by-gorbova-copy':raise RuntimeError('actual_bepaid_credentials_required_copy_mask_present')
+ return c
+
+def provider_headers(headers,has_body):
+ return {k:v for k,v in headers.items() if has_body or k.lower()!='content-type'}
+
 def main(a):
  if a.project_ref!=T:raise RuntimeError('target_guard')
  lock=Path('/Users/fs/CodexWorkspace/Coordination/locks/supabase-'+T+'.lock')
@@ -27,6 +35,7 @@ def main(a):
   # BY provider requests use the established SOCKS egress via curl; no key in argv.
   if provider:
    if urllib.parse.urlsplit(url).hostname not in ('checkout.bepaid.by','gateway.bepaid.by'):raise RuntimeError('provider_host_guard')
+   h=provider_headers(h,body is not None)
    config='url = '+json.dumps(url)+'\nrequest = '+json.dumps(method)+'\n'
    for k,v in h.items():config+='header = '+json.dumps(k+': '+v)+'\n'
    if body is not None:config+='data-binary = '+json.dumps(body.decode())+'\n'
@@ -49,8 +58,7 @@ def main(a):
   rows=sql("SELECT id,config FROM public.integration_instances WHERE provider='bepaid' AND status IN ('active','connected')")
   if len(rows)!=1:raise RuntimeError('one_bepaid_instance_required')
   c=rows[0]['config']
-  if not (c.get('test_mode') is True or c.get('test_mode')=='true') or not str(c.get('shop_id','')).isdigit() or len(c.get('secret_key',''))<20:raise RuntimeError('copy_test_credentials_required')
-  return c
+  return require_test_config(c)
  if a.check:
   d=json.loads(a.receipt.read_text());assert d['target_ref']==T and d['state'] in ('ready','callback_verified')
   run=d['run_id'];rows=sql('SELECT transaction_uid,status,callback_count,auth_method FROM copy_preview.bepaid_test_runs WHERE run_id='+lit(run)+'::uuid');assert len(rows)==1 and rows[0]['status']=='successful'
@@ -85,13 +93,15 @@ def main(a):
  try:
   sql('INSERT INTO copy_preview.bepaid_test_runs(run_id,tracking_id,expires_at) VALUES('+lit(run)+'::uuid,'+lit(tracking)+",now()+interval '45 minutes')")
   body=payment_request(run);assert body['checkout']['test'] is True and body['checkout']['settings']['notification_url']==CALLBACK
-  state['state']='checkout_dispatching';save()
+  state.update(state='checkout_dispatching',last_stage='checkout_dispatching');save()
   auth='Basic '+base64.b64encode((str(c['shop_id'])+':'+c['secret_key']).encode()).decode()
   st,response=req(PROVIDER,{'Authorization':auth,'Content-Type':'application/json','Accept':'application/json','X-API-Version':'2'},body,'POST',True)
   co=response.get('checkout',{});token=co.get('token');url=co.get('redirect_url')
+  state.update(last_stage='checkout_response_received',checkout_http=st,checkout_has_token=isinstance(token,str),checkout_has_redirect=isinstance(url,str));save()
   if st not in (200,201) or not isinstance(token,str) or not url:raise RuntimeError('checkout_create_requires_reconciliation')
   query_status,query_body=req(PROVIDER+'/'+urllib.parse.quote(token,safe=''),{'Authorization':auth,'Accept':'application/json','X-API-Version':'2'},provider=True)
   checked=query_body.get('checkout',{})
+  state.update(last_stage='checkout_get_response_received',checkout_get_http=query_status,checkout_get_test=checked.get('test') is True);save()
   if query_status!=200 or checked.get('test') is not True or checked.get('order',{}).get('amount')!=100 or checked.get('order',{}).get('currency')!='BYN' or checked.get('order',{}).get('tracking_id')!=tracking or checked.get('settings',{}).get('notification_url')!=CALLBACK:raise RuntimeError('checkout_not_verified_test_requires_reconciliation')
   if urllib.parse.urlsplit(url).scheme!='https' or urllib.parse.urlsplit(url).hostname!='checkout.bepaid.by':raise RuntimeError('checkout_redirect_host_guard')
   checkout_url=url;state.update(state='ready',checkout_http=st,provider_confirmed_test=True,checkout_token_exported=False);save()
@@ -102,8 +112,8 @@ def main(a):
   if len(rows)==1 and rows[0]['status']=='successful' and state.get('state')=='callback_verified':
    removed=sql('DELETE FROM copy_preview.bepaid_test_runs WHERE run_id='+lit(run)+'::uuid AND tracking_id='+lit(tracking)+" AND test AND status='successful' RETURNING run_id::text");assert len(removed)==1
    state.update(state='cleaned',cleanup_verified=finance()==baseline,callback_final_readback=rows[0]);save()
-  else:state.update(state='requires_reconciliation',same_run_not_repeated=True,callback_final_readback=rows);save()
+  else:state.update(state='requires_reconciliation',failed_stage=state.get('last_stage','preflight'),same_run_not_repeated=True,callback_final_readback=rows);save()
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[T]);p.add_argument('--receipt',required=True,type=Path);p.add_argument('--launch',action='store_true');p.add_argument('--check',action='store_true');a=p.parse_args()
  try:main(a)
- except BaseException as e:print(json.dumps({'state':'STOP','error_type':type(e).__name__,'details':'suppressed; inspect same receipt, never replay checkout blindly'}));raise SystemExit(1)
+ except BaseException as e:print(json.dumps({'state':'STOP','error_type':type(e).__name__,'reason':str(e) if isinstance(e,RuntimeError) and str(e).replace('_','').isascii() and str(e).replace('_','').isalpha() else 'details_suppressed','details':'inspect same receipt; never replay checkout blindly'}));raise SystemExit(1)
