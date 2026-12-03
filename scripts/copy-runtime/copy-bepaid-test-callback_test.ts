@@ -10,7 +10,7 @@ Deno.test('callback denies foreign deployment, missing auth, live test flag and 
   if(String(input).includes('/integration_instances?'))return Response.json([{config:{shop_id:'123',secret_key:'synthetic-not-a-provider-key',test_mode:!liveConfig}}]);
   writes++;return Response.json({accepted:true,duplicate:false});
  };
- const request=(transaction=tx,headers:Record<string,string>={})=>new Request(COPY_TEST_URL+'/functions/v1/copy-bepaid-test-callback',{method:'POST',headers,body:JSON.stringify({transaction})});
+ const request=(transaction=tx,headers:Record<string,string>={})=>new Request('https://synthetic-copy.invalid/functions/v1/copy-bepaid-test-callback',{method:'POST',headers,body:JSON.stringify({transaction})});
  const auth={Authorization:'Basic '+btoa('123:synthetic-not-a-provider-key')};
  const expect=async(r:Promise<Response>,s:number)=>{if((await r).status!==s)throw Error('wrong denial');};
  try{

@@ -1,5 +1,5 @@
-export const COPY_TEST_REF='ypwsuumurrtkxatoyqhk';
-export const COPY_TEST_URL=`https://${COPY_TEST_REF}.supabase.co`;
+// Inert in Source; only the ref-guarded copy deployer binds this marker.
+export const COPY_TEST_URL='__GORBOVA_COPY_API_URL__';
 export const TEST_AMOUNT=100;
 export const TEST_CURRENCY='BYN';
 export function testTransaction(body:unknown){

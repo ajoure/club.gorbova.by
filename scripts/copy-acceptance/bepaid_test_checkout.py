@@ -3,7 +3,9 @@
 import argparse,base64,datetime,hashlib,html,json,os,signal,subprocess,sys,time,urllib.request,urllib.error,urllib.parse,uuid
 from pathlib import Path
 from http.server import HTTPServer,BaseHTTPRequestHandler
-T='ypwsuumurrtkxatoyqhk';A='https://api.supabase.com/v1/projects/'+T;B='https://'+T+'.supabase.co';PORT=8874
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from deploy_copy_functions import TARGET as T
+A='https://api.supabase.com/v1/projects/'+T;B='https://'+T+'.supabase.co';PORT=8874
 PROVIDER='https://checkout.bepaid.by/ctp/api/checkouts';CALLBACK=B+'/functions/v1/copy-bepaid-test-callback'
 def lit(x):return "'"+str(x).replace("'","''")+"'"
 def payment_request(run):

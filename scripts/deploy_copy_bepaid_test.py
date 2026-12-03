@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Deploy only the temporary own-copy test callback from a clean reviewed SHA."""
-import argparse, hashlib, json, os, shutil, subprocess, tempfile
+import argparse, hashlib, json, os, subprocess, tempfile
+from deploy_copy_functions import TARGET
 from pathlib import Path
 
-TARGET = 'ypwsuumurrtkxatoyqhk'
 FUNCTION = 'copy-bepaid-test-callback'
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = Path('/Users/fs/CodexWorkspace/Coordination/locks/supabase-'+TARGET+'.lock')
@@ -22,7 +22,11 @@ def main():
     a = p.parse_args()
     git = lambda *args: subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
     assert git('rev-parse', 'HEAD') == a.sha and not git('status', '--porcelain')
-    manifest = {dest: hashlib.sha256((ROOT/src).read_bytes()).hexdigest() for dest, src in FILES.items()}
+    contents = {dest: (ROOT/src).read_text() for dest, src in FILES.items()}
+    marker = "'__GORBOVA_COPY_API_URL__'"
+    assert contents['copy-bepaid-test-contract.ts'].count(marker) == 1
+    contents['copy-bepaid-test-contract.ts'] = contents['copy-bepaid-test-contract.ts'].replace(marker, repr('https://'+TARGET+'.supabase.co'))
+    manifest = {dest: hashlib.sha256(body.encode()).hexdigest() for dest, body in contents.items()}
     if not a.execute:
         print(json.dumps({'target': TARGET, 'function': FUNCTION, 'sha': a.sha, 'files': manifest, 'dispatches': 0}))
         return
@@ -34,8 +38,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='copy-bepaid-test-') as scratch:
         folder = Path(scratch)/'supabase/functions'/FUNCTION
         folder.mkdir(parents=True)
-        for dest, src in FILES.items():
-            shutil.copyfile(ROOT/src, folder/dest)
+        for dest, body in contents.items():
+            (folder/dest).write_text(body)
         (Path(scratch)/'supabase/config.toml').write_text('[functions.'+FUNCTION+']\nverify_jwt = false\n')
         result = subprocess.run(['supabase', 'functions', 'deploy', FUNCTION, '--project-ref', TARGET,
                                  '--no-verify-jwt', '--use-api', '--workdir', scratch],
