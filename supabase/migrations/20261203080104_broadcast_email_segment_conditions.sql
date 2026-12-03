@@ -1,7 +1,6 @@
 -- Extend the canonical segment AST/evaluator; reuse the existing email evidence matcher.
 -- No customer DML, ACL changes, senders, schedules or data backfill.
 -- Negative opened/clicked means sent in this scope AND no recorded event.
-BEGIN;
 CREATE OR REPLACE FUNCTION public.telegram_funnel_segment_node_ids(p_node jsonb,p_depth integer DEFAULT 0) RETURNS text[] LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
 DECLARE child jsonb;ids text[];allowed text[];k text;
 BEGIN
@@ -178,5 +177,3 @@ BEGIN
  END IF;
  RETURN public.telegram_funnel_segment_evaluate(p_node,public.telegram_funnel_profile_facts(p_profile));
 END $compat$;
-
-COMMIT;
