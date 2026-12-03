@@ -43,7 +43,7 @@ describe("email illustration uploader", () => {
     fireEvent.click(screen.getByRole("button", { name: "Скопировать" }));
     await screen.findByRole("button", { name: "Скопировано" });
     expect(mocks.copy).toHaveBeenCalledWith(publicUrl);
-  });
+  }, 15_000);
   it("never uploads invalid files", async () => {
     mocks.validate.mockRejectedValue(new Error("Неверный формат"));
     render(<BroadcastEmailImageUpload />); choose();

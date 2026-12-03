@@ -28,12 +28,14 @@ WITH CHECK (
 CREATE POLICY broadcast_email_images_admin_write_guard
 ON storage.objects AS RESTRICTIVE FOR ALL TO public
 USING (
-  bucket_id <> 'broadcast-email-images'
-  OR (public.has_role_v2((SELECT auth.uid()), 'admin')
-    OR public.has_role_v2((SELECT auth.uid()), 'super_admin'))
+  CASE WHEN bucket_id = 'broadcast-email-images' THEN
+    (public.has_role_v2((SELECT auth.uid()), 'admin')
+      OR public.has_role_v2((SELECT auth.uid()), 'super_admin'))
+  ELSE true END
 )
 WITH CHECK (
-  bucket_id <> 'broadcast-email-images'
-  OR (public.has_role_v2((SELECT auth.uid()), 'admin')
-    OR public.has_role_v2((SELECT auth.uid()), 'super_admin'))
+  CASE WHEN bucket_id = 'broadcast-email-images' THEN
+    (public.has_role_v2((SELECT auth.uid()), 'admin')
+      OR public.has_role_v2((SELECT auth.uid()), 'super_admin'))
+  ELSE true END
 );
