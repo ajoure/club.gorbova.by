@@ -26768,6 +26768,18 @@ export type Database = {
         }
         Returns: undefined
       }
+      broadcast_email_activity_campaign_options: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          created_at: string
+          id: string
+          name: string
+        }[]
+      }
+      broadcast_email_activity_contract_version: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       bulk_mark_dialogs_read_atomic: {
         Args: { p_boundary?: string; p_user_ids: string[] }
         Returns: number
