@@ -212,7 +212,10 @@ test('email activity intersects canonical audiences and preserves identity, perm
     // Extend the same matcher in place; legacy and PR799 paths must remain identical.
     const segmentMigration = source('supabase/migrations/20261203080104_broadcast_email_segment_conditions.sql');
     const beforeExtension = [filters(),activity('sent'),activity('opened',id(91)),filters({funnel_segment:segment})].map(f => ({users:users(f),contacts:contacts(f),phones:phones(f)}));
-    sql(segmentMigration); sql(segmentMigration);
+    // The managed provider owns the outer transaction. A rollback must undo every DDL statement.
+    sql('BEGIN;\n'+segmentMigration+'\nROLLBACK;');
+    assert.equal(sql("SELECT to_regprocedure('private.broadcast_email_activity_negative_exclusions(jsonb)') IS NULL"),'t');
+    sql('BEGIN;\n'+segmentMigration+'\nCOMMIT;'); sql('BEGIN;\n'+segmentMigration+'\nCOMMIT;');
     await t.test('canonical email migration is idempotent and preserves all previous audience paths',()=>{
       assert.deepEqual([filters(),activity('sent'),activity('opened',id(91)),filters({funnel_segment:segment})].map(f => ({users:users(f),contacts:contacts(f),phones:phones(f)})),beforeExtension);
     });
