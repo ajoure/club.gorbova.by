@@ -68,30 +68,40 @@ export async function resolveBroadcastFunnelReachability(db: any, input: unknown
 export async function resolveBroadcastFunnelPreview(db: any, filters: Record<string, unknown>, pageOffset: number, pageLimit: number,
   applyConditions: (userIds: string[]) => Promise<Set<string>>): Promise<Record<string, unknown>> {
   const botIds = await resolveBroadcastFunnelBotIds(db, filters.bot_ids);
-  const reach = await resolveBroadcastFunnelReachability(db, filters.funnel_segment, botIds, 3);
+  const reference = botIds.length === 1
+    ? await resolveTelegramFunnelAudience(db, filters.funnel_segment, { botId: botIds[0], offset: 0, limit: 1, service: true }) : null;
+  // The SQL contact/user resolvers already apply the canonical segment before deduplication.
+  // A large single-bot preview needs its reference counts, not every non-deliverable profile.
+  // Senders and multi-bot previews keep exhaustive canonical page validation above.
+  const largeSingleBot = reference !== null && reference.total > 2000;
+  const reach: BroadcastFunnelReachability = largeSingleBot
+    ? { total: reference.total, availableCount: reference.available_count, profileIds: new Set(), profileIdsByBot: new Map() }
+    : await resolveBroadcastFunnelReachability(db, filters.funnel_segment, botIds, 3);
   const rpcFilters = { ...filters, __system_bypass: true };
+  // PostgREST supports 1,000-row pages; do not re-evaluate the full segment for every 200 contacts.
+  const contactPageSize = 1000;
   const users: Array<{ user_id: string }> = [], contacts: any[] = [];
   for (const [rpc, order, target] of [
     ['resolve_broadcast_audience_user_ids_system', 'user_id', users],
     ['resolve_broadcast_audience_contacts_system', 'profile_id', contacts],
   ] as const) {
     const readPage = async (offset: number) => {
-      const { data, error } = await db.rpc(rpc, { _filters: rpcFilters }).order(order).range(offset, offset + 199);
-      if (error || !Array.isArray(data) || data.length > 200) throw new Error('broadcast_funnel_preview_unavailable');
+      const { data, error } = await db.rpc(rpc, { _filters: rpcFilters }).order(order).range(offset, offset + contactPageSize - 1);
+      if (error || !Array.isArray(data) || data.length > contactPageSize) throw new Error('broadcast_funnel_preview_unavailable');
       return data;
     };
     const first = await readPage(0);
     target.push(...first);
-    if (first.length < 200) continue;
+    if (first.length < contactPageSize) continue;
     let finished = false;
-    for (let offset = 200; !finished; offset += 600) {
+    for (let offset = contactPageSize; !finished; offset += contactPageSize * 3) {
       if (offset > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset) throw new Error('broadcast_funnel_audience_too_large');
-      const offsets = [offset, offset + 200, offset + 400].filter(value => value <= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset);
+      const offsets = [offset, offset + contactPageSize, offset + contactPageSize * 2].filter(value => value <= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset);
       const pages = await Promise.all(offsets.map(readPage));
       for (const page of pages) {
         if (finished && page.length) throw new Error('broadcast_funnel_audience_changed');
         target.push(...page);
-        if (page.length < 200) finished = true;
+        if (page.length < contactPageSize) finished = true;
       }
       if (!finished && offsets.length < 3) throw new Error('broadcast_funnel_audience_too_large');
     }
@@ -112,6 +122,32 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
       .in('user_id', baseUserIds.slice(offset, offset + 200));
     if (error || !Array.isArray(data)) throw new Error('broadcast_funnel_preview_unavailable');
     profiles.push(...data);
+  }
+  if (largeSingleBot) {
+    // These profile IDs are canonical: the existing SQL resolver intersects the segment
+    // before applying the legacy filters and email deduplication. No client evaluator.
+    for (const contact of contacts) reach.profileIds.add(contact.profile_id);
+    const candidates = profiles.filter(profile => profile.telegram_user_id);
+    const botReach = new Set<string>();
+    for (let offset = 0; offset < candidates.length; offset += 3) {
+      const checked = await Promise.all(candidates.slice(offset, offset + 3).map(async profile => {
+        const dialog = await db.rpc('telegram_funnel_known_dialog', { p_profile: profile.id, p_bot: botIds[0] });
+        if (dialog.error || typeof dialog.data !== 'boolean') throw new Error('broadcast_funnel_preview_unavailable');
+        if (!dialog.data) return null;
+        // A user may own several profiles, or lack an email. Check any profile that was
+        // not admitted by the canonical contact resolver using the existing SQL matcher.
+        if (!reach.profileIds.has(profile.id)) {
+          const membership = await db.rpc('telegram_funnel_segment_matches', { p_profile: profile.id, p_node: parseTelegramFunnelSegment(filters.funnel_segment).root });
+          if (membership.error || typeof membership.data !== 'boolean') throw new Error('broadcast_funnel_preview_unavailable');
+          if (!membership.data) return null;
+        }
+        return profile.id as string;
+      }));
+      for (const id of checked) if (id) { reach.profileIds.add(id); botReach.add(id); }
+    }
+    reach.profileIdsByBot.set(botIds[0], botReach);
+    const after = await resolveTelegramFunnelAudience(db, filters.funnel_segment, { botId: botIds[0], offset: 0, limit: 1, service: true });
+    if (after.total !== reference.total || after.available_count !== reference.available_count) throw new Error('broadcast_funnel_audience_changed');
   }
   const reachable = new Set<string>();
   for (const ids of reach.profileIdsByBot.values()) for (const id of ids) reachable.add(id);
