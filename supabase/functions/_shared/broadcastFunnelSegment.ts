@@ -100,18 +100,15 @@ export async function resolveBroadcastFunnelPreview(db: any, filters: Record<str
     const first = await readPage(0);
     target.push(...first);
     if (first.length < contactPageSize) continue;
-    let finished = false;
-    for (let offset = contactPageSize; !finished; offset += contactPageSize * 3) {
+    for (let offset = contactPageSize; offset < expectedCount!; offset += contactPageSize * 3) {
       if (offset > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset) throw new Error('broadcast_funnel_audience_too_large');
-      const offsets = [offset, offset + contactPageSize, offset + contactPageSize * 2].filter(value => value <= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset);
+      // Exact-count range reads past EOF return PGRST103 (416), not an empty page.
+      const offsets = [offset, offset + contactPageSize, offset + contactPageSize * 2]
+        .filter(value => value < expectedCount! && value <= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset);
       const pages = await Promise.all(offsets.map(readPage));
-      for (const page of pages) {
-        if (finished && page.length) throw new Error('broadcast_funnel_audience_changed');
-        target.push(...page);
-        if (page.length < contactPageSize) finished = true;
-      }
-      if (!finished && offsets.length < 3) throw new Error('broadcast_funnel_audience_too_large');
+      for (const page of pages) target.push(...page);
     }
+    if (target.length !== expectedCount) throw new Error('broadcast_funnel_audience_incomplete');
   }
 
   const hasConditions = filters.education !== undefined || filters.webinar_registration !== undefined;

@@ -63,7 +63,7 @@ function previewDb(guestCount = 1, ranges?: Array<{ rpc: string; start: number; 
       if (name === 'telegram_funnel_segment_matches') return Promise.resolve({ error: null, data: contacts.some(row => row.profile_id === args.p_profile) });
       if (name === 'telegram_funnel_audience_service') return Promise.resolve({ error: null, data: { total: guestCount + 2, available_count: 1, recipients: [recipient(1, true), recipient(2, false), ...Array.from({ length: guestCount }, (_, i) => ({ ...recipient(i + 3, false), user_id: null }))].slice(args.p_offset, args.p_offset + args.p_limit) } });
       const rows = name === 'resolve_broadcast_audience_user_ids_system' ? profiles.map(p => ({ user_id: p.user_id })) : contacts;
-      return { order: () => ({ range: async (start: number, end: number) => { ranges?.push({ rpc: name, start, end }); return { error: null, data: rows.slice(start, end + 1), count: rows.length }; } }) };
+      return { order: () => ({ range: async (start: number, end: number) => { ranges?.push({ rpc: name, start, end }); return start > 0 && start >= rows.length ? { error: { code: 'PGRST103' }, data: null, count: rows.length } : { error: null, data: rows.slice(start, end + 1), count: rows.length }; } }) };
     }),
     from: (table: string) => ({ select: () => table === 'telegram_bots'
       ? { eq: () => ({ order: async () => ({ error: null, data: [{ id: bot, is_primary: true }] }) }) }
@@ -141,7 +141,7 @@ it('reads contacts beyond the PostgREST cap without re-evaluating the segment ev
   expect(result).toMatchObject({ funnel_total: 2103, email_count: 2103, total_count: 2103, telegram_count: 1, page_limit: 1 });
   expect((result.users as unknown[]).length).toBe(1);
   const contactPages = ranges.filter(row => row.rpc === 'resolve_broadcast_audience_contacts_system');
-  expect(contactPages.map(row => row.start)).toEqual([0, 1000, 2000, 3000]);
+  expect(contactPages.map(row => row.start)).toEqual([0, 1000, 2000]);
   expect(contactPages.every(row => row.end - row.start + 1 === 1000)).toBe(true);
   expect(db.rpc.mock.calls.filter(([name]) => name === 'telegram_funnel_audience_service').length).toBe(2);
   expect(db.rpc.mock.calls.filter(([name]) => name === 'telegram_funnel_known_dialog').length).toBe(2);
@@ -199,4 +199,12 @@ it('rejects large references beyond the same maximum that senders enforce', asyn
   db.rpc = vi.fn((name: string, args: any) => name === 'telegram_funnel_audience_service'
     ? Promise.resolve({ error: null, data: { total: 1000201, available_count: 1, recipients: [recipient(1, true)] } }) : rpc(name, args)) as typeof db.rpc;
   await expect(resolveBroadcastFunnelPreview(db, { funnel_segment: segment }, 0, 1, async ids => new Set(ids))).rejects.toThrow('audience_too_large');
+});
+
+it.each([1000, 1001, 1500, 2000, 2103])('never requests an exact-count page past %i contacts', async count => {
+  const ranges: Array<{ rpc: string; start: number; end: number }> = [];
+  const db = previewDb(count - 2, ranges);
+  const result = await resolveBroadcastFunnelPreview(db, { funnel_segment: segment }, 0, 1, async ids => new Set(ids));
+  expect(result).toMatchObject({ email_count: count, total_count: count });
+  expect(ranges.filter(row => row.rpc === 'resolve_broadcast_audience_contacts_system').every(row => row.start < count)).toBe(true);
 });
