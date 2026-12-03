@@ -24,7 +24,7 @@ export async function resolveBroadcastFunnelBotIds(db: any, requested: unknown):
 /** Canonical funnel membership and same-bot reachability, without a second evaluator.
  * Any incomplete/changing page fails closed; no best-effort or full-base fallback.
  */
-export async function resolveBroadcastFunnelReachability(db: any, input: unknown, botIds: string[]): Promise<BroadcastFunnelReachability> {
+export async function resolveBroadcastFunnelReachability(db: any, input: unknown, botIds: string[], previewConcurrency = 1): Promise<BroadcastFunnelReachability> {
   const segment = parseTelegramFunnelSegment(input);
   if (!botIds.length || botIds.some(id => !uuid.test(id))) throw new Error('broadcast_funnel_bot_invalid');
   const profileIdsByBot = new Map<string, Set<string>>();
@@ -34,21 +34,29 @@ export async function resolveBroadcastFunnelReachability(db: any, input: unknown
   for (const botId of [...new Set(botIds)]) {
     const seen = new Set<string>(), reachable = new Set<string>();
     let expectedAvailable: number | undefined;
-    for (let offset = 0; ; offset += TELEGRAM_FUNNEL_SEGMENT_LIMITS.page) {
-      if (offset > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset) throw new Error('broadcast_funnel_audience_too_large');
-      const page = await resolveTelegramFunnelAudience(db, segment, { botId, offset, limit: TELEGRAM_FUNNEL_SEGMENT_LIMITS.page, service: true });
+    const readPage = (offset: number) => resolveTelegramFunnelAudience(db, segment, { botId, offset, limit: TELEGRAM_FUNNEL_SEGMENT_LIMITS.page, service: true });
+    const acceptPage = (page: Awaited<ReturnType<typeof readPage>>, offset: number) => {
       if (total !== undefined && total !== page.total || expectedAvailable !== undefined && expectedAvailable !== page.available_count) throw new Error('broadcast_funnel_audience_changed');
       total = page.total;
       expectedAvailable = page.available_count;
+      if (page.recipients.length !== Math.min(TELEGRAM_FUNNEL_SEGMENT_LIMITS.page, page.total - offset)) throw new Error('broadcast_funnel_audience_incomplete');
       for (const recipient of page.recipients) {
         if (seen.has(recipient.profile_id)) throw new Error('broadcast_funnel_audience_changed');
         seen.add(recipient.profile_id);
         if (recipient.has_dialog) reachable.add(recipient.profile_id);
       }
-      if (seen.size === page.total) break;
-      if (page.recipients.length !== TELEGRAM_FUNNEL_SEGMENT_LIMITS.page) throw new Error('broadcast_funnel_audience_incomplete');
+    };
+    const first = await readPage(0);
+    acceptPage(first, 0);
+    const concurrency = Math.min(3, Math.max(1, Math.floor(previewConcurrency)));
+    if (first.total > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset + TELEGRAM_FUNNEL_SEGMENT_LIMITS.page) throw new Error('broadcast_funnel_audience_too_large');
+    for (let offset = TELEGRAM_FUNNEL_SEGMENT_LIMITS.page; offset < first.total; offset += TELEGRAM_FUNNEL_SEGMENT_LIMITS.page * concurrency) {
+      const offsets = Array.from({ length: concurrency }, (_, index) => offset + index * TELEGRAM_FUNNEL_SEGMENT_LIMITS.page).filter(value => value < first.total);
+      const pages = await Promise.all(offsets.map(readPage));
+      // Validate in deterministic page order even when transport completes out of order.
+      pages.forEach((page, index) => acceptPage(page, offsets[index]));
     }
-    if (reachable.size !== expectedAvailable || profileIds && (profileIds.size !== seen.size || [...seen].some(id => !profileIds!.has(id)))) throw new Error('broadcast_funnel_audience_changed');
+    if (seen.size !== total || reachable.size !== expectedAvailable || profileIds && (profileIds.size !== seen.size || [...seen].some(id => !profileIds!.has(id)))) throw new Error('broadcast_funnel_audience_changed');
     profileIds = seen;
     profileIdsByBot.set(botId, reachable);
     for (const id of reachable) availableIds.add(id);
@@ -60,21 +68,35 @@ export async function resolveBroadcastFunnelReachability(db: any, input: unknown
 export async function resolveBroadcastFunnelPreview(db: any, filters: Record<string, unknown>, pageOffset: number, pageLimit: number,
   applyConditions: (userIds: string[]) => Promise<Set<string>>): Promise<Record<string, unknown>> {
   const botIds = await resolveBroadcastFunnelBotIds(db, filters.bot_ids);
-  const reach = await resolveBroadcastFunnelReachability(db, filters.funnel_segment, botIds);
+  const reach = await resolveBroadcastFunnelReachability(db, filters.funnel_segment, botIds, 3);
   const rpcFilters = { ...filters, __system_bypass: true };
   const users: Array<{ user_id: string }> = [], contacts: any[] = [];
   for (const [rpc, order, target] of [
     ['resolve_broadcast_audience_user_ids_system', 'user_id', users],
     ['resolve_broadcast_audience_contacts_system', 'profile_id', contacts],
   ] as const) {
-    for (let offset = 0; ; offset += 200) {
+    const readPage = async (offset: number) => {
       const { data, error } = await db.rpc(rpc, { _filters: rpcFilters }).order(order).range(offset, offset + 199);
-      if (error || !Array.isArray(data)) throw new Error('broadcast_funnel_preview_unavailable');
-      target.push(...data);
-      if (data.length < 200) break;
-      if (offset >= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset) throw new Error('broadcast_funnel_audience_too_large');
+      if (error || !Array.isArray(data) || data.length > 200) throw new Error('broadcast_funnel_preview_unavailable');
+      return data;
+    };
+    const first = await readPage(0);
+    target.push(...first);
+    if (first.length < 200) continue;
+    let finished = false;
+    for (let offset = 200; !finished; offset += 600) {
+      if (offset > TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset) throw new Error('broadcast_funnel_audience_too_large');
+      const offsets = [offset, offset + 200, offset + 400].filter(value => value <= TELEGRAM_FUNNEL_SEGMENT_LIMITS.offset);
+      const pages = await Promise.all(offsets.map(readPage));
+      for (const page of pages) {
+        if (finished && page.length) throw new Error('broadcast_funnel_audience_changed');
+        target.push(...page);
+        if (page.length < 200) finished = true;
+      }
+      if (!finished && offsets.length < 3) throw new Error('broadcast_funnel_audience_too_large');
     }
   }
+
   const hasConditions = filters.education !== undefined || filters.webinar_registration !== undefined;
   const eligibleUserIds = new Set<string>();
   const allUserIds = [...new Set<string>([...users.map(row => row.user_id), ...contacts.map(row => row.user_id)].filter(Boolean))];
