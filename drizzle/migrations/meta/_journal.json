@@ -337,6 +337,13 @@
       "when": 1796295543635,
       "tag": "0047_broadcast_email_segment_conditions",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796384968056,
+      "tag": "0048_inv20_exclude_retired_orders",
+      "breakpoints": true
     }
   ]
 }
