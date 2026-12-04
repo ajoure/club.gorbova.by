@@ -100,6 +100,17 @@ jobs:
           node scripts/referrals/sale-date-once.test.mjs
           psql -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE referral_sale_date_test'
           node scripts/referrals/sale-date-concurrency.test.mjs
+      - name: INV-20 retired order financial boundary (real PostgreSQL)
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: referral-test-only
+          PGDATABASE: inv20_retired_orders_test
+          INV20_NATIVE_TEST: '1'
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE inv20_retired_orders_test'
+          node --test scripts/tests/inv20-retired-orders-postgres.test.mjs
       - name: Sales customer real PostgreSQL concurrency
         env:
           PGHOST: 127.0.0.1

@@ -91,6 +91,11 @@ Deno.serve(async (req) => {
       .from("orders_v2")
       .select("id, order_number, user_id, profile_id, final_price, status, meta, created_at, product_id, currency, provider, provider_payment_id")
       .eq("status", "paid")
+      // Match INV-20: never reconstruct money on a retired/reallocated order.
+      // JSON -> (not ->>) also rejects a present JSON-null preservation marker.
+      .or("is_deleted.is.null,is_deleted.eq.false")
+      .is("deleted_at", null)
+      .is("deletion_context->preserved_payment_id", null)
       .gte("created_at", sinceDate)
       .not("user_id", "is", null)
       .order("created_at", { ascending: false })
