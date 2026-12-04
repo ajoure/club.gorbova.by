@@ -13,6 +13,7 @@ import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from copy_app_urls import bind_copy_app_urls
+from copy_qa_read_exports import bind_qa_read_handlers
 
 TARGET = 'ypwsuumurrtkxatoyqhk'
 SOURCE = 'hdjgkjceownmmnrqqtuz'
@@ -162,6 +163,7 @@ def main():
             import io
             with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 tar.extractall(scratch, filter='data')
+            bind_qa_read_handlers(scratch)
             cfg = f'project_id = "{TARGET}"\n\n' + '\n'.join(
                 f'[functions.{f["name"]}]\nverify_jwt = {str(f["verify_jwt"]).lower()}\n' for f in plan['functions'])
             (scratch / 'supabase/config.toml').write_text(cfg)
