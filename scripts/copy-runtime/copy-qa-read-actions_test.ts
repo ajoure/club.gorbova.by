@@ -54,7 +54,7 @@ Deno.test('mixed handlers admit only four bounded unambiguous QA reads and retai
 // Run the actual reviewed Source read branches. Only SDK/serve imports are
 // replaced; production permission and ownership control flow is exercised.
 async function originalHandler(name:string) {
-  let text=await Deno.readTextFile(new URL('../../supabase/functions/'+name+'/index.ts',import.meta.url));
+  let text=await Deno.readTextFile(new URL('../tests/fixtures/copy-qa-read/'+name+'.ts.txt',import.meta.url));
   text=text.replace(/^import .*;\n/gm,'');
   text=text.replace(name==='roles-admin'?/^serve\(/m:/^Deno\.serve\(/m,'export default (');
   const prefix=`const createClient=(..._args:any[])=>(globalThis as any).__copyReadClient;

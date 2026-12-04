@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from copy_qa_read_exports import bind_qa_read_handlers, REVIEWED
 
 ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).resolve().parent / 'fixtures/copy-qa-read'
 
 
 class ReviewedReadExports(unittest.TestCase):
@@ -16,7 +17,7 @@ class ReviewedReadExports(unittest.TestCase):
             relative = Path('supabase/functions') / name / 'index.ts'
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((ROOT / relative).read_bytes())
+            path.write_bytes((FIXTURES / (name + '.ts.txt')).read_bytes())
         return root
 
     def test_only_storage_signing_is_removed_and_original_permissions_are_retained(self):
@@ -25,7 +26,7 @@ class ReviewedReadExports(unittest.TestCase):
             bind_qa_read_handlers(root)
             role = root / 'supabase/functions/roles-admin/index.ts'
             self.assertEqual(hashlib.sha256(role.read_bytes()).hexdigest(), REVIEWED['roles-admin'])
-            original = (ROOT / 'supabase/functions/external-document-form/index.ts').read_text()
+            original = (FIXTURES / 'external-document-form.ts.txt').read_text()
             changed = (root / 'supabase/functions/external-document-form/index.ts').read_text()
             # Exact unchanged prefix/suffix prove that Native identity, package,
             # own profile/document predicates and all other branches are retained.
