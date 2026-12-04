@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 from copy_api_keys import select_copy_api_keys
+from copy_qa_presentation import bind_qa_presentation
 import re
 import subprocess
 import tarfile
@@ -45,6 +46,7 @@ def closed_frontend(dist, sha):
 
 
 def bind_qa_application(stage, tools_root):
+    bind_qa_presentation(stage)
     target=stage/'src/copy-preview';target.mkdir(exist_ok=False)
     template=(tools_root/'scripts/copy-runtime/CopyQaApplicationGate.tsx').read_text()
     marker="'__GORBOVA_COPY_API_URL__'"
