@@ -10,6 +10,15 @@ from copy_qa_native import native_magic_link,cleanup_test_consent_sql
 from cleanup_qa_referrals import cleanup_sql
 ORIGIN='https://new.gorbova.by';PORT=8772
 
+class QaHandoffServer(HTTPServer):
+ # Chrome may preconnect without sending headers. The listener timeout alone
+ # does not bound BaseHTTPRequestHandler.readline(), delaying graceful cleanup.
+ request_timeout=3
+ def get_request(self):
+  connection,address=super().get_request()
+  connection.settimeout(self.request_timeout)
+  return connection,address
+
 def lit(x):return "'"+str(x).replace("'","''")+"'"
 def main(args):
  if args.project_ref!=TARGET:raise RuntimeError('target_guard')
@@ -84,7 +93,7 @@ def main(args):
     state['handoffs']+=1;save()
    except Exception:
     state['handoff_error']='native_handoff_failed_details_suppressed';save();self.send_error(503)
- server=HTTPServer(('127.0.0.1',PORT),Handler);server.timeout=1
+ server=QaHandoffServer(('127.0.0.1',PORT),Handler);server.timeout=1
  try:
   for number,kind in enumerate(['student','admin'],1):
    email='copy-http-qa-'+state['nonce']+'-'+str(number)+'@example.invalid';u={'kind':kind,'email':email,'create_dispatching':True};state['users'].append(u);save()
