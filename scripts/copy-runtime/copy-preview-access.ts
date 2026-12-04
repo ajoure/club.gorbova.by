@@ -52,10 +52,59 @@ async function verifiedQaCredential(supplied: string): Promise<string | null> {
     return lease.status === 200 && await lease.json() === true ? claims.sub : null;
   } catch { return null; }
 }
+// These two mixed read/write handlers are NOT added to qaReadFunctions. Only
+// this exact dispatcher can reach their separately fingerprinted read branches.
+async function qaReadAction(req: Request, name: string): Promise<Record<string, string> | null> {
+  if (req.method !== 'POST' || new URL(req.url).search ||
+    req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+    Number(req.headers.get('content-length') || '0') > 1024 || !req.body) return null;
+  const reader = req.body.getReader(), chunks: Uint8Array[] = [];
+  let size = 0, timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; void reader.cancel(); }, 3000);
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 1024) { void reader.cancel(); return null; }
+      chunks.push(value);
+    }
+    if (timedOut) return null;
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    const text = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+    // At most two ASCII string properties. Deliberately reject escaped keys,
+    // duplicate keys, nested objects and type coercion before JSON parsing.
+    const match = text.match(/^\s*\{\s*"([A-Za-z_]+)"\s*:\s*"([A-Za-z0-9_-]+)"(?:\s*,\s*"([A-Za-z_]+)"\s*:\s*"([A-Za-z0-9_-]+)")?\s*\}\s*$/);
+    if (!match || (match[3] && match[1] === match[3])) return null;
+    const body = JSON.parse(text), keys = Object.keys(body).sort().join(',');
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if (name === 'roles-admin') {
+      if (body.action === 'list_catalog' && keys === 'action') return body;
+      if (body.action === 'get_role_access' && keys === 'action,roleId' && uuid.test(body.roleId)) return body;
+    }
+    if (name === 'external-document-form' && ['owner_forms','owner_history'].includes(body.action) &&
+      keys === 'action,package_template_id' && uuid.test(body.package_template_id)) return body;
+    return null;
+  } catch { return null; }
+  finally { clearTimeout(timer); reader.releaseLock(); }
+}
 export function guardCopyHandler(handler: (req: Request, ...rest: any[]) => Response | Promise<Response>, functionName = '__unbound__') {
   return async (req: Request, ...rest: any[]) => {
     if (env('SUPABASE_URL') !== COPY_URL) throw new Error('copy_preview_target_mismatch');
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (functionName === 'roles-admin' || functionName === 'external-document-form') {
+      const body = await qaReadAction(req, functionName);
+      if (!body) return Response.json({error:'copy_qa_operation_disabled'}, {status:403,headers:cors});
+      const supplied = req.headers.get('authorization')?.match(/^Bearer ([^\s]+)$/)?.[1] ?? '';
+      // Service credentials, client claims and body identities cannot replace
+      // Native user verification and the current private QA lease.
+      if (!await verifiedQaCredential(supplied)) return Response.json({error:'copy_preview_closed'}, {status:403,headers:cors});
+      const headers = new Headers(req.headers);
+      headers.delete('content-length'); headers.delete('content-encoding');
+      // Original Native actor/permission/package/owner checks still execute.
+      return handler(new Request(req.url,{method:'POST',headers,body:JSON.stringify(body)}), ...rest);
+    }
     if ((!serverReadFunctions.has(functionName) && !configOnlyFunctions.has(functionName)) || (['mcp','public-product-by-slug','ai-access-status'].includes(functionName) && req.method !== 'GET')) {
       return Response.json({ error: 'copy_qa_operation_disabled', message: 'Платежи, отправки и фоновые операции отключены в QA-копии.' }, { status: 403, headers: cors });
     }

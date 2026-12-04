@@ -7,6 +7,10 @@ writing any file, so a changed frozen application fails the export closed.
 
 def bind_qa_presentation(root):
     replacements = {
+        'src/components/ai-documents/packages/ClientPackageUsage.tsx': [
+            ('        {formsQuery.isLoading ? (',
+             '        <p role="status" className="text-sm text-muted-foreground">В QA доступен только просмотр анкет и истории. Генерация, отправки и скачивание файлов отключены.</p>\n\n        {formsQuery.isLoading ? ('),
+        ],
         'src/components/onboarding/WelcomeOnboardingModal.tsx': [
             ('  const [isOpen, setIsOpen] = useState(false);',
              '  const [isOpen, setIsOpen] = useState(false);\n'

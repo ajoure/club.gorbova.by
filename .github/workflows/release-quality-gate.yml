@@ -165,6 +165,7 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_*copy*.py'
           node --test scripts/tests/copy-function-wrapper.test.mjs
           deno test --no-lock --allow-env --allow-read=scripts/copy-runtime/copy-preview-access.ts,scripts/copy-runtime/copy-api-keys.ts scripts/copy-runtime/copy-preview-access_test.ts scripts/copy-runtime/copy-api-keys_test.ts
+          deno test --no-lock --allow-env --allow-read=scripts/copy-runtime/copy-preview-access.ts,scripts/tests/fixtures/copy-qa-read scripts/copy-runtime/copy-qa-read-actions_test.ts
       - name: CB2 renewal, sender authorization and purchase proof
         run: |
           deno test --no-lock supabase/functions/_shared/cb2-grant-proof_test.ts supabase/functions/_shared/cb2-access-window_test.ts supabase/functions/_shared/email-delivery-result_test.ts supabase/functions/send-email/authorization_test.ts supabase/functions/_shared/service-request-auth_test.ts

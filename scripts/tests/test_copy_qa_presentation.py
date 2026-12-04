@@ -17,6 +17,7 @@ worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 
 FILES = [
+    'src/components/ai-documents/packages/ClientPackageUsage.tsx',
     'src/components/onboarding/WelcomeOnboardingModal.tsx',
     'src/pages/admin/AdminSiteBuilder.tsx',
     'src/pages/admin/AdminSupport.tsx',
