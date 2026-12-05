@@ -221,7 +221,7 @@ jobs:
           deno check --no-lock supabase/functions/instagram-monitor/index.ts supabase/functions/instagram-monitor-worker/index.ts
           deno test --no-lock supabase/functions/_shared/instagram-monitor_test.ts supabase/functions/_shared/instagram-apify_test.ts supabase/functions/instagram-monitor/release-health_test.ts supabase/functions/instagram-monitor-worker/provider_test.ts
       - name: Site questionnaire Edge types
-        run: deno check --no-lock --no-config --node-modules-dir=none supabase/functions/site-form-submit/index.ts supabase/functions/broadcast-audience-preview/index.ts supabase/functions/email-mass-broadcast/index.ts supabase/functions/telegram-mass-broadcast/index.ts supabase/functions/process-scheduled-broadcasts/index.ts supabase/functions/verify-inline-otp/index.ts supabase/functions/site-questionnaire-visit/index.ts
+        run: deno check --no-lock --no-config --node-modules-dir=none supabase/functions/broadcast-email-image/index.ts supabase/functions/site-form-submit/index.ts supabase/functions/broadcast-audience-preview/index.ts supabase/functions/email-mass-broadcast/index.ts supabase/functions/telegram-mass-broadcast/index.ts supabase/functions/process-scheduled-broadcasts/index.ts supabase/functions/verify-inline-otp/index.ts supabase/functions/site-questionnaire-visit/index.ts
       - name: SMTP unsubscribe isolated packages
         run: |
           node scripts/sync-smtp-unsubscribe-policy.mjs --check
@@ -359,6 +359,34 @@ jobs:
         env:
           BROADCAST_EMAIL_SEGMENT_NATIVE_TEST: '1'
         run: node --test scripts/tests/broadcast-email-activity-db.test.mjs
+
+  broadcast-images-native:
+    name: Broadcast private image RLS on PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      images-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: images-test-only
+          POSTGRES_DB: broadcast_images_native_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      BROADCAST_IMAGES_NATIVE_TEST: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: images-test-only
+      PGDATABASE: broadcast_images_native_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/tests/broadcast-email-images-db.test.mjs
 
   safe-production-smoke:
     name: Opt-in test-only checkout smoke

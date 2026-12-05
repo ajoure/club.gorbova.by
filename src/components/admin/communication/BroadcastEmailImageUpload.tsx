@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import {
   BROADCAST_EMAIL_IMAGE_ACCEPT,
   BROADCAST_EMAIL_IMAGE_BUCKET,
+  broadcastEmailImageUrl,
   decodeBroadcastEmailImage,
   validateBroadcastEmailImage,
 } from "@/lib/broadcastEmailImage";
@@ -43,6 +44,8 @@ function EnabledBroadcastEmailImageUpload() {
       await decodeBroadcastEmailImage(file);
       // Do not publish original filenames or user IDs. Never overwrite an email's existing image.
       const path = `${crypto.randomUUID()}.${extension}`;
+      // Validate the configured address before uploading: no orphan upload on bad config.
+      const imageUrl = broadcastEmailImageUrl(path, import.meta.env.VITE_SUPABASE_URL);
       const bucket = supabase.storage.from(BROADCAST_EMAIL_IMAGE_BUCKET);
       uploading = true;
       const { error: uploadError } = await bucket.upload(path, file, {
@@ -51,7 +54,7 @@ function EnabledBroadcastEmailImageUpload() {
         cacheControl: "31536000",
       });
       if (uploadError) throw uploadError;
-      setUrl(bucket.getPublicUrl(path).data.publicUrl);
+      setUrl(imageUrl);
     } catch (cause) {
       setError(uploading
         ? "Не удалось подтвердить загрузку. Ссылка не получена. Проверьте соединение и хранилище перед повторной загрузкой."

@@ -1,6 +1,6 @@
 import { Buffer, File as BufferFile } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import { BROADCAST_EMAIL_IMAGE_MAX_BYTES, validateBroadcastEmailImage } from "./broadcastEmailImage";
+import { BROADCAST_EMAIL_IMAGE_MAX_BYTES, broadcastEmailImageUrl, validateBroadcastEmailImage } from "./broadcastEmailImage";
 
 const makeFile = (...args: ConstructorParameters<typeof BufferFile>) => new BufferFile(...args) as unknown as File;
 
@@ -11,6 +11,18 @@ const headers = [
   ["gif", "image/gif", [...Buffer.from("GIF89a")]],
   ["webp", "image/webp", [...Buffer.from("RIFF1234WEBP")]],
 ] as const;
+
+describe("durable image URLs", () => {
+  const image = "00000000-0000-4000-8000-000000000001.png";
+  it("uses an absolute fixed Edge path without expiry or Storage public access", () => {
+    expect(broadcastEmailImageUrl(image, "https://app.example.test/ignored?x=1"))
+      .toBe(`https://app.example.test/functions/v1/broadcast-email-image?image=${image}`);
+  });
+  it.each(["../private.png", "folder/"+image, "https://example.test/a.png", image+"?token=x", "00000000-0000-1000-8000-000000000001.png", image.replace('.png','.svg')])
+    ("rejects non-illustration path %s", path => expect(() => broadcastEmailImageUrl(path, "https://app.example.test")).toThrow());
+  it.each(["http://app.example.test", "https://user:password@app.example.test", "not-a-url"])
+    ("rejects unsafe base %s", base => expect(() => broadcastEmailImageUrl(image, base)).toThrow());
+});
 
 describe("broadcast email image validation", () => {
   it.each(headers)("accepts matching %s files", async (extension, type, header) => {

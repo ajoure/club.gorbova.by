@@ -2,6 +2,20 @@ export const BROADCAST_EMAIL_IMAGE_BUCKET = "broadcast-email-images";
 export const BROADCAST_EMAIL_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const BROADCAST_EMAIL_IMAGE_ACCEPT = ".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp";
 
+/** Durable anonymous image URL; never a public-bucket or expiring signed URL. */
+export function broadcastEmailImageUrl(path: string, apiBase: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|gif|webp)$/.test(path)) {
+    throw new Error("Недопустимый путь картинки.");
+  }
+  let base: URL;
+  try { base = new URL(apiBase); }
+  catch { throw new Error("Недоступен адрес хранилища."); }
+  if (base.protocol !== "https:" || base.username || base.password) throw new Error("Недоступен адрес хранилища.");
+  const url = new URL("/functions/v1/broadcast-email-image", base.origin);
+  url.searchParams.set("image", path);
+  return url.href;
+}
+
 const formats = {
   "image/png": { extensions: ["png"], extension: "png" },
   "image/jpeg": { extensions: ["jpg", "jpeg"], extension: "jpg" },

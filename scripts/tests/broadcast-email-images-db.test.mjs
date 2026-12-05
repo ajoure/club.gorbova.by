@@ -8,10 +8,11 @@ import { tmpdir } from 'node:os';
 const homebrew = '/opt/homebrew/opt/postgresql@17/bin';
 const detected = spawnSync('pg_config', ['--bindir'], { encoding: 'utf8' });
 const bin = process.env.BROADCAST_IMAGES_PG_BIN || (existsSync(join(homebrew, 'initdb')) ? homebrew : detected.stdout?.trim());
-assert.ok(bin && existsSync(join(bin, 'initdb')), 'PostgreSQL 17 tools required');
+const nativeCI = process.env.BROADCAST_IMAGES_NATIVE_TEST === '1';
+assert.ok(bin && existsSync(join(bin, nativeCI ? 'psql' : 'initdb')), 'PostgreSQL tools required');
 const temp = mkdtempSync(join(tmpdir(), 'broadcast-images-pg-'));
 const data = join(temp, 'data'), socket = join(temp, 'socket'); mkdirSync(socket);
-const args = ['-h', socket, '-p', '55443', '-d', 'postgres', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'];
+const args = nativeCI ? ['-d', process.env.PGDATABASE, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'] : ['-h', socket, '-p', '55443', '-d', 'postgres', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'];
 const run = (name, argv, input) => spawnSync(join(bin, name), argv, { encoding: 'utf8', input });
 const command = (name, argv, input) => { const r = run(name, argv, input); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 const sql = text => command('psql', args, text);
@@ -22,8 +23,14 @@ const actor = role => `SET ROLE authenticated; SET request.test_role='${role}';`
 const insert = name => `INSERT INTO storage.objects VALUES ('broadcast-email-images','${name}');`;
 
 test('email images migration fails closed and isolates admin uploads from existing buckets', () => {
-  command('initdb', ['-D', data, '-A', 'trust', '--no-locale', '--encoding=UTF8']);
-  command('pg_ctl', ['-D', data, '-l', join(temp, 'server.log'), '-o', `-h '' -k '${socket}' -p 55443`, '-w', 'start']);
+  if (!nativeCI) {
+    command('initdb', ['-D', data, '-A', 'trust', '--no-locale', '--encoding=UTF8']);
+    command('pg_ctl', ['-D', data, '-l', join(temp, 'server.log'), '-o', `-h '' -k '${socket}' -p 55443`, '-w', 'start']);
+  } else {
+    // Explicit ephemeral CI service only; never point this fixture at production.
+    assert.equal(process.env.PGHOST, '127.0.0.1');
+    assert.equal(process.env.PGDATABASE, 'broadcast_images_native_test');
+  }
   try {
     sql(`CREATE ROLE authenticated; CREATE ROLE anon; CREATE SCHEMA storage; CREATE SCHEMA auth;
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT '00000000-0000-4000-8000-000000000099'::uuid$$;
@@ -36,9 +43,9 @@ test('email images migration fails closed and isolates admin uploads from existi
       CREATE POLICY old_bucket_policy ON storage.objects FOR ALL TO authenticated USING(bucket_id='old') WITH CHECK(bucket_id='old');`);
     denied(migration);
     assert.equal(sql("SELECT count(*) FROM pg_policies WHERE policyname LIKE 'broadcast_email_images_%'"), '0');
-    sql("INSERT INTO storage.buckets VALUES ('broadcast-email-images',false,5242880,ARRAY['image/png','image/jpeg','image/gif','image/webp'])");
+    sql("INSERT INTO storage.buckets VALUES ('broadcast-email-images',true,5242880,ARRAY['image/png','image/jpeg','image/gif','image/webp'])");
     denied(migration);
-    sql("UPDATE storage.buckets SET public=true");
+    sql("UPDATE storage.buckets SET public=false");
     const fingerprint = () => sql("SELECT md5(row_to_json(p)::text) FROM pg_policies p WHERE policyname='old_bucket_policy'");
     const before = fingerprint(); sql(migration); assert.equal(fingerprint(), before);
     for (const role of ['admin','super_admin']) sql(actor(role)+insert(object));
@@ -51,9 +58,17 @@ test('email images migration fails closed and isolates admin uploads from existi
     sql(actor('user')+"INSERT INTO storage.objects VALUES ('old','unchanged.txt')");
     assert.equal(sql(actor('user')+"SELECT count(*) FROM storage.objects WHERE bucket_id='old'"), '1');
     // Even an unrelated future broad permissive INSERT cannot grant non-admin writes here.
-    sql('CREATE POLICY broad_authenticated_insert ON storage.objects FOR INSERT TO authenticated WITH CHECK(true)');
+    sql('CREATE POLICY broad_authenticated_insert ON storage.objects FOR ALL TO authenticated USING(true) WITH CHECK(true)');
+    sql('CREATE POLICY broad_anon_all ON storage.objects FOR ALL TO anon USING(true) WITH CHECK(true)');
     denied(actor('support')+insert(object));
-    assert.equal(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='broadcast-email-images'"), '2');
+    denied('SET ROLE anon;'+insert(object));
+    denied(actor('admin')+insert('private-name.png'));
+    sql(actor('admin')+insert(object.replace('000000000001','000000000002')));
+    assert.equal(sql(actor('admin')+'SELECT count(*) FROM storage.objects'), '1'); // old bucket only
+    assert.equal(sql('SET ROLE anon;SELECT count(*) FROM storage.objects'), '1');
+    assert.equal(sql(actor('admin')+`WITH changed AS (UPDATE storage.objects SET name='replacement.png' WHERE bucket_id='broadcast-email-images' RETURNING 1) SELECT count(*) FROM changed`), '0');
+    assert.equal(sql(actor('admin')+"WITH changed AS (DELETE FROM storage.objects WHERE bucket_id='broadcast-email-images' RETURNING 1) SELECT count(*) FROM changed"), '0');
+    assert.equal(sql("SELECT count(*) FROM storage.objects WHERE bucket_id='broadcast-email-images'"), '3');
     console.log('PASS missing/misconfigured bucket; admin2/nonadmin6/anon denial; path4 denial; no list/update/delete; old policy unchanged; broad-policy guard');
-  } finally { command('pg_ctl', ['-D',data,'-m','fast','-w','stop']); }
+  } finally { if (!nativeCI) command('pg_ctl', ['-D',data,'-m','fast','-w','stop']); }
 });
