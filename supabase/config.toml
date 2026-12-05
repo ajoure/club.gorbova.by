@@ -309,3 +309,7 @@ verify_jwt = false
 # Public recipient-token confirmation; no admin/user JWT required.
 [functions.handle-email-unsubscribe]
 verify_jwt = false
+
+# Public illustration reader: fixed private bucket and validated raster UUID paths only.
+[functions.broadcast-email-image]
+verify_jwt = false
