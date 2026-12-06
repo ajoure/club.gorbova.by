@@ -1,5 +1,5 @@
 // Own-copy Telegram transport only. No imports into Source or outbound capability.
-export const TARGET_URL='https://ypwsuumurrtkxatoyqhk.supabase.co';
+export const TARGET_URL='__GORBOVA_COPY_API_URL__';
 export const BOT_ID=5460222138;
 const reply=(status:number,error:string)=>Response.json({ok:false,error},{status});
 function serviceHeaders(){

@@ -2,17 +2,17 @@ import {callback,TARGET_URL,BOT_ID} from './copy-telegram-test-webhook.ts';
 const assert=(ok:unknown,message='assertion')=>{if(!ok)throw Error(message);};
 const SECRET='a'.repeat(64),NONCE='b'.repeat(32);
 function configure(){Deno.env.set('SUPABASE_URL',TARGET_URL);Deno.env.set('COPY_TELEGRAM_TEST_WEBHOOK_SECRET',SECRET);Deno.env.set('COPY_TELEGRAM_TEST_START_NONCE',NONCE);Deno.env.set('SUPABASE_SECRET_KEY','sb_secret_offline_fixture');}
-function request(body:unknown,secret=SECRET){return new Request(TARGET_URL+'/functions/v1/copy-telegram-test-webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':secret},body:JSON.stringify(body)});}
+function request(body:unknown,secret=SECRET){return new Request('https://copy-test.invalid'+'/functions/v1/copy-telegram-test-webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':secret},body:JSON.stringify(body)});}
 Deno.test('callback authenticates before input/DB, bounds bodies and requires exact own target',async()=>{
  configure();const original=globalThis.fetch;let calls=0;globalThis.fetch=()=>{calls++;throw Error('network_forbidden');};
  try{
   assert((await callback(request({update_id:-1,copy_qa_probe:true},'bad'))).status===401);
-  assert((await callback(new Request(TARGET_URL,{method:'GET'}))).status===405);
+  assert((await callback(new Request('https://copy-test.invalid',{method:'GET'}))).status===405);
   assert((await callback(request({update_id:-1,copy_qa_probe:true,extra:true}))).status===422);
   assert((await callback(request({update_id:-1}))).status===422);
   assert((await callback(request({update_id:1,copy_qa_probe:true}))).status===422);
   assert((await callback(request({update_id:1,text:'x'.repeat(65537)}))).status===400);
-  const stalled=new Request(TARGET_URL,{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':SECRET},body:new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{"update_id":1}'));}}),duplex:'half'} as RequestInit);
+  const stalled=new Request('https://copy-test.invalid',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':SECRET},body:new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{"update_id":1}'));}}),duplex:'half'} as RequestInit);
   assert((await callback(stalled)).status===400);
   Deno.env.set('SUPABASE_URL','https://foreign.supabase.co');assert((await callback(request({update_id:1}))).status===503);assert(calls===0);
  }finally{globalThis.fetch=original;}

@@ -1,8 +1,8 @@
 -- Own copy only: reviewed operator attestation, no Source migration/deploy.
 BEGIN;
-SET LOCAL gorbova.copy_target_ref='ypwsuumurrtkxatoyqhk';
+SET LOCAL gorbova.copy_target_ref='__GORBOVA_COPY_PROJECT_REF__';
 DO $guard$ BEGIN
- IF current_setting('gorbova.copy_target_ref',true)<>'ypwsuumurrtkxatoyqhk'
+ IF current_setting('gorbova.copy_target_ref',true)<>'__GORBOVA_COPY_PROJECT_REF__'
  OR md5(pg_get_functiondef('public.invoke_process_scheduled_broadcasts()'::regprocedure))<>'f6eb57a1c928ccaffa3e686d8b8ef1a2'
  OR EXISTS(SELECT 1 FROM storage.buckets WHERE public) OR EXISTS(SELECT 1 FROM cron.job WHERE active) OR EXISTS(SELECT 1 FROM net.http_request_queue)
  THEN RAISE EXCEPTION 'copy_fences_required';END IF;
