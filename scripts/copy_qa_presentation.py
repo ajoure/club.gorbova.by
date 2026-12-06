@@ -45,6 +45,24 @@ def bind_qa_presentation(root):
              '            К списку обращений\n'
              '          </Button>\n          {selectedTicket ? ('),
         ],
+        'src/components/admin/roles/RoleAccessEditor.tsx': [
+            ('<div className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-4">',
+             '<div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[260px_minmax(0,1fr)]">'),
+            ('{/* Каталог секций */}\n      <div className="space-y-3">',
+             '{/* Каталог секций */}\n      <div className="min-w-0 space-y-3">'),
+            ('<div className="flex items-center justify-between gap-3 p-3 bg-muted/30">',
+             '<div className="flex min-w-0 flex-col items-start gap-3 p-3 bg-muted/30 xl:flex-row xl:items-center xl:justify-between">'),
+            ('<div className="text-xs text-muted-foreground">{s.code} · {s.route_prefix}</div>',
+             '<div className="break-all text-xs text-muted-foreground">{s.code} · {s.route_prefix}</div>'),
+            ('<div className="flex items-center justify-end gap-2 px-3 py-2 text-xs text-muted-foreground">',
+             '<div className="flex min-w-0 flex-wrap items-center justify-start gap-2 px-3 py-2 text-xs text-muted-foreground xl:justify-end">'),
+            ('<div key={r.id} className="flex items-center justify-between gap-3 p-3 pl-6">',
+             '<div key={r.id} className="flex min-w-0 flex-col items-start gap-3 p-3 sm:pl-6 xl:flex-row xl:items-center xl:justify-between">'),
+            ('<div className="text-xs text-muted-foreground">\n                            {r.code} · {r.route}',
+             '<div className="break-all text-xs text-muted-foreground">\n                            {r.code} · {r.route}'),
+            ('onValueChange={(v) => onChange(v as UiLevel)}\n      className="flex items-center gap-3"',
+             'onValueChange={(v) => onChange(v as UiLevel)}\n      className="grid w-full min-w-0 grid-cols-2 items-start gap-2 xl:flex xl:w-auto xl:flex-wrap xl:items-center xl:gap-3"'),
+        ],
     }
     prepared = []
     for name, changes in replacements.items():

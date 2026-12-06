@@ -21,6 +21,7 @@ FILES = [
     'src/components/onboarding/WelcomeOnboardingModal.tsx',
     'src/pages/admin/AdminSiteBuilder.tsx',
     'src/pages/admin/AdminSupport.tsx',
+    'src/components/admin/roles/RoleAccessEditor.tsx',
 ]
 
 
@@ -47,7 +48,7 @@ class FrozenPresentationExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = self.stage(directory)
             path = root / FILES[-1]
-            path.write_text(path.read_text().replace('w-96 border-r flex flex-col', 'different-layout'))
+            path.write_text(path.read_text().replace('md:grid-cols-[260px_1fr]', 'different-layout'))
             before = {name: (root / name).read_bytes() for name in FILES}
             with self.assertRaisesRegex(RuntimeError, 'presentation_drift'):
                 bind_qa_presentation(root)
