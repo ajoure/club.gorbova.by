@@ -258,6 +258,8 @@ jobs:
         run: |
           deno test --no-lock scripts/copy-acceptance/provider-contracts_test.ts
           python3 -m unittest discover -s scripts/tests -p test_copy_http_qa.py
+      - name: Copy Telegram test ingress without outbound network
+        run: deno test --no-lock --allow-env scripts/copy-runtime/copy-telegram-test-webhook_test.ts
       - name: Browser application types
         run: npx tsc -p tsconfig.app.json --noEmit
       - name: Production build
