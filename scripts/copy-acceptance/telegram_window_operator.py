@@ -93,7 +93,7 @@ def restore(run):
  except Exception:save(run/'closure.json',{'state':'UNCERTAIN_requires_readback'})
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--phase',required=True,choices=['prepare','deploy','arm','send','status','restore-worker']);p.add_argument('--run-dir',required=True,type=Path);p.add_argument('--sha',required=True);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--confirmed-sergey-chat-id',type=int);p.add_argument('--launch-command-received',action='store_true');a=p.parse_args();run=a.run_dir
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--phase',required=True,choices=['prepare','deploy','arm','send','status','restore-worker']);p.add_argument('--run-dir',required=True,type=Path);p.add_argument('--sha',required=True);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--confirmed-sergey-chat-file',type=Path);p.add_argument('--launch-command-received',action='store_true');a=p.parse_args();run=a.run_dir
  if a.phase=='restore-worker':
   try:restore(run)
   except Exception as e:save(run/'timer-failure.json',{'state':'UNCERTAIN','error_type':type(e).__name__})
@@ -161,14 +161,16 @@ def main():
   info=tg('getWebhookInfo');assert info['url']==URL and info['max_connections']==1
   save(r,{'state':'PASS','deadline':deadline,'pending':info.get('pending_update_count')});print(json.dumps({'state':'WINDOW_ACTIVE','deadline':deadline}));return
  if a.phase=='send':
-  assert a.confirmed_sergey_chat_id and a.confirmed_sergey_chat_id>0,'independent Sergey chat confirmation required'
+  assert a.confirmed_sergey_chat_file and a.confirmed_sergey_chat_file.stat().st_mode&0o777==0o600,'protected independent Sergey confirmation required'
+  confirmation=json.loads(a.confirmed_sergey_chat_file.read_text());chat_id=confirmation['chat_id']
+  assert type(chat_id) is int and chat_id>0 and confirmation.get('source') and confirmation.get('confirmed_by')=='Sergey','independent Sergey chat confirmation required'
   w=json.loads((run/'window.json').read_text());assert time.time()<w['deadline']-30
   rows=sql("SELECT chat_id,count(*) AS n FROM copy_preview.telegram_window_updates WHERE window_id='"+m['nonce']+"' AND kind='private_start' GROUP BY chat_id")
-  assert len(rows)==1 and rows[0]['chat_id']==a.confirmed_sergey_chat_id and rows[0]['n']==1,'one authentic confirmed private start required'
+  assert len(rows)==1 and rows[0]['chat_id']==chat_id and rows[0]['n']==1,'one authentic confirmed private start required'
   info=tg('getWebhookInfo');assert info['url']==URL
   r=intent(run,'send',{'state':'dispatching'})
-  result=tg('sendMessage',{'chat_id':a.confirmed_sergey_chat_id,'text':'Тест копии gorbova.by: Telegram-связь подтверждена. Это единственное тестовое сообщение.','disable_notification':True})
-  assert result['chat']['id']==a.confirmed_sergey_chat_id
+  result=tg('sendMessage',{'chat_id':chat_id,'text':'Тест копии gorbova.by: Telegram-связь подтверждена. Это единственное тестовое сообщение.','disable_notification':True})
+  assert result['chat']['id']==chat_id
   # Retain exact response privately for SAME-message reconciliation, no retry.
   save(run/'PRIVATE_send_result.json',result,True);save(r,{'state':'PASS','outgoing_count':1});print(json.dumps({'state':'PASS','outgoing_count':1}))
 
