@@ -35,8 +35,10 @@ ledger должны остаться побайтно эквивалентным
 1. Exact SHA256 архива и привязанная к нему inventory; полный read/decompression.
 2. Согласованный schema plan и typed contract Native baseline → planned delta.
 3. Семантическая ревизия исполняемых CHECK/generated/index выражений, транзитивных
-   зависимостей, callback fences, ACL и отсутствия внешних эффектов. JSON-флаги
-   review не являются такой ревизией сами по себе.
+   зависимостей, callback fences, ACL и отсутствия внешних эффектов. Обязательные
+   `--binding-review` и `--auth-enum-review` связываются с SHA архива, а APP enum
+   manifest получается прямо из Source AST. `binding_manifest_sha256` в review
+   закрепляет их metadata. JSON-флаги review сами по себе недостаточны.
 4. Удерживаемый канонический Target lock `supabase-<copy-ref>.lock` с точными
    owner/task/фактическим session (параметр `--coordination-session` либо
    `AGENT_SESSION`), отсутствие чужого писателя и QA-регистраций,
@@ -62,6 +64,15 @@ Replica mode подавляет только разрешённые обычны
 COPY-колонкам: число плюс сумма SHA256 строк по модулю 2^256. Порядок строк не
 важен, повторения сохраняются в отпечатке. FK проверяются по всем строкам,
 MATCH FULL учитывает частичные NULL; неизвестный оператор/тип закрывает проверку.
+До COPY и после post-data выполняется Native binding proof: строгий разбор
+internal expression trees, проверка функций/операторов/типов и IO handlers,
+collations, index opclasses/families/support routines, text-search цепочки.
+Два пользовательских JSON validators связаны с reviewed hashes тел и свойствами;
+два стандартных SQL wrappers конкатенации — с точными контрактами pg_proc.dat.
+Неизвестные bindings и TEMP objects, способные затенить типы, блокируют проверку.
+Каталог читается без исполнения выражений. Named COPY покрывает каждую Native
+негenerated-колонку, поэтому DEFAULT не используется как fallback.
+
 Generated columns пересчитываются и проверяются отдельно: это не доказательство
 равенства сохранённым generated-значениям Source.
 
@@ -89,8 +100,9 @@ RUNBOOK_CUTOVER и требуют отдельного GO на переключ�
 ## Локальные проверки без данных и доступов
 
 CI устанавливает `psycopg[binary]==3.3.9` и `pglast==8.8`, выполняет synthetic
-unit tests, а в изолированном PostgreSQL17 — только TEMP/ROLLBACK proof из
-`copy_restore_scratch_proof.sql`. Ни архива, ни Supabase-ключей в CI нет.
+unit tests, а в изолированном PostgreSQL17 — TEMP/ROLLBACK proof из
+`copy_restore_scratch_proof.sql` и synthetic contracts schema delta, Native
+bindings и column coverage. Все fixture изменения откатываются. Ни архива, ни Supabase-ключей в CI нет.
 Оператор использует штатный Keychain Vault для секрета в переменной окружения;
 значения не передаются в аргументах и не выводятся. Перед применением CLI-флагов
 прочитать `--help`; отсутствие `--run-rollback-rehearsal` не разрешает мутации.

@@ -2,6 +2,8 @@
 import contextlib
 import hashlib
 import io
+import ipaddress
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -9,7 +11,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
+from pglast import parse_sql
 import copy_populated_restore as runner
+
+
+class LockPathContracts(unittest.TestCase):
+    def test_persistent_flock_is_distinct_from_coordination_owner_file(self):
+        self.assertEqual(runner.MUTEX.suffix, '.flock')
+        self.assertEqual(runner.COORDINATION_LOCK.suffix, '.lock')
+        self.assertNotEqual(runner.MUTEX,runner.COORDINATION_LOCK)
 
 
 class FakeDB:
@@ -42,6 +52,20 @@ def section(key='public.example', row=b'1\n'):
              'row_multiset_sha256_sum': hashlib.sha256(row).hexdigest()}
     data = b'COPY ' + key.encode() + b' (id) FROM stdin;\n' + row + b'\\.\n'
     return {'tables': {key: value}}, data
+
+
+def synthetic_bindings():
+    review = {'archive_sha256': 'b' * 64, 'scope': '418_APP_tables_only',
+        'source_SQL_or_rows_persisted': False, 'functions': [
+          {'identity': identity, 'classification': 'reachable_CHECK_pure_syntax_binding_pending',
+           'unparsed': 0, 'security_definer': False, 'volatility': 'immutable',
+           'return_type': 'boolean', 'language': 'sql', 'body_sha256': 'a' * 64,
+           'arg_types': ['jsonb'], 'calls': []}
+          for identity in ('public.crm_pipeline_automation_conditions_valid', 'public.sms_funnel_needs_telegram')],
+        'expression_calls': {key: [] for key in ('CONSTR_CHECK', 'CONSTR_GENERATED', 'INDEX')},
+        'default_columns_missing_from_explicit_COPY': [], 'executable_operator_names': []}
+    enums = {f'public.enum_{i}': ('first', 'second') for i in range(14)}
+    return runner.make_manifest(json.dumps(review).encode(), enums, 'b' * 64)
 
 
 class RunnerSafetyTests(unittest.TestCase):
@@ -106,8 +130,10 @@ class RunnerSafetyTests(unittest.TestCase):
             executable_expressions_reviewed=True, callback_fences_and_ACLs_reviewed=True,
             live_RPC_dependency_closure_reviewed=True, no_external_effects_reviewed=True,
             evidence_sha256='e' * 64, app_sequence_allowlist=[f'public.seq_{i}' for i in range(4)])
+        bindings = synthetic_bindings()
+        manifest['binding_manifest_sha256'] = runner.digest(bindings.metadata())
         with self.assertRaisesRegex(runner.Stop, 'typed_during_restore_schema_verifier'):
-            runner.review_gate(manifest, Plan(), Args(), baseline)
+            runner.review_gate(manifest, Plan(), Args(), baseline, binding_manifest=bindings)
 
     def test_wrong_project_ref_rejected_before_credentials(self):
         with patch.object(runner.connection, 'linked_credentials') as credentials:
@@ -124,7 +150,7 @@ class RunnerSafetyTests(unittest.TestCase):
             inventory.write_text(json.dumps({'archive_sha256': hashlib.sha256(b'fake').hexdigest()}))
             report = root / 'report.json'
             args = ['--project-ref', runner.TARGET, '--expected-sha', hashlib.sha256(b'fake').hexdigest()]
-            for name in ('archive', 'inventory', 'cli-workdir', 'ca', 'pg-restore', 'pg-dump', 'budget', 'report'):
+            for name in ('archive', 'inventory', 'cli-workdir', 'ca', 'pg-restore', 'pg-dump', 'budget', 'binding-review', 'auth-enum-review', 'report'):
                 args += ['--' + name, str({'archive': archive, 'inventory': inventory, 'report': report}.get(name, root / name))]
             with patch.object(runner, 'validate_inventory', return_value=[]), patch.object(runner.connection, 'linked_credentials') as credentials:
                 self.assertEqual(runner._main_locked(args), 2)
@@ -148,7 +174,7 @@ class RunnerSafetyTests(unittest.TestCase):
             report = root / 'report.json'
             args = ['--project-ref', runner.TARGET, '--expected-sha', archive_sha,
                     '--run-rollback-rehearsal']
-            for name in ('archive', 'inventory', 'cli-workdir', 'ca', 'pg-restore', 'pg-dump', 'budget', 'report'):
+            for name in ('archive', 'inventory', 'cli-workdir', 'ca', 'pg-restore', 'pg-dump', 'budget', 'binding-review', 'auth-enum-review', 'report'):
                 args += ['--' + name, str({'archive': archive, 'inventory': inventory,
                     'report': report, 'budget': budget}.get(name, root / name))]
             class Monitor:
@@ -349,6 +375,90 @@ class RunnerSafetyTests(unittest.TestCase):
                 credentials.assert_not_called()
             self.assertEqual(json.loads(report.read_text())['reason'], 'actual_coordination_session_required')
 
+    def test_missing_binding_reviews_block_before_credentials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / 'report.json'
+            args = ['--project-ref', runner.TARGET, '--cli-workdir', str(root),
+                    '--ca', str(root / 'ca'), '--report', str(report)]
+            with patch.object(runner.connection, 'linked_credentials') as credentials:
+                self.assertEqual(runner._main_locked(args), 2)
+                credentials.assert_not_called()
+            self.assertEqual(json.loads(report.read_text())['reason'],
+                'preflight_archive_inventory_tools_budget_binding_reviews_required')
+
+    def test_source_enums_derive_directly_from_private_AST(self):
+        node = parse_sql("CREATE TYPE public.synthetic_enum AS ENUM ('second', 'first')")[0].stmt
+        plan = SimpleNamespace(catalog_source={'enum:public.synthetic_enum':
+            SimpleNamespace(kind='enum', node=node)})
+        self.assertEqual(runner.source_enum_manifest(plan), {'public.synthetic_enum': ('second', 'first')})
+
+    def test_synthetic_binding_manifest_digest_mismatch_blocks_review(self):
+        class Plan:
+            def metadata(self):
+                return {'plan_sha256': 'a' * 64}
+        args = SimpleNamespace(expected_sha='b' * 64)
+        baseline = {'schema_sha256': 'c' * 64, 'closure_sha256': 'd' * 64}
+        manifest = {'archive_sha256': 'b' * 64, 'plan_sha256': 'a' * 64,
+            'baseline_schema_sha256': 'c' * 64, 'closure_sha256': 'd' * 64,
+            'executable_expressions_reviewed': True, 'callback_fences_and_ACLs_reviewed': True,
+            'live_RPC_dependency_closure_reviewed': True, 'no_external_effects_reviewed': True,
+            'binding_manifest_sha256': '0' * 64}
+        with self.assertRaisesRegex(runner.Stop, 'external_review_manifest_missing_or_not_bound'):
+            runner.review_gate(manifest, Plan(), args, baseline,
+                catalog_verifier=lambda *args: None, binding_manifest=synthetic_bindings())
+
+    def test_exact_binding_scope_is_445_tuple_pairs_without_live_ledger(self):
+        allowed = [f'public.table_{i}' for i in range(418)] + [f'auth.table_{i}' for i in range(26)]
+        pairs = runner.relation_pairs(allowed)
+        self.assertEqual(len(pairs), 445)
+        self.assertTrue(all(isinstance(pair, tuple) and len(pair) == 2 for pair in pairs))
+        self.assertIn(('copy_preview', 'qa_users'), pairs)
+        self.assertNotIn(('copy_preview', 'telegram_ingress_updates'), pairs)
+
+    def test_native_missing_or_extra_nongenerated_column_blocks_COPY(self):
+        inventory = {'tables': {'auth.synthetic': {'columns': ['id', 'value']}}}
+        for rows in ([('auth', 'synthetic', 'id', '')],
+                     [('auth', 'synthetic', 'id', ''), ('auth', 'synthetic', 'value', ''), ('auth', 'synthetic', 'extra', '')],
+                     [('auth', 'synthetic', 'id', ''), ('auth', 'synthetic', 'value', 's')]):
+            with patch.object(runner, 'fetch', return_value=rows):
+                with self.assertRaisesRegex(runner.Stop, 'all_native_nongenerated_columns'):
+                    runner.guard_column_coverage(None, inventory, ['auth.synthetic'])
+        with patch.object(runner, 'fetch', return_value=[('auth', 'synthetic', 'value', ''), ('auth', 'synthetic', 'id', ''), ('auth', 'synthetic', 'computed', 's')]):
+            result = runner.guard_column_coverage(None, inventory, ['auth.synthetic'])
+            self.assertTrue(result['all_nongenerated_columns_explicit'])
+
+    def test_unknown_binding_blocks_actual_restore_flow_before_TRUNCATE_or_COPY(self):
+        allowed = [f'public.table_{i}' for i in range(418)] + [f'auth.table_{i}' for i in range(26)]
+        native = {key: ['id'] for key in allowed[:415] + allowed[418:]}
+        native['copy_preview.qa_users'] = ['id']
+        baseline = {'closure_sha256': 'c' * 64}
+        db = MagicMock()
+        plan = SimpleNamespace(pre_data=[], post_data=[])
+        watchdog = MagicMock()
+        watchdog.__enter__.return_value = watchdog
+        def rows(db, query, params=()):
+            return [('synthetic', 'synthetic')] if 'backend_start' in str(query) else [(0,)]
+        with contextlib.ExitStack() as stack:
+            for name, value in {'begin': None, 'trigger_guards': None,
+                'table_columns': native, 'closure_hash': 'c' * 64, 'snapshot': baseline,
+                'capture_catalog_contract': object(), 'guard_explicit_sequence_columns': None,
+                'guard_column_coverage': {'all_nongenerated_columns_explicit': True}}.items():
+                stack.enter_context(patch.object(runner, name, return_value=value))
+            stack.enter_context(patch.object(runner, 'fetch', side_effect=rows))
+            stack.enter_context(patch.object(runner, 'Watchdog', return_value=watchdog))
+            bindings = stack.enter_context(patch.object(runner, 'verify_bindings',
+                side_effect=runner.BindingBlocked('unknown_native_routine')))
+            archive = stack.enter_context(patch.object(runner, 'archive_process'))
+            with self.assertRaises(runner.BindingBlocked):
+                runner.perform_restore(db, SimpleNamespace(), {}, allowed, plan, baseline,
+                    MagicMock(), MagicMock(), {'app_sequence_allowlist': []}, lambda *args: None,
+                    coordination=MagicMock(), binding_manifest=synthetic_bindings())
+            archive.assert_not_called()
+            self.assertEqual(bindings.call_args.args[1], runner.relation_pairs(allowed))
+            for call in db.cursor.return_value.__enter__.return_value.execute.call_args_list:
+                self.assertNotIn('TRUNCATE', str(call.args[0]))
+
     def test_existing_report_refuses_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'baseline'
@@ -356,6 +466,53 @@ class RunnerSafetyTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 runner.exclusive_json(path, {'safe': False})
             self.assertEqual(json.loads(path.read_text()), {'safe': True})
+
+
+@unittest.skipUnless(os.environ.get('COPY_RESTORE_LOCAL_PG_TEST') == '1',
+                     'explicit localhost PostgreSQL integration opt-in required')
+class LocalPostgresColumnCoverageTest(unittest.TestCase):
+    def test_real_native_column_coverage_with_defaults_and_generated_then_rollback(self):
+        import psycopg
+        password = os.environ.get('PGPASSWORD')
+        if not password:
+            self.fail('PGPASSWORD required for explicitly enabled local fixture')
+        port = os.environ.get('COPY_RESTORE_LOCAL_PG_PORT', '5432')
+        if not port.isdecimal() or not 1 <= int(port) <= 65535:
+            self.fail('invalid localhost fixture port')
+        db = psycopg.connect(host='127.0.0.1', port=int(port), dbname='postgres',
+                             user='postgres', password=password, autocommit=False,
+                             connect_timeout=5)
+        key = 'public._copy_runner_columns_ci'
+        try:
+            with db.cursor() as cur:
+                cur.execute("SELECT current_user,current_database(),pg_catalog.host(pg_catalog.inet_server_addr()),current_setting('server_version_num')::integer")
+                user, database, address, version = cur.fetchone()
+                expected_address = os.environ.get('COPY_RESTORE_LOCAL_PG_SERVER_ADDRESS', '127.0.0.1')
+                if expected_address != '127.0.0.1':
+                    # CI supplies the exact job.services.postgres.id address
+                    # from docker inspect; the connection remains loopback-only.
+                    self.assertEqual(os.environ.get('GITHUB_ACTIONS'), 'true')
+                    self.assertTrue(ipaddress.ip_address(expected_address).is_private)
+                self.assertEqual((user, database, address), ('postgres', 'postgres', expected_address))
+                self.assertTrue(170000 <= version < 180000, 'PostgreSQL 17 required')
+                cur.execute("SET LOCAL search_path='' ")
+                cur.execute('SELECT pg_catalog.to_regclass(%s)', (key,))
+                self.assertIsNone(cur.fetchone()[0], 'owned local fixture collision')
+                cur.execute("""CREATE TABLE public._copy_runner_columns_ci (
+                  id integer DEFAULT 7,
+                  label text DEFAULT 'synthetic',
+                  computed integer GENERATED ALWAYS AS (id + 1) STORED)""")
+            good = {'tables': {key: {'columns': ['label', 'id']}}}
+            result = runner.guard_column_coverage(db, good, [key])
+            self.assertEqual(result, {'relations': 1, 'all_nongenerated_columns_explicit': True,
+                                      'generated_columns_excluded': 1})
+            for columns in (['id'], ['id', 'label', 'extra'], ['id', 'label', 'computed']):
+                with self.subTest(columns=columns):
+                    with self.assertRaisesRegex(runner.Stop, 'all_native_nongenerated_columns'):
+                        runner.guard_column_coverage(db, {'tables': {key: {'columns': columns}}}, [key])
+        finally:
+            db.rollback()
+            db.close()
 
 
 if __name__ == '__main__':

@@ -26,6 +26,7 @@ import copy_restore_verify as verify
 from copy_archive_inventory import COPY, MODULUS
 from copy_restore_plan import APP_SCHEMAS, compile_plan
 from copy_restore_catalog import CatalogBlocked, capture_catalog_contract, verify_catalog
+from copy_restore_bindings import BindingBlocked, BindingManifest, make_manifest, verify_bindings
 
 TARGET = connection.TARGET
 AUTH_EXCLUDED = 'auth.schema_migrations'
@@ -60,7 +61,7 @@ def fsync_directory(path):
         os.close(descriptor)
 
 
-MUTEX = Path('/Users/fs/CodexWorkspace/Coordination/locks/owncopy-populated-restore-' + TARGET + '.lock')
+MUTEX = Path('/Users/fs/CodexWorkspace/Coordination/locks/owncopy-populated-restore-' + TARGET + '.flock')
 JOURNAL = MUTEX.with_suffix('.receipt.json')
 COORDINATION_LOCK = MUTEX.parent / ('supabase-' + TARGET + '.lock')
 COORDINATION_TASK = 'GORBOVA-COPY-FINAL-DELTA-GUARD'
@@ -478,6 +479,78 @@ def archive_process(args, schema=False):
                 process.wait()
 
 
+def source_enum_manifest(plan):
+    enums = {}
+    for key, entry in plan.catalog_source.items():
+        if entry.kind != 'enum':
+            continue
+        name = '.'.join(part.sval for part in entry.node.typeName)
+        labels = tuple(part.sval for part in entry.node.vals)
+        if key != 'enum:' + name or name in enums:
+            raise Stop('source_AST_enum_identity_mismatch')
+        enums[name] = labels
+    return enums
+
+
+def load_binding_manifest(args, plan):
+    if args.binding_review is None or args.auth_enum_review is None:
+        raise Stop('binding_and_Auth_enum_reviews_required')
+    return make_manifest(args.binding_review.read_bytes(), source_enum_manifest(plan),
+                         args.expected_sha, args.auth_enum_review.read_bytes())
+
+
+def relation_pairs(allowed):
+    if len(allowed) != 444 or len(set(allowed)) != 444:
+        raise Stop('exact_444_restore_relation_scope_required')
+    pairs = []
+    for key in sorted(allowed):
+        parts = key.split('.')
+        if len(parts) != 2 or parts[0] not in APP_SCHEMAS | {'auth'} or not all(IDENT.fullmatch(part) for part in parts):
+            raise Stop('invalid_restore_relation_identity')
+        pairs.append(tuple(parts))
+    if sum(pair[0] == 'auth' for pair in pairs) != 26:
+        raise Stop('exact_26_Auth_binding_scope_required')
+    return tuple(pairs) + (('copy_preview', 'qa_users'),)
+
+
+def guard_column_coverage(db, inventory, allowed):
+    """Explicit COPY includes every Native non-generated column; no defaults."""
+    pairs = [tuple(key.split('.')) for key in sorted(allowed)]
+    if not pairs or len(set(pairs)) != len(pairs):
+        raise Stop('explicit_COPY_relation_scope_invalid')
+    rows = fetch(db, """SELECT n.nspname,c.relname,a.attname,a.attgenerated
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+      JOIN ROWS FROM (pg_catalog.unnest(%s::text[]), pg_catalog.unnest(%s::text[]))
+        AS requested(schema_name,table_name)
+        ON requested.schema_name=n.nspname AND requested.table_name=c.relname
+      WHERE c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped
+      ORDER BY n.nspname,c.relname,a.attnum""", ([p[0] for p in pairs], [p[1] for p in pairs]))
+    columns, generated = {}, {}
+    for schema, table, column, flag in rows:
+        key = schema + '.' + table
+        if flag not in ('', 's', 'v'):
+            raise Stop('unknown_native_generated_column_kind')
+        (generated if flag else columns).setdefault(key, []).append(column)
+    if set(columns) != set(allowed):
+        raise Stop('explicit_COPY_native_relation_coverage_mismatch')
+    for key in allowed:
+        expected = inventory['tables'][key]['columns']
+        actual = columns[key]
+        if (len(actual) != len(set(actual)) or len(expected) != len(set(expected)) or
+            set(actual) != set(expected) or set(expected) & set(generated.get(key, []))):
+            raise Stop('explicit_COPY_must_cover_all_native_nongenerated_columns')
+    return {'relations': len(allowed), 'all_nongenerated_columns_explicit': True,
+            'generated_columns_excluded': sum(len(v) for v in generated.values())}
+
+
+def binding_proof(db, pairs, manifest, proofs, timings, label, scope):
+    with timed_phase(timings, 'binding_' + label + '_seconds'):
+        result = verify_bindings(db, pairs, manifest)
+    proofs[label] = {'scope': scope, 'relation_count': len(pairs), **result}
+    return result
+
+
 def source_sequences(line):
     """Parse the only accepted setval form; never execute archive SQL."""
     match = re.fullmatch(rb"SELECT pg_catalog\.setval\('([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)', (-?[0-9]+), (true|false)\);\n", line)
@@ -610,8 +683,10 @@ class Watchdog:
             self.pulse()
 
 
-def review_gate(manifest, plan, args, baseline, *, catalog_verifier=None):
-    required = {'archive_sha256': args.expected_sha, 'plan_sha256': plan.metadata()['plan_sha256'],
+def review_gate(manifest, plan, args, baseline, *, catalog_verifier=None, binding_manifest=None):
+    if not isinstance(binding_manifest, BindingManifest):
+        raise Stop('reviewed_binding_manifest_required')
+    required = {'binding_manifest_sha256': digest(binding_manifest.metadata()), 'archive_sha256': args.expected_sha, 'plan_sha256': plan.metadata()['plan_sha256'],
                 'baseline_schema_sha256': baseline['schema_sha256'],
                 'closure_sha256': baseline['closure_sha256'],
                 'executable_expressions_reviewed': True,
@@ -714,25 +789,32 @@ def apply_sequences(db, metadata, native_sequences, reviewed_app_sequences):
 
 
 def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
-                    monitor, manifest, catalog_verifier, phase=lambda *args, **kwargs: None, coordination=None):
+                    monitor, manifest, catalog_verifier, phase=lambda *args, **kwargs: None, coordination=None, binding_manifest=None, proofs=None, timings=None):
     """Only called after all external review and resource gates have passed."""
     if coordination is None:
         raise Stop('canonical_coordination_lock_required_for_mutation')
     coordination.check()
+    if not isinstance(binding_manifest, BindingManifest):
+        raise Stop('reviewed_binding_manifest_required')
+    pairs = relation_pairs(allowed)
+    proofs = {} if proofs is None else proofs
+    timings = {} if timings is None else timings
     begin(db)
     backend_state = fetch(db, 'SELECT backend_start,xact_start FROM pg_catalog.pg_stat_activity WHERE pid=pg_backend_pid()')[0]
     phase('BEGIN_CONFIRMED', backend_start=str(backend_state[0]), transaction_start=str(backend_state[1]))
     trigger_guards(db, allowed + ['copy_preview.qa_users'])
     native = table_columns(db)
     expected_existing = set(allowed) & set(native)
-    if len(expected_existing) != 441 or len(set(allowed) - set(native)) != 3:
+    if (len(expected_existing) != 441 or sum(key.startswith('auth.') for key in expected_existing) != 26
+            or len(set(allowed) - set(native)) != 3):
         raise Stop('expected_415_APP_26_Auth_native_tables_required')
     qa = fetch(db, 'SELECT count(*) FROM copy_preview.qa_users')[0][0]
     if qa:
         raise Stop('native_QA_register_must_be_empty')
     if closure_hash(db) != baseline['closure_sha256']:
         raise Stop('live_closure_changed_before_restore')
-    # Explicit table list; no CASCADE, schema drop, rename or ledger lock.
+    # Explicit restore table list. The separate live-ledger probe below stays
+    # compatible with genuine concurrent INSERT writers.
     lock_set = sorted(expected_existing | {'copy_preview.qa_users'})
     with db.cursor() as cur:
         cur.execute("SET LOCAL session_replication_role='replica'")
@@ -770,6 +852,8 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
                 cur.execute(operation.sql)
             guard_explicit_sequence_columns(db, inventory,
                 set(manifest['app_sequence_allowlist']) | {'auth.refresh_tokens_id_seq'})
+            proofs['explicit_COPY_full'] = guard_column_coverage(db, inventory, allowed)
+            binding_proof(db, pairs, binding_manifest, proofs, timings, 'before_copy', 'full_444_APP_Auth_plus_QA')
             phase('PRE_DATA_APPLIED_BEFORE_TRUNCATE')
             cur.execute(sql.SQL('TRUNCATE TABLE {}').format(sql.SQL(',').join(
                 sql.Identifier(*k.split('.')) for k in sorted(set(allowed) | {'copy_preview.qa_users'}))))
@@ -787,6 +871,7 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
         # Required callback is independent typed catalog equivalence, including
         # native overlay; a bool in a review manifest cannot substitute for it.
         catalog_verifier(db, plan, contract)
+        binding_proof(db, pairs, binding_manifest, proofs, timings, 'after_post_data', 'full_444_APP_Auth_plus_QA')
         phase('FULL_RESTORE_VERIFIED_BEFORE_ROLLBACK')
         if closure_hash(db) != baseline['closure_sha256']:
             raise Stop('live_closure_changed_inside_restore')
@@ -896,6 +981,8 @@ def _main_locked(argv=None):
     parser.add_argument('--recover-journal', action='store_true')
     parser.add_argument('--coordination-session', default=os.environ.get('AGENT_SESSION'))
     parser.add_argument('--review-manifest', type=Path)
+    parser.add_argument('--binding-review', type=Path)
+    parser.add_argument('--auth-enum-review', type=Path)
     parser.add_argument('--run-rollback-rehearsal', action='store_true')
     args = parser.parse_args(argv)
     baseline_path = Path(str(args.report) + '.baseline.json')
@@ -915,8 +1002,8 @@ def _main_locked(argv=None):
                 raise Stop('readonly_recovery_cannot_dispatch_rehearsal')
             return recover_journal(args, report, coordination)
         require_unconsumed_dispatch()
-        if any(getattr(args, name) is None for name in ('archive', 'inventory', 'pg_restore', 'pg_dump', 'budget')):
-            raise Stop('preflight_archive_inventory_tools_budget_required')
+        if any(getattr(args, name) is None for name in ('archive', 'inventory', 'pg_restore', 'pg_dump', 'budget', 'binding_review', 'auth_enum_review')):
+            raise Stop('preflight_archive_inventory_tools_budget_binding_reviews_required')
         if not isinstance(args.expected_sha, str) or not SHA.fullmatch(args.expected_sha):
             raise Stop('invalid_expected_archive_sha')
         with args.archive.open('rb') as stream:
@@ -939,10 +1026,22 @@ def _main_locked(argv=None):
                 with archive_process(args, schema=True) as stream:
                     source = stream.read()
                 plan = compile_plan(source, native)
+                bindings = load_binding_manifest(args, plan)
+                report['binding_manifest'] = bindings.metadata()
+                report['binding_proofs'] = {}
                 begin(db, readonly=True)
                 try:
                     baseline = snapshot(db)
                     typed_preflight = capture_catalog_contract(db, plan)
+                    native_relations = table_columns(db)
+                    existing = sorted(set(allowed) & set(native_relations))
+                    if (len(existing) != 441 or sum(key.startswith('auth.') for key in existing) != 26
+                            or 'copy_preview.qa_users' not in native_relations):
+                        raise Stop('binding_preflight_exact_442_existing_relations_required')
+                    report['binding_proofs']['explicit_COPY_existing'] = guard_column_coverage(db, inventory, existing)
+                    existing_pairs = tuple(tuple(key.split('.')) for key in existing) + (('copy_preview', 'qa_users'),)
+                    binding_proof(db, existing_pairs, bindings, report['binding_proofs'], report['timings'],
+                                  'preflight_existing', 'existing_441_APP_Auth_plus_QA_not_full_restore')
                     ledger = verify.capture_ledger_baseline(db)
                     baseline['ledger_identity_row_digests'] = ledger_recovery_digests(ledger)
                 finally:
@@ -952,7 +1051,7 @@ def _main_locked(argv=None):
                 exclusive_json(baseline_path, baseline)
                 report.update(plan=plan.metadata(), typed_catalog_preflight=typed_preflight.metadata(), baseline_captured=True, backend_pid=pid)
                 manifest = json.loads(args.review_manifest.read_text()) if args.review_manifest else {}
-                checker = review_gate(manifest, plan, args, baseline, catalog_verifier=verify_catalog)
+                checker = review_gate(manifest, plan, args, baseline, catalog_verifier=verify_catalog, binding_manifest=bindings)
                 guard.check()
                 if not args.run_rollback_rehearsal:
                     report.update(state='PASS_PREFLIGHT_ONLY', reason='explicit_rehearsal_flag_absent')
@@ -964,7 +1063,7 @@ def _main_locked(argv=None):
                 def readback():
                     report['readback'] = independent_readback(fields, args, baseline, ledger, pid, coordination)
                 rollback_trial(db, lambda: perform_restore(db, args, inventory, allowed, plan,
-                    baseline, guard, monitor, manifest, checker, journal.phase, coordination), readback, report['timings'], journal.phase)
+                    baseline, guard, monitor, manifest, checker, journal.phase, coordination, bindings, report['binding_proofs'], report['timings']), readback, report['timings'], journal.phase)
                 coordination.check()
                 journal.phase('PASS_ROLLBACK_REHEARSAL')
                 report.update(state='PASS_ROLLBACK_REHEARSAL', reason='rollback_and_independent_readback_passed')
@@ -985,6 +1084,8 @@ def _main_locked(argv=None):
         elif report['restore_started']:
             report['state'] = 'STOP_ROLLBACK_REHEARSAL'
         report.update(reason=reason, error_type=type(error).__name__, sqlstate=getattr(error, 'sqlstate', None))
+        if isinstance(error, BindingBlocked):
+            report['binding_verification'] = error.metadata()
         if isinstance(error, CatalogBlocked):
             report['catalog_verification'] = error.metadata()
         exclusive_json(args.report, report)
