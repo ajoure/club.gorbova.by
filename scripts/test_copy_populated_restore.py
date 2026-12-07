@@ -158,6 +158,7 @@ class RunnerSafetyTests(unittest.TestCase):
                  patch.object(runner, 'identity', return_value=123), \
                  patch.object(runner.connection, 'linked_credentials', return_value={}), \
                  patch.object(runner.connection, 'connect', return_value=Monitor()), \
+                 patch.object(runner.CoordinationLock, 'capture', return_value=MagicMock()), \
                  patch.object(runner.connection, 'ResourceGuard', side_effect=runner.connection.SafetyError('preflight_projected_budget_exceeds_70_percent')), \
                  patch.object(runner.connection, 'native_schema_dump') as dump:
                 self.assertEqual(runner._main_locked(args), 2)
@@ -292,7 +293,8 @@ class RunnerSafetyTests(unittest.TestCase):
             runner.exclusive_json(Path(str(original.report) + '.baseline.json'), baseline)
             runner.DispatchJournal.claim(original, baseline, 123)
             report = root / 'recovery.json'
-            with patch.object(runner.connection, 'linked_credentials', return_value={}), \
+            with patch.object(runner.CoordinationLock, 'capture', return_value=MagicMock()), \
+                 patch.object(runner.connection, 'linked_credentials', return_value={}), \
                  patch.object(runner, 'independent_readback', return_value={'full_native_baseline_restored': True}) as readback, \
                  patch.object(runner.connection, 'native_schema_dump') as native_dump, \
                  patch.object(runner, 'archive_process') as archive:
@@ -306,6 +308,46 @@ class RunnerSafetyTests(unittest.TestCase):
                 native_dump.assert_not_called()
             self.assertEqual(json.loads(report.read_text())['state'], 'PASS_READONLY_RECOVERY')
             self.assertFalse(json.loads(runner.JOURNAL.read_text())['new_dispatch_allowed'])
+
+    def test_canonical_coordination_lock_missing_or_foreign_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'COORDINATION_LOCK', Path(temp) / 'supabase.lock'):
+            with self.assertRaisesRegex(runner.Stop, 'missing_or_unreadable'):
+                runner.CoordinationLock.capture('local_test')
+            good = {'owner': 'codex', 'task': runner.COORDINATION_TASK, 'session': 'local_test'}
+            for field, value in (('owner', 'claude'), ('task', 'OTHER_TASK'), ('session', 'local_foreign')):
+                fields = dict(good, **{field: value})
+                content = ''.join(f'{key}={value}\n' for key, value in fields.items())
+                runner.COORDINATION_LOCK.write_text(content)
+                with self.assertRaisesRegex(runner.Stop, 'foreign_owner_task_or_session'):
+                    runner.CoordinationLock.capture('local_test')
+                self.assertEqual(runner.COORDINATION_LOCK.read_text(), content)
+
+    def test_canonical_coordination_lock_pins_inode_and_content(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, 'COORDINATION_LOCK', Path(temp) / 'supabase.lock'):
+            content = f'owner=codex\ntask={runner.COORDINATION_TASK}\nsession=local_test\npurpose=synthetic\n'
+            runner.COORDINATION_LOCK.write_text(content)
+            guard = runner.CoordinationLock.capture('local_test')
+            guard.check()
+            replacement = Path(temp) / 'replacement'
+            replacement.write_text(content)
+            replacement.replace(runner.COORDINATION_LOCK)
+            with self.assertRaisesRegex(runner.Stop, 'inode_or_content_changed'):
+                guard.check()
+            guard = runner.CoordinationLock.capture('local_test')
+            runner.COORDINATION_LOCK.write_text(content + 'expires=changed\n')
+            with self.assertRaisesRegex(runner.Stop, 'inode_or_content_changed'):
+                guard.check()
+
+    def test_full_rehearsal_requires_actual_session_before_credentials(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(runner.os.environ, {}, clear=True):
+            root = Path(temp)
+            report = root / 'report.json'
+            with patch.object(runner.connection, 'linked_credentials') as credentials:
+                self.assertEqual(runner._main_locked(['--project-ref', runner.TARGET,
+                    '--cli-workdir', str(root), '--ca', str(root / 'ca'),
+                    '--report', str(report), '--run-rollback-rehearsal']), 2)
+                credentials.assert_not_called()
+            self.assertEqual(json.loads(report.read_text())['reason'], 'actual_coordination_session_required')
 
     def test_existing_report_refuses_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:

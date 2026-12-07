@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import stat
 import threading
 import uuid
 import time
@@ -61,16 +62,67 @@ def fsync_directory(path):
 
 MUTEX = Path('/Users/fs/CodexWorkspace/Coordination/locks/owncopy-populated-restore-' + TARGET + '.lock')
 JOURNAL = MUTEX.with_suffix('.receipt.json')
+COORDINATION_LOCK = MUTEX.parent / ('supabase-' + TARGET + '.lock')
+COORDINATION_TASK = 'GORBOVA-COPY-FINAL-DELTA-GUARD'
+
+
+class CoordinationLock:
+    """Observe an existing root-owned canonical lock; never claim or remove it."""
+    def __init__(self, session, pinned):
+        self.session, self.pinned = session, pinned
+    @staticmethod
+    def _read(session):
+        if not isinstance(session, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,160}', session):
+            raise Stop('actual_coordination_session_required')
+        try:
+            fd = os.open(COORDINATION_LOCK, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+            try:
+                before = os.fstat(fd)
+                if not stat.S_ISREG(before.st_mode) or before.st_size > 4096:
+                    raise Stop('canonical_coordination_lock_shape_invalid')
+                content = os.read(fd, 4097)
+                after = os.fstat(fd)
+                named = os.stat(COORDINATION_LOCK, follow_symlinks=False)
+            finally:
+                os.close(fd)
+        except OSError:
+            raise Stop('canonical_coordination_lock_missing_or_unreadable') from None
+        def version(value):
+            return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+        if len(content) > 4096 or version(before) != version(after) or version(after) != version(named):
+            raise Stop('canonical_coordination_lock_changed_during_read')
+        try:
+            fields = {}
+            for line in content.decode('utf-8').splitlines():
+                key, value = line.split('=', 1)
+                if key in fields:
+                    raise ValueError()
+                fields[key] = value
+        except (UnicodeError, ValueError):
+            raise Stop('canonical_coordination_lock_metadata_invalid') from None
+        if fields.get('owner') != 'codex' or fields.get('task') != COORDINATION_TASK or fields.get('session') != session:
+            raise Stop('canonical_coordination_lock_foreign_owner_task_or_session')
+        return version(after), hashlib.sha256(content).hexdigest()
+    @classmethod
+    def capture(cls, session):
+        return cls(session, cls._read(session))
+    def check(self, *ignored):
+        if self._read(self.session) != self.pinned:
+            raise Stop('canonical_coordination_lock_inode_or_content_changed')
+    def metadata(self):
+        return {'canonical_resource': 'supabase-' + TARGET,
+                'metadata_sha256': self.pinned[1], 'owner_task_session_verified': True}
 
 
 class DispatchJournal:
     def __init__(self, path, value):
         self.path, self.value = Path(path), value
     @classmethod
-    def claim(cls, args, baseline, pid):
+    def claim(cls, args, baseline, pid, coordination_metadata=None):
         value = {'target': TARGET, 'archive_sha256': args.expected_sha,
                  'attempt_id': str(uuid.uuid4()), 'state': 'DISPATCHED_BEFORE_BEGIN',
                  'backend_pid': pid, 'baseline_sha256': digest(baseline),
+                 'coordination_lock': coordination_metadata,
                  'report_file': str(args.report.resolve()),
                  'baseline_file': str(Path(str(args.report) + '.baseline.json').resolve()),
                  'started_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
@@ -485,8 +537,9 @@ def stream_restore(db, lines, inventory, allowed, pulse):
 
 class Watchdog:
     """Checks independently even while the owning backend blocks in COPY/DDL."""
-    def __init__(self, guard, db, closure_check):
+    def __init__(self, guard, db, closure_check, before_check=lambda: None):
         self.guard, self.db, self.closure_check = guard, db, closure_check
+        self.before_check = before_check
         self.done = threading.Event()
         self.request = threading.Event()
         self.checked = threading.Event()
@@ -517,6 +570,7 @@ class Watchdog:
             if self.done.is_set():
                 return
             try:
+                self.before_check()
                 self.guard.check()
                 self.closure_check()
                 self.last_checked = time.monotonic()
@@ -660,8 +714,11 @@ def apply_sequences(db, metadata, native_sequences, reviewed_app_sequences):
 
 
 def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
-                    monitor, manifest, catalog_verifier, phase=lambda *args, **kwargs: None):
+                    monitor, manifest, catalog_verifier, phase=lambda *args, **kwargs: None, coordination=None):
     """Only called after all external review and resource gates have passed."""
+    if coordination is None:
+        raise Stop('canonical_coordination_lock_required_for_mutation')
+    coordination.check()
     begin(db)
     backend_state = fetch(db, 'SELECT backend_start,xact_start FROM pg_catalog.pg_stat_activity WHERE pid=pg_backend_pid()')[0]
     phase('BEGIN_CONFIRMED', backend_start=str(backend_state[0]), transaction_start=str(backend_state[1]))
@@ -696,6 +753,7 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
     contract = capture_catalog_contract(db, plan)
     phase('LOCKS_AND_TYPED_BASELINE_CAPTURED')
     def monitor_closure():
+        coordination.check()
         # Monitor uses its own short read-only transaction and never the owner.
         try:
             begin(monitor, readonly=True)
@@ -703,7 +761,8 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
                 raise Stop('live_closure_changed_during_restore')
         finally:
             bounded_call(monitor.rollback, 10, 'UNCERTAIN_monitor_rollback_client_deadline')
-    with Watchdog(guard, db, monitor_closure) as watchdog:
+    coordination.check()
+    with Watchdog(guard, db, monitor_closure, coordination.check) as watchdog:
         db = CheckedDB(db, watchdog.pulse)
         with db.cursor() as cur:
             for operation in plan.pre_data:
@@ -735,8 +794,11 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
     guard.check()
 
 
-def independent_readback(fields, args, baseline, ledger, original_pid):
+def independent_readback(fields, args, baseline, ledger, original_pid, coordination):
+    coordination.check()
     with managed_connection(connection.connect(fields, args.ca, 'copy-restore-independent-readback')) as db:
+        raw_db = db
+        db = CheckedDB(db, coordination.check)
         identity(db)
         # Same pooled server PID may now be idle; only its transaction matters.
         if fetch(db, 'SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=%s AND xact_start IS NOT NULL', (original_pid,)):
@@ -754,7 +816,8 @@ def independent_readback(fields, args, baseline, ledger, original_pid):
             else:
                 verify.verify_ledger_baseline(db, ledger)
         finally:
-            bounded_call(db.rollback, 10, 'UNCERTAIN_readonly_rollback_client_deadline')
+            bounded_call(raw_db.rollback, 10, 'UNCERTAIN_readonly_rollback_client_deadline')
+    coordination.check()
     if digest(configuration()) != baseline['configuration_sha256']:
         raise Stop('UNCERTAIN_native_configuration_changed')
     return {'original_transaction_ended': True, 'full_native_baseline_restored': True,
@@ -801,7 +864,8 @@ def rollback_trial(db, mutate, readback, timings=None, phase=lambda *args, **kwa
         raise failed
 
 
-def recover_journal(args, report):
+def recover_journal(args, report, coordination):
+    coordination.check()
     value = json.loads(JOURNAL.read_text())
     if (value.get('target') != TARGET or value.get('new_dispatch_allowed') is not False or
         value.get('rehearsal_authorization_consumed') is not True or
@@ -813,7 +877,8 @@ def recover_journal(args, report):
     fields = connection.linked_credentials(args.cli_workdir)
     with timed_phase(report['timings'], 'independent_readback_seconds'):
         result = bounded_call(lambda: independent_readback(fields, args, baseline, None,
-            value['backend_pid']), 180, 'UNCERTAIN_independent_readback_client_deadline')
+            value['backend_pid'], coordination), 180, 'UNCERTAIN_independent_readback_client_deadline')
+    coordination.check()
     journal = DispatchJournal(JOURNAL, value)
     journal.phase('RECOVERY_READBACK_PASS', recovery_readback_passed=True)
     report.update(state='PASS_READONLY_RECOVERY', restore_started=False, readback=result,
@@ -829,6 +894,7 @@ def _main_locked(argv=None):
         parser.add_argument('--' + name, type=Path, required=name in ('cli-workdir', 'ca', 'report'))
     parser.add_argument('--expected-sha')
     parser.add_argument('--recover-journal', action='store_true')
+    parser.add_argument('--coordination-session', default=os.environ.get('AGENT_SESSION'))
     parser.add_argument('--review-manifest', type=Path)
     parser.add_argument('--run-rollback-rehearsal', action='store_true')
     args = parser.parse_args(argv)
@@ -840,10 +906,14 @@ def _main_locked(argv=None):
               'commit_mode_available': False, 'auth_sequence_restored': False,
               'started_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'timings': {}}
     try:
+        coordination = None
+        if args.run_rollback_rehearsal or args.recover_journal:
+            coordination = CoordinationLock.capture(args.coordination_session)
+            report['coordination_lock'] = coordination.metadata()
         if args.recover_journal:
             if args.run_rollback_rehearsal:
                 raise Stop('readonly_recovery_cannot_dispatch_rehearsal')
-            return recover_journal(args, report)
+            return recover_journal(args, report, coordination)
         require_unconsumed_dispatch()
         if any(getattr(args, name) is None for name in ('archive', 'inventory', 'pg_restore', 'pg_dump', 'budget')):
             raise Stop('preflight_archive_inventory_tools_budget_required')
@@ -888,12 +958,14 @@ def _main_locked(argv=None):
                     report.update(state='PASS_PREFLIGHT_ONLY', reason='explicit_rehearsal_flag_absent')
                     exclusive_json(args.report, report)
                     return 0
-                journal = DispatchJournal.claim(args, baseline, pid)
+                coordination.check()
+                journal = DispatchJournal.claim(args, baseline, pid, coordination.metadata())
                 report['restore_started'] = True
                 def readback():
-                    report['readback'] = independent_readback(fields, args, baseline, ledger, pid)
+                    report['readback'] = independent_readback(fields, args, baseline, ledger, pid, coordination)
                 rollback_trial(db, lambda: perform_restore(db, args, inventory, allowed, plan,
-                    baseline, guard, monitor, manifest, checker, journal.phase), readback, report['timings'], journal.phase)
+                    baseline, guard, monitor, manifest, checker, journal.phase, coordination), readback, report['timings'], journal.phase)
+                coordination.check()
                 journal.phase('PASS_ROLLBACK_REHEARSAL')
                 report.update(state='PASS_ROLLBACK_REHEARSAL', reason='rollback_and_independent_readback_passed')
                 exclusive_json(args.report, report)
