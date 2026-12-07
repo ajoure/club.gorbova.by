@@ -41,4 +41,7 @@ jobs:
         env:
           COPY_RESTORE_LOCAL_PG_TEST: '1'
           PGPASSWORD: local-fixture-only
-        run: python -m unittest discover -s scripts -p 'test_copy_restore_catalog_postgres.py' -v
+          FIXTURE_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: |
+          fixture_address=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$FIXTURE_SERVICE_ID")
+          COPY_RESTORE_LOCAL_PG_SERVER_ADDRESS="$fixture_address" python -m unittest discover -s scripts -p 'test_copy_restore_catalog_postgres.py' -v

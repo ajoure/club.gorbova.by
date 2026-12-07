@@ -11,7 +11,9 @@ import urllib.request
 
 import psycopg
 
-TARGET = 'ypwsuumurrtkxatoyqhk'
+# Reuse the repository-approved single copy target pin; production config and
+# the legacy-ref verifier remain unchanged.
+from deploy_copy_functions import TARGET
 APP_SCHEMAS = ('public', 'private', 'referral_private', 'drizzle')
 
 

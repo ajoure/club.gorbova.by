@@ -5,6 +5,7 @@ and PGPASSWORD. Host/db/user are pinned; no DSN/PGHOST/remote fallback is accept
 The fixture, optional test role, and every delta live in one rolled-back Tx.
 """
 import os
+import ipaddress
 import unittest
 from copy_restore_plan import compile_plan
 from copy_restore_catalog import capture_catalog_contract, verify_catalog, CatalogBlocked
@@ -65,7 +66,14 @@ class LocalPostgresCatalogTest(unittest.TestCase):
             with db.cursor() as cur:
                 cur.execute('SELECT current_user,current_database(),pg_catalog.host(pg_catalog.inet_server_addr()),current_setting(\'server_version_num\')::integer')
                 user, database, address, version = cur.fetchone()
-                self.assertEqual((user, database, address), ('postgres', 'postgres', '127.0.0.1'))
+                expected_address = os.environ.get('COPY_RESTORE_LOCAL_PG_SERVER_ADDRESS', '127.0.0.1')
+                if expected_address != '127.0.0.1':
+                    # GitHub's published localhost port forwards to the exact
+                    # service container. CI obtains this address using docker
+                    # inspect of job.services.postgres.id, never a remote DSN.
+                    self.assertEqual(os.environ.get('GITHUB_ACTIONS'), 'true')
+                    self.assertTrue(ipaddress.ip_address(expected_address).is_private)
+                self.assertEqual((user, database, address), ('postgres', 'postgres', expected_address))
                 self.assertTrue(170000 <= version < 180000, 'PostgreSQL 17 required')
                 cur.execute("SET LOCAL search_path = ''")
                 # Refuse collisions; never drop/overwrite any pre-existing object.
