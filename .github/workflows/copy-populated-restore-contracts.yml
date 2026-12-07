@@ -1,0 +1,44 @@
+name: Copy populated restore contracts
+on:
+  pull_request:
+    paths:
+      - 'scripts/copy_archive_*.py'
+      - 'scripts/copy_restore_*.py'
+      - 'scripts/copy_restore_scratch_proof.sql'
+      - 'scripts/copy_populated_restore.py'
+      - 'scripts/test_copy_archive_*.py'
+      - 'scripts/test_copy_restore_*.py'
+      - 'scripts/test_copy_populated_restore.py'
+      - '.github/workflows/copy-populated-restore-contracts.yml'
+permissions:
+  contents: read
+jobs:
+  offline-contracts:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-fixture-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]==3.3.9' 'pglast==8.8'
+      - run: python -m unittest discover -s scripts -p 'test_copy_*restore*.py' -v
+      - run: python -m unittest discover -s scripts -p 'test_copy_archive_*.py' -v
+      - run: git diff --check
+      - name: PostgreSQL transactional sequence and FK proof
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+        run: psql -v ON_ERROR_STOP=1 -d postgres -f scripts/copy_restore_scratch_proof.sql
+      - name: PostgreSQL typed catalog delta contracts
+        env:
+          COPY_RESTORE_LOCAL_PG_TEST: '1'
+          PGPASSWORD: local-fixture-only
+        run: python -m unittest discover -s scripts -p 'test_copy_restore_catalog_postgres.py' -v
