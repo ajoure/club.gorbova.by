@@ -57,7 +57,7 @@ def restore(run):
  """
  m=json.loads((run/'window.json').read_text());deadline=m['deadline'];state=run/'timer.json'
  save(state,{'state':'armed','pid':os.getpid(),'deadline':deadline},exclusive=True)
- remaining=max(0,min(900,deadline-45-time.time()));wake=time.monotonic()+remaining
+ remaining=max(0,min(900,deadline-time.time()));wake=time.monotonic()+remaining
  while time.monotonic()<wake:time.sleep(min(1,wake-time.monotonic()))
  # Begin provider restoration early enough for bounded network requests.
  # The copy itself rejects real updates at the absolute deadline even on failure.
