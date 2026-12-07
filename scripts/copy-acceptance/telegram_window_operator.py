@@ -4,7 +4,9 @@ Secrets only via keychain-vault env. Public receipts contain no payload/URLs/tok
 """
 import argparse, datetime, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
-TARGET='ypwsuumurrtkxatoyqhk'; BOT=5460222138; NAME='copy-telegram-test-webhook'
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from deploy_copy_functions import TARGET
+BOT=5460222138; NAME='copy-telegram-test-webhook'
 URL=f'https://{TARGET}.supabase.co/functions/v1/{NAME}'
 ROOT=Path(__file__).resolve().parents[2]
 SECRET='COPY_TELEGRAM_TEST_WEBHOOK_SECRET'; NONCE='COPY_TELEGRAM_TEST_START_NONCE'
@@ -63,7 +65,8 @@ def restore(run):
  try:
   info=tg('getWebhookInfo')
   if info.get('url')==backup['url']:
-   save(state,{'state':'PASS_already_restored','deadline':deadline,'checked_at':time.time()})
+   same=info.get('max_connections')==backup['max_connections'] and set(info.get('allowed_updates',[]))==set(backup['allowed_updates'])
+   save(state,{'state':'PASS_already_restored' if same else 'STOP_settings_changed','deadline':deadline,'checked_at':time.time()})
   elif info.get('url')!=URL:
    save(state,{'state':'STOP_foreign_webhook','deadline':deadline,'host':urllib.parse.urlsplit(info.get('url','')).hostname,'pending':info.get('pending_update_count')})
   else:
