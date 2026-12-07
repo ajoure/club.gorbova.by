@@ -19,6 +19,7 @@ def request(url,headers=None,data=None):
 
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--sha',required=True);p.add_argument('--run-dir',required=True,type=Path);p.add_argument('--phase',required=True,choices=['plan','secrets','deploy','probe','webhook']);p.add_argument('--previous-webhook-backup',type=Path);a=p.parse_args()
+ if a.phase=='webhook':raise SystemExit('Historical unbounded webhook phase disabled; use telegram_window_operator.py under q3a8557 plus separate launch command')
  git=lambda *x:subprocess.check_output(['git',*x],cwd=ROOT,text=True).strip()
  assert git('rev-parse','HEAD')==a.sha and not git('status','--porcelain'),'clean reviewed exact SHA required'
  a.run_dir.mkdir(parents=True,exist_ok=True);manifest=a.run_dir/'manifest.json'
