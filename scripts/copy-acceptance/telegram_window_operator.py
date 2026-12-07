@@ -56,7 +56,7 @@ def restore(run):
  A failed/uncertain POST is reconciled with GET, never retried blindly.
  """
  m=json.loads((run/'window.json').read_text());deadline=m['deadline'];state=run/'timer.json'
- save(state,{'state':'armed','pid':os.getpid(),'deadline':deadline})
+ save(state,{'state':'armed','pid':os.getpid(),'deadline':deadline},exclusive=True)
  remaining=max(0,min(900,deadline-45-time.time()));wake=time.monotonic()+remaining
  while time.monotonic()<wake:time.sleep(min(1,wake-time.monotonic()))
  # Begin provider restoration early enough for bounded network requests.
@@ -79,18 +79,25 @@ def restore(run):
    save(state,{'state':'PASS' if ok else 'UNCERTAIN','deadline':deadline,'checked_at':time.time(),'host':urllib.parse.urlsplit(info.get('url','')).hostname,'pending':info.get('pending_update_count')})
  except Exception as e:
   save(state,{'state':'UNCERTAIN','deadline':deadline,'error_type':type(e).__name__})
- # Export only to local protected file. Never print customer payloads.
- try:
-  rows=sql("SELECT update_id,kind,chat_id,received_at,payload FROM copy_preview.telegram_window_updates WHERE window_id='"+m['nonce']+"' ORDER BY update_id")
-  save(run/'PRIVATE_updates.json',rows)
-  save(run/'export.json',{'state':'PASS','count':len(rows),'file':'PRIVATE_updates.json','mode':'0600'})
- except Exception:save(run/'export.json',{'state':'FAIL_requires_readback'})
- # Fail closed even if timer fires with main worker gone. No bot token installed.
+ # Close ingress before exporting; the absolute SQL deadline also prevents
+ # a stale isolate from accepting new writes after the temporary window.
  try:
   mgmt('/functions/'+NAME,'PATCH',{'verify_jwt':True})
   mgmt('/secrets','DELETE',sorted(NAMES))
   save(run/'closure.json',{'state':'PASS' if metadata()[NAME]['verify_jwt'] is True and not NAMES.intersection(x['name'] for x in mgmt('/secrets')) else 'FAIL'})
  except Exception:save(run/'closure.json',{'state':'UNCERTAIN_requires_readback'})
+ # Drain bounded in-flight callbacks before the full private export. This also
+ # excludes a partial export caused by Management response truncation.
+ wake=time.monotonic()+max(0,min(70,deadline+10-time.time()))
+ while time.monotonic()<wake:time.sleep(min(1,wake-time.monotonic()))
+ try:
+  where=" WHERE window_id='"+m['nonce']+"'"
+  rows=sql("SELECT update_id,kind,chat_id,received_at,payload FROM copy_preview.telegram_window_updates"+where+" ORDER BY update_id")
+  counts=sql("SELECT count(*) AS n FROM copy_preview.telegram_window_updates"+where)
+  assert counts[0]['n']==len(rows),'private export incomplete; reconcile database'
+  save(run/'PRIVATE_updates.json',rows)
+  save(run/'export.json',{'state':'PASS','count':len(rows),'file':'PRIVATE_updates.json','mode':'0600','count_readback':True})
+ except Exception:save(run/'export.json',{'state':'FAIL_requires_readback'})
 
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--phase',required=True,choices=['prepare','deploy','arm','send','status','restore-worker']);p.add_argument('--run-dir',required=True,type=Path);p.add_argument('--sha',required=True);p.add_argument('--project-ref',required=True,choices=[TARGET]);p.add_argument('--confirmed-sergey-chat-file',type=Path);p.add_argument('--launch-command-received',action='store_true');a=p.parse_args();run=a.run_dir
@@ -159,7 +166,7 @@ def main():
   assert tg('getWebhookInfo')['url']==backup['url'],'webhook changed since backup'
   r=intent(run,'bind',{'deadline':deadline});tg('setWebhook',{'url':URL,'secret_token':secret(),'allowed_updates':backup['allowed_updates'],'max_connections':1,'drop_pending_updates':False})
   info=tg('getWebhookInfo');assert info['url']==URL and info['max_connections']==1
-  save(r,{'state':'PASS','deadline':deadline,'pending':info.get('pending_update_count')});print(json.dumps({'state':'WINDOW_ACTIVE','deadline':deadline}));return
+  save(r,{'state':'PASS','deadline':deadline,'pending':info.get('pending_update_count')});save(run/'window.json',{'state':'WINDOW_ACTIVE','start':start,'deadline':deadline,'nonce':m['nonce'],'sha':a.sha});print(json.dumps({'state':'WINDOW_ACTIVE','deadline':deadline}));return
  if a.phase=='send':
   assert a.confirmed_sergey_chat_file and a.confirmed_sergey_chat_file.stat().st_mode&0o777==0o600,'protected independent Sergey confirmation required'
   confirmation=json.loads(a.confirmed_sergey_chat_file.read_text());chat_id=confirmation['chat_id']

@@ -24,7 +24,7 @@ class TimerTests(unittest.TestCase):
    if path=='/functions':return [{'slug':w.NAME,'verify_jwt':True}]
    if path=='/secrets' and method=='GET':return []
    return None
-  with patch.object(w,'tg',telegram),patch.object(w,'mgmt',management),patch.object(w,'sql',return_value=[{'payload':{'message':{'text':'private fixture'}}}]):w.restore(run)
+  with patch.object(w,'tg',telegram),patch.object(w,'mgmt',management),patch.object(w,'sql',side_effect=[[{'payload':{'message':{'text':'private fixture'}}}],[{'n':1}]]):w.restore(run)
   self.assertEqual(json.loads((run/'closure.json').read_text())['state'],'PASS')
   self.assertEqual((run/'PRIVATE_updates.json').stat().st_mode&0o777,0o600)
   self.assertEqual(json.loads((run/'export.json').read_text())['count'],1)
