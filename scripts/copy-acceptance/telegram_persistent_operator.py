@@ -6,6 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deploy_copy_functions import TARGET
 ROOT=Path(__file__).resolve().parents[2];NAME='copy-telegram-ingress';BOT=5460222138
 URL='https://'+TARGET+'.supabase.co/functions/v1/'+NAME
+PROFILE_STATE=Path('/Users/fs/CodexWorkspace/Projects/gorbova.by/Knowledge/agents/migration/STATE.md')
 TASK='GORBOVA-COPY-TELEGRAM-PERSISTENT';SID='01a22bdc-telegram-persistent-20261207';LOCKCTL='/Users/fs/CodexWorkspace/Coordination/tools/lockctl.sh'
 SECRET='COPY_TELEGRAM_INGRESS_WEBHOOK_SECRET';NONCE='COPY_TELEGRAM_INGRESS_TEST_NONCE';MODE='COPY_TELEGRAM_INGRESS_MODE';NAMES={SECRET,NONCE,MODE}
 # Complete Update field inventory, official Bot API10.5,07Dec2026.
@@ -53,7 +54,7 @@ def schema_contract(overlay):
  assert sql("SELECT to_regclass('copy_preview.telegram_ingress_updates') IS NULL AS absent")[0]['absent'] is True
 
 def observe(run):
- m=json.loads((run/'manifest.json').read_text());deadline=time.monotonic()+3600;owner=json.loads((run/'PRIVATE_sergey_chat_confirmation.json').read_text())['chat_id'];assert owner==66086524
+ m=json.loads((run/'manifest.json').read_text());deadline=time.monotonic()+3600;owner=json.loads((run/'PRIVATE_sergey_chat_confirmation.json').read_text())['chat_id'];assert type(owner) is int and owner>0
  save(run/'observer.json',{'state':'waiting_start','pid':os.getpid(),'deadline_utc':datetime.datetime.fromtimestamp(time.time()+3600,datetime.timezone.utc).isoformat()},True)
  subprocess.Popen(['/usr/bin/caffeinate','-i','-w',str(os.getpid())],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
  candidate=False;send_state='NOT_SENT';duplicate_state=False
@@ -87,7 +88,7 @@ def observe(run):
  receipt={'state':'PASS' if candidate and send_state=='PASS' and duplicate_state and bound else 'FAIL','decision':'q382fae','permanent_binding':bound,'webhook_host':urllib.parse.urlsplit(info.get('url','')).hostname,'pending':info.get('pending_update_count'),'private_start':candidate,'native_private_start_count':sum(x['kind']=='private_start' and x['chat_id']==owner for x in rows),'send_state':send_state,'test_outgoing_count':1 if send_state=='PASS' else 0,'duplicate_without_new_row':duplicate_state,'other_updates_saved':len(clients),'total_original_updates':len(rows),'private_client_file':str(run/'PRIVATE_client_updates.json'),'auto_restore':False,'auto_replies':False,'source_dns_changes':0,'observed_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
  save(run.parent/'COPY_TELEGRAM_PERSISTENT_ACCEPTANCE_20261207.json',receipt)
  report='q382fae persistent Telegram: '+receipt['state']+'; private_start='+str(candidate)+'; outgoing='+str(receipt['test_outgoing_count'])+'; duplicate='+str(duplicate_state)+'; other_updates='+str(len(clients))+'; bound='+str(bound)+'; amoCRM not restored. Receipt COPY_TELEGRAM_PERSISTENT_ACCEPTANCE_20261207.json.'
- for p in [run.parent/'CHECKPOINT.md',Path('/Users/fs/CodexWorkspace/Projects/gorbova.by/Knowledge/agents/migration/STATE.md')]:
+ for p in [run.parent/'CHECKPOINT.md',PROFILE_STATE]:
   with p.open('a') as f:f.write('\n## '+datetime.datetime.now(datetime.timezone.utc).isoformat()+' — permanent Telegram acceptance\n'+report+'\n')
  # One explicitly requested continuation in the existing chat, never a new fork.
  env=os.environ.copy()

@@ -4,8 +4,15 @@ from pathlib import Path
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('persistent',Path(__file__).with_name('telegram_persistent_operator.py'));w=importlib.util.module_from_spec(spec);spec.loader.exec_module(w)
 class Contracts(unittest.TestCase):
- def test_no_hidden_timer_or_auto_reply_provider_methods(self):
-  source=Path(w.__file__).read_text();self.assertNotIn("tg('deleteWebhook'",source);self.assertEqual(source.count("tg('setWebhook'"),1);self.assertEqual(source.count("tg('sendMessage'"),1)
+ def test_timeout_keeps_permanent_webhook_and_never_sends_or_restores(self):
+  with tempfile.TemporaryDirectory() as t:
+   root=Path(t);run=root/'run';run.mkdir();w.save(run/'manifest.json',{'nonce':'a'*32,'sha':'fixture'});w.save(run/'PRIVATE_sergey_chat_confirmation.json',{'chat_id':12345})
+   calls=[]
+   def provider(method,data=None):calls.append(method);return {'url':w.URL,'pending_update_count':0}
+   with patch.object(w.time,'monotonic',side_effect=[0,3601]),patch.object(w,'sql',return_value=[]),patch.object(w,'tg',provider),patch.object(w,'PROFILE_STATE',root/'STATE.md'),patch.object(w.subprocess,'Popen'),patch.object(w.subprocess,'run') as command:
+    command.return_value.returncode=0;command.return_value.stdout='fixture'
+    w.observe(run)
+   self.assertEqual(calls,['getWebhookInfo']);receipt=json.loads((root/'COPY_TELEGRAM_PERSISTENT_ACCEPTANCE_20261207.json').read_text());self.assertTrue(receipt['permanent_binding']);self.assertFalse(receipt['auto_restore']);self.assertEqual(receipt['test_outgoing_count'],0)
  def test_dispatch_intent_is_one_shot(self):
   with tempfile.TemporaryDirectory() as t:
    r=Path(t);w.intent(r,'send',{'decision':'q382fae'})
