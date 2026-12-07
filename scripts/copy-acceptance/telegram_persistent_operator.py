@@ -54,19 +54,21 @@ def schema_contract(overlay):
  assert sql("SELECT to_regclass('copy_preview.telegram_ingress_updates') IS NULL AS absent")[0]['absent'] is True
 
 def observe(run):
- m=json.loads((run/'manifest.json').read_text());deadline=time.monotonic()+3600;owner=json.loads((run/'PRIVATE_sergey_chat_confirmation.json').read_text())['chat_id'];assert type(owner) is int and owner>0
- save(run/'observer.json',{'state':'waiting_start','pid':os.getpid(),'deadline_utc':datetime.datetime.fromtimestamp(time.time()+3600,datetime.timezone.utc).isoformat()},True)
+ m=json.loads((run/'manifest.json').read_text());deadline_wall=time.time()+3600;deadline=time.monotonic()+3600;owner=json.loads((run/'PRIVATE_sergey_chat_confirmation.json').read_text())['chat_id'];assert type(owner) is int and owner>0
+ save(run/'observer.json',{'state':'waiting_start','pid':os.getpid(),'deadline_utc':datetime.datetime.fromtimestamp(deadline_wall,datetime.timezone.utc).isoformat()},True)
  subprocess.Popen(['/usr/bin/caffeinate','-i','-w',str(os.getpid())],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
  candidate=False;send_state='NOT_SENT';duplicate_state=False
- while time.monotonic()<deadline:
+ while time.monotonic()<deadline and time.time()<deadline_wall:
   try:
    rows=sql("SELECT count(*) AS n FROM copy_preview.telegram_ingress_updates WHERE binding_nonce='"+m['nonce']+"' AND kind='private_start' AND chat_id="+str(owner))
    if rows[0]['n']:
     candidate=True
+    if time.monotonic()>=deadline or time.time()>=deadline_wall:break
     if locked('telegram-bot-'+str(BOT),'acquire')!=0:send_state='STOP_foreign_bot_lock';break
     try:
      mutex('telegram-bot-'+str(BOT));assert tg('getWebhookInfo')['url']==URL
      # No second outgoing attempt, even if dispatch/response becomes uncertain.
+     assert time.monotonic()<deadline and time.time()<deadline_wall,'test deadline passed'
      p=intent(run,'send',{'decision':'q382fae'})
      result=tg('sendMessage',{'chat_id':owner,'text':'Тест копии gorbova.by: Telegram-связь подтверждена. Это единственное тестовое сообщение.','disable_notification':True})
      assert result['chat']['id']==owner;save(run/'PRIVATE_send_result.json',result,True);save(p,{'state':'PASS','outgoing_count':1});send_state='PASS'
