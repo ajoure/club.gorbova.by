@@ -215,11 +215,13 @@ Deno.serve(async (req) => {
       tariffId: offer.tariff_id, offerId: body.offer_id,
       amountMinor: Math.round(Number(composableQuote.total) * 100),
       currency: composableQuote.currency, installmentCount: 1, allowAdminInvoice: true,
+      // Staff-issued invoice: any administrator-chosen amount (Sergey 09.12.2026).
+      adminAmountOverride: true,
     });
     if (zg27Quote.applicable && !zg27Quote.invoiceAccess) {
       return json({ error: "zg27_invoice_full_payment_required" }, 403);
     }
-    if (zg27Quote.applicable && (composableQuote.items.length !== 1 || requestedAdjustment !== 0)) {
+    if (zg27Quote.applicable && composableQuote.items.length !== 1) {
       return json({ error: "zg27_invoice_composition_unsupported" }, 403);
     }
   } catch (error) {
