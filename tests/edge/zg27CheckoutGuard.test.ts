@@ -42,3 +42,24 @@ await test('invoice offers require explicit trusted admin opt-in', async () => {
  const quote=await assertZg27Checkout({...f.request,allowAdminInvoice:true});
  assert.equal(quote.applicable,true); assert.equal(quote.invoiceAccess?.service_period_to,'2027-04-30');
 });
+
+await test('admin amount override: any amount for staff, public path unchanged', async () => {
+ const f=fixture();
+ f.state.eligibility={eligible:false,category:'not_eligible',policy_version:'zg27-v1'};
+ const q=await assertZg27Checkout({...f.request,amountMinor:6500,adminAmountOverride:true});
+ assert.equal(q.applicable,true); assert.equal(q.totalMinor,6500); assert.equal(f.state.rpcCalls,0);
+ assert.deepEqual(q.amounts,[21.67,21.67,21.66]);
+ await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor:6500}),e=>e.code==='zg27_not_eligible');
+ f.state.eligibility={eligible:true,category:'repeat',policy_version:'zg27-v1'};
+ await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor:6500}),e=>e.code==='zg27_checkout_amount_mismatch');
+ for (const amountMinor of [undefined,NaN,50]) await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor,adminAmountOverride:true}),e=>e.code==='zg27_checkout_amount_mismatch');
+ await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor:6500,adminAmountOverride:true,now:new Date('2027-05-01T00:00:00Z')}),e=>e.code==='zg27_sale_closed');
+ f.state.offer.is_active=false;
+ await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor:6500,adminAmountOverride:true}),e=>e.code==='zg27_offer_invalid');
+});
+await test('admin amount override for invoice still needs the admin invoice opt-in', async () => {
+ const f=fixture(); Object.assign(f.state.offer,{offer_type:'invoice',payment_method:'bank_transfer',installment_count:1});
+ await assert.rejects(()=>assertZg27Checkout({...f.request,amountMinor:6500,adminAmountOverride:true}),e=>e.code==='zg27_invoice_unavailable');
+ const q=await assertZg27Checkout({...f.request,amountMinor:6500,adminAmountOverride:true,allowAdminInvoice:true});
+ assert.equal(q.applicable,true); assert.equal(q.totalMinor,6500); assert.equal(q.invoiceAccess?.service_period_to,'2027-04-30');
+});

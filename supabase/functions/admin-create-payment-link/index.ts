@@ -89,6 +89,7 @@ Deno.serve(async (req) => {
       origin,
       actor_user_id: user.id,
       actor_type: 'admin',
+      admin_amount_override: true,
       responsible_user_id: responsibleUserId,
       replacement_of_subscription_v2_id,
       meta_extra: {

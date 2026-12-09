@@ -56,6 +56,13 @@ export async function assertZg27Checkout(input: {
   allowAdminInvoice?: boolean;
   /** Trusted self-service invoice callers only (the recipient is the authenticated buyer). */
   allowSelfInvoice?: boolean;
+  /**
+   * Trusted staff callers only (admin payment link / admin invoice after
+   * server-side permission checks): the administrator sets any amount, as for
+   * other products. Public and self-service paths never pass this flag and
+   * keep the canonical price/eligibility gate. (Sergey 09.12.2026)
+   */
+  adminAmountOverride?: boolean;
 }): Promise<Zg27CheckoutQuote> {
   const { db } = input;
   const knownTariff = [ZG27_TIERS.first.tariffId, ZG27_TIERS.repeat.tariffId].includes(input.tariffId as any);
@@ -74,6 +81,7 @@ export async function assertZg27Checkout(input: {
   if (tariff.is_active !== true || tariff.products_v2?.id !== tariff.product_id
     || tariff.products_v2?.is_active !== true || tariff.products_v2?.status !== 'active') throw new Zg27CheckoutError('zg27_offer_inactive');
   if (!input.userId) throw new Zg27CheckoutError('zg27_login_required', 401);
+  if (input.adminAmountOverride === true) return adminOverrideQuote(input, offer);
   const { data: eligibility, error } = await db.rpc('zg27_purchase_eligibility_v1', {
     p_user_id: input.userId, p_product_id: ZG27_PRODUCT_ID,
   });
@@ -111,4 +119,44 @@ export async function assertZg27Checkout(input: {
     ...(isInvoice ? { invoiceAccess: zg27InvoiceDocumentPeriod({ policy_version: 'zg27-v1',
       access_end_exclusive: check.accessEndExclusive, service_period_from: null,
       service_period_to: new Date(Date.parse(check.accessEndExclusive) + 3 * 3600000 - 1).toISOString().slice(0, 10) }) } : {}) };
+}
+
+/**
+ * Staff-issued ZG27 sale with an administrator-chosen amount. The offer must
+ * still be an active ZG27 offer; the participation tier follows the offer's
+ * tariff. Price, eligibility and page checks are intentionally skipped.
+ */
+function adminOverrideQuote(input: {
+  tariffId: string | null | undefined; amountMinor?: number; currency?: string;
+  installmentCount?: number; now?: Date; allowAdminInvoice?: boolean;
+}, offer: { tariff_id: string; is_active: boolean; offer_type?: string; payment_method?: string; installment_count?: number | null }): Zg27CheckoutQuote {
+  const tier = offer.tariff_id === ZG27_TIERS.first.tariffId ? 'first'
+    : offer.tariff_id === ZG27_TIERS.repeat.tariffId ? 'repeat' : null;
+  if (!tier || offer.is_active !== true || (input.tariffId != null && input.tariffId !== offer.tariff_id)) {
+    throw new Zg27CheckoutError('zg27_offer_invalid');
+  }
+  const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime()) || now.getTime() >= Date.parse(ZG27_ACCESS_END_EXCLUSIVE)) throw new Zg27CheckoutError('zg27_sale_closed');
+  if ((input.currency ?? 'BYN') !== 'BYN') throw new Zg27CheckoutError('zg27_price_mismatch');
+  const totalMinor = input.amountMinor;
+  if (totalMinor === undefined || !Number.isSafeInteger(totalMinor) || totalMinor < 100) {
+    throw new Zg27CheckoutError('zg27_checkout_amount_mismatch');
+  }
+  const isInvoice = offer.offer_type === 'invoice';
+  if (isInvoice && input.allowAdminInvoice !== true) throw new Zg27CheckoutError('zg27_invoice_unavailable', 409);
+  if (isInvoice && (offer.payment_method !== 'bank_transfer' || offer.installment_count !== 1)) {
+    throw new Zg27CheckoutError('zg27_invoice_full_payment_required');
+  }
+  const isInstallment = offer.payment_method === 'internal_installment';
+  const count = isInstallment ? Number(offer.installment_count) : 1;
+  if (!isInvoice && !isInstallment && offer.payment_method !== 'full_payment') throw new Zg27CheckoutError('zg27_payment_method_unsupported');
+  if (!Number.isInteger(count) || count < 1 || count > 3) throw new Zg27CheckoutError('zg27_installment_count_invalid');
+  if (input.installmentCount !== undefined && input.installmentCount !== count) throw new Zg27CheckoutError('zg27_installment_count_mismatch');
+  const regular = Math.round(totalMinor / count);
+  const amounts = Array.from({ length: count }, (_, i) => (i === count - 1 ? totalMinor - regular * (count - 1) : regular) / 100);
+  const lastDay = new Date(Date.parse(ZG27_ACCESS_END_EXCLUSIVE) + 3 * 3600000 - 1).toISOString().slice(0, 10);
+  return { applicable: true, category: tier, totalMinor, amounts, accessEndExclusive: ZG27_ACCESS_END_EXCLUSIVE,
+    pageSlug: ZG27_TIERS[tier].page, policyVersion: 'zg27-v1',
+    ...(isInvoice ? { invoiceAccess: zg27InvoiceDocumentPeriod({ policy_version: 'zg27-v1',
+      access_end_exclusive: ZG27_ACCESS_END_EXCLUSIVE, service_period_from: null, service_period_to: lastDay }) } : {}) };
 }

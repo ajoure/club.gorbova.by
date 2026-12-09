@@ -55,6 +55,8 @@ export interface CreateCheckoutParams {
   origin?: string;
   actor_user_id?: string;
   actor_type?: 'admin' | 'system';
+  /** Set only by admin-create-payment-link after requirePaymentsEdit: any ZG27 amount (Sergey 09.12.2026). */
+  admin_amount_override?: boolean;
   /** Fixed sales manager inherited by every order created by this checkout. */
   responsible_user_id?: string | null;
   /** ID подписки, которую заменяем. Сервер проверит, что она реально отменена, прежде чем создать новую. */
@@ -147,7 +149,8 @@ export async function createPaymentCheckout(params: CreateCheckoutParams): Promi
     zg27Quote = await assertZg27Checkout({ db: supabase, userId: user_id, productId: product_id,
       tariffId: tariff_id, offerId: offer_id,
       amountMinor: requestedAmount,
-      currency: params.currency ?? 'BYN' });
+      currency: params.currency ?? 'BYN',
+      adminAmountOverride: params.admin_amount_override === true && actor_type === 'admin' });
     if (zg27Quote.applicable) {
       if (Number(params.customer_credit_requested_minor ?? 0) !== 0 || Number(params.partner_bonus_requested_minor ?? 0) !== 0)
         return { success: false, error: 'zg27_fixed_price_required' };

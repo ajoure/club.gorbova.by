@@ -36,7 +36,8 @@ function fixture(category: 'first' | 'repeat' = 'repeat') {
       : table === 'products_v2' ? { id: state.productId, currency: 'BYN' }
       : table === 'ai_generated_documents' ? { document_number: 'SYNTHETIC-DOC' } : null;
     const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: data(), error: null }),
-      insert: async (row: any) => { writes.push({ table, row }); return { error: null }; } };
+      insert: async (row: any) => { writes.push({ table, row }); return { error: null }; },
+      update: (row: any) => { writes.push({ table, update: row }); const u: any = { eq: () => u, then: (r: any) => r({ error: null }) }; return u; } };
     return q;
   } };
   const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('canonical-document-send')
@@ -51,6 +52,7 @@ function fixture(category: 'first' | 'repeat' = 'repeat') {
     '../_shared/resolve-composable-checkout.ts': { resolveComposableCheckout: async () => ({ total: state.total,
       subtotal: state.total, adjustment_amount: 0, currency: 'BYN', items: state.addon ? [item(), { ...item(), role: 'addon' }] : [item()] }), ComposableCheckoutError: class extends Error {} },
     '../_shared/composable-checkout.ts': { allocateComposablePayableTotal: (q: any, total: number) => ({ ...q, total, adjustment_amount: state.adjustment }) },
+    '../_shared/materialize-composable-order-group.ts': { materializeComposableOrderGroup: async () => 'synthetic-group' },
     '../_shared/purchase-composition-title.ts': { buildPurchaseCompositionTitle: () => 'ZG27' },
   }, { fetch });
   const request = () => new Request('https://synthetic.invalid', { method: 'POST', headers: { Authorization: 'Bearer synthetic' },
@@ -60,7 +62,7 @@ function fixture(category: 'first' | 'repeat' = 'repeat') {
 }
 
 describe('ZG27 administrator invoice gate before effects', () => {
-  it.each(['wrong-category', 'outsider', 'stale-price', 'wrong-total', 'installments', 'pay-now-bank', 'full-method-invoice', 'null-count', 'adjustment', 'addons'])('denies %s without claims, writes, PDF or sends', async kind => {
+  it.each(['installments', 'pay-now-bank', 'full-method-invoice', 'null-count', 'addons'])('denies %s without claims, writes, PDF or sends', async kind => {
     const f = fixture();
     if (kind === 'wrong-category') f.state.category = 'first';
     if (kind === 'outsider') { f.state.category = 'not_eligible'; f.state.eligible = false; }
@@ -75,6 +77,18 @@ describe('ZG27 administrator invoice gate before effects', () => {
     const response = await f.run();
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(f.writes).toEqual([]); expect(f.fetch).not.toHaveBeenCalled();
+  });
+  it.each(['wrong-category', 'outsider', 'stale-price', 'wrong-total', 'adjustment'])('admin may set any amount (%s) without the public price/eligibility gate', async kind => {
+    const f = fixture();
+    if (kind === 'wrong-category') f.state.category = 'first';
+    if (kind === 'outsider') { f.state.category = 'not_eligible'; f.state.eligible = false; }
+    if (kind === 'stale-price') f.offer.amount = 900;
+    if (kind === 'wrong-total') f.state.total = 900;
+    if (kind === 'adjustment') f.state.adjustment = -825;
+    const response = await f.run();
+    expect(response.status).toBe(200);
+    expect(f.db.rpc.mock.calls.some(([name]) => name === 'zg27_purchase_eligibility_v1')).toBe(false);
+    expect(f.state.order.meta.zg27_invoice_access?.service_period_to).toBe('2027-04-30');
   });
   for (const category of ['first', 'repeat'] as const) it(`issues the exact ${category} full price and freezes access cap, no training start`, async () => {
     const f = fixture(category); const response = await f.run();
