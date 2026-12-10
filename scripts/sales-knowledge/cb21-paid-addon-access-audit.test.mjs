@@ -36,7 +36,13 @@ async function fixture() {
     CREATE TABLE orders_v2(user_id uuid, product_id uuid, status text, is_deleted boolean);
     CREATE TABLE entitlements(user_id uuid, product_id uuid, status text, expires_at timestamptz);
     CREATE TABLE scheduled_product_access(product_id uuid, status text, opens_at timestamptz);
+    -- Test-local clock: the production audit SQL and its release date stay intact.
+    CREATE SCHEMA audit_test_clock;
+    CREATE FUNCTION audit_test_clock.now() RETURNS timestamptz
+      LANGUAGE sql STABLE AS $$SELECT current_setting('audit_test.now')::timestamptz$$;
+    SET search_path = audit_test_clock, public, pg_catalog;
   `);
+  await db.query("SELECT set_config('audit_test.now', $1, false)", ['2026-12-01T00:00:00Z']);
   const alumniParents = (await Promise.all(alumniSources.map(async source => (
     await db.query("SELECT md5('cb21-full-sync-v2:' || $1)::uuid AS id", [source])
   )))).map(result => result.rows[0].id);
@@ -85,6 +91,26 @@ async function fixture() {
 async function runAudit(db) {
   return (await db.query(auditSql)).rows[0].cb21_paid_addon_audit;
 }
+
+test('paid add-on audit checks the release boundary with a fixture clock', async () => {
+  const {db, paidUser, products} = await fixture();
+  try {
+    await db.query("INSERT INTO entitlements VALUES($1,$2,'active',NULL)", [paidUser, products[0]]);
+    for (const [at, expected] of [
+      ['2026-12-09T20:59:59.999Z', 1],
+      ['2026-12-09T21:00:00.000Z', 0],
+      ['2026-12-09T21:00:00.001Z', 0],
+    ]) {
+      await db.query("SELECT set_config('audit_test.now', $1, false)", [at]);
+      const audit = await runAudit(db);
+      assert.equal(audit.fulfilment.active_addon_entitlements, 1);
+      assert.equal(audit.fulfilment.active_entitlements_before_release, expected);
+    }
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM entitlements')).rows[0].n, 1);
+  } finally {
+    await db.close();
+  }
+});
 
 test('read-only paid add-on audit accepts only the configured paid catalogue', async () => {
   const {db, parents, products, paidModules, courseProduct, courseTariffs, paidUser} = await fixture();
