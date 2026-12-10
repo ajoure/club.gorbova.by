@@ -28,8 +28,11 @@ WITH CHECK (
 
 -- Protect this bucket against unrelated broad permissive policies too.
 -- For every other bucket the predicate is true and existing access is unchanged.
+-- The helper is executable by authenticated, not anon. Do not put its policy TO
+-- public/anon or grant anon EXECUTE: PostgreSQL checks referenced function ACLs
+-- even when an old-bucket row would take CASE's ELSE branch.
 CREATE POLICY broadcast_email_images_admin_write_guard
-ON storage.objects AS RESTRICTIVE FOR ALL TO public
+ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated
 USING (
   CASE WHEN bucket_id = 'broadcast-email-images' THEN
     (public.has_role_v2((SELECT auth.uid()), 'admin')
@@ -43,6 +46,12 @@ WITH CHECK (
     AND name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|gif|webp)$'
   ELSE true END
 );
+
+-- Anonymous clients must not upload here even under a broad permissive policy.
+-- This predicate deliberately has no role helper or other restricted function.
+CREATE POLICY broadcast_email_images_anon_insert_guard
+ON storage.objects AS RESTRICTIVE FOR INSERT TO anon
+WITH CHECK (bucket_id <> 'broadcast-email-images');
 
 -- Stable email URLs require immutable objects even if an unrelated permissive
 -- policy grants ALL/UPDATE/DELETE/SELECT to authenticated or anon elsewhere.
