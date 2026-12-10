@@ -333,6 +333,39 @@ class RunnerSafetyTests(unittest.TestCase):
             self.assertFalse(result['restore_started'])
             self.assertEqual(result['reason'], 'preflight_projected_budget_exceeds_70_percent')
 
+    def test_exact_standalone_sequences_map_without_adding_ownership(self):
+        keys=set(runner.STANDALONE_SEQUENCE_COLUMNS)
+        with patch.object(runner,'fetch',side_effect=[[],[(1,)],[(1,)]]) as fetch:
+            self.assertEqual(runner.sequence_owners(None,keys),runner.STANDALONE_SEQUENCE_COLUMNS)
+            self.assertTrue(all('SELECT' in str(call.args[1]) for call in fetch.call_args_list))
+        for rows in ([],[(0,)]):
+            with patch.object(runner,'fetch',side_effect=[[],rows]):
+                with self.assertRaisesRegex(runner.Stop,'standalone_sequence_role'):
+                    runner.sequence_owners(None,{next(iter(keys))})
+        with patch.object(runner,'fetch',return_value=[]):
+            with self.assertRaisesRegex(runner.Stop,'missing_reviewed_sequence_owner'):
+                runner.sequence_owners(None,{'public.unknown_standalone'})
+
+    def test_standalone_text_public_id_maximum_is_numeric_and_rejects_bad_format(self):
+        key='public.document_package_field_public_id_seq';owner=runner.STANDALONE_SEQUENCE_COLUMNS[key]
+        with patch.object(runner,'fetch',return_value=[(0,123)]) as fetch:
+            self.assertEqual(runner.sequence_column_maximum(None,key,owner),123)
+            self.assertIn('substring',fetch.call_args.args[1].as_string())
+            self.assertEqual(fetch.call_args.args[2],('^pf-[0-9]{6}$',)*2)
+        with patch.object(runner,'fetch',return_value=[(1,123)]):
+            with self.assertRaisesRegex(runner.Stop,'public_id_format'):
+                runner.sequence_column_maximum(None,key,owner)
+
+    def test_numeric_public_id_collision_blocks_all_sequence_updates(self):
+        keys=list(runner.STANDALONE_SEQUENCE_COLUMNS)+['public.numeric_a','public.numeric_b']
+        metadata={key:(7,False) for key in keys};metadata['auth.refresh_tokens_id_seq']=(10,True)
+        owners={key:('public','synthetic','id') for key in metadata}
+        db=MagicMock()
+        with patch.object(runner,'sequence_owners',return_value=owners),patch.object(runner,'sequence_column_maximum',return_value=7):
+            with self.assertRaisesRegex(runner.Stop,'would_collide'):
+                runner.apply_sequences(db,metadata,{'auth.refresh_tokens_id_seq':[1,False]},keys)
+        db.cursor.assert_not_called()
+
     def test_APP_restart_precedes_every_setval_and_Auth_is_preserved(self):
         keys = [f'public.seq_{i}' for i in range(4)]
         auth_key = 'auth.refresh_tokens_id_seq'
@@ -646,6 +679,21 @@ class LocalPostgresColumnCoverageTest(unittest.TestCase):
             result = runner.guard_column_coverage(db, good, [key])
             self.assertEqual(result, {'relations': 1, 'all_nongenerated_columns_explicit': True,
                                       'generated_columns_excluded': 1})
+            with db.cursor() as cur:
+                for seq,owner in runner.STANDALONE_SEQUENCE_COLUMNS.items():
+                    for relation in (seq,owner[0]+'.'+owner[1]):
+                        cur.execute('SELECT pg_catalog.to_regclass(%s)',(relation,))
+                        self.assertIsNone(cur.fetchone()[0],'owned local fixture collision')
+                    cur.execute('CREATE SEQUENCE '+seq)
+                    cur.execute('CREATE TABLE '+owner[0]+'.'+owner[1]+' (public_id text NOT NULL)')
+                    prefix='pf-' if 'field' in seq else 'ln-'
+                    cur.execute('INSERT INTO '+owner[0]+'.'+owner[1]+' VALUES(%s)',(prefix+'000123',))
+            mapped=runner.sequence_owners(db,set(runner.STANDALONE_SEQUENCE_COLUMNS))
+            self.assertEqual(mapped,runner.STANDALONE_SEQUENCE_COLUMNS)
+            for seq,owner in mapped.items():
+                self.assertEqual(runner.sequence_column_maximum(db,seq,owner),123)
+                runner.guard_explicit_sequence_columns(db,{'tables':{
+                    owner[0]+'.'+owner[1]:{'columns':['public_id']}}},{seq})
             for columns in (['id'], ['id', 'label', 'extra'], ['id', 'label', 'computed']):
                 with self.subTest(columns=columns):
                     with self.assertRaisesRegex(runner.Stop, 'all_native_nongenerated_columns'):

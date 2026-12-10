@@ -194,8 +194,12 @@ def recovered_predata_source(args):
     # is recognised: its explicit/full binding proof strictly precedes TRUNCATE.
     manifest = json.loads(args.review_manifest.read_text())
     launch = json.loads(Path(manifest['prior_launch_file']).read_text())
+    previous_code = launch.get('code_sha')
+    known_predata = (previous_code == 'ed1d1ebfa547c6ff21bc4966c43f9c53643d9250' or
+        previous_code == '6f92f28f4cee729dc9fdf121a0cd34880c3e5173' and
+        value.get('data_load_dispatched') is False)
     if (launch.get('report_sha256') != hashlib.sha256(previous_path.read_bytes()).hexdigest() or
-            launch.get('code_sha') != 'ed1d1ebfa547c6ff21bc4966c43f9c53643d9250' or
+            not known_predata or
             manifest.get('continued_attempt_id') != value['attempt_id'] or
             manifest.get('prior_recovery_sha256') != value['recovery_report_sha256'] or
             manifest.get('recovered_predata_reviewed') is not True):
@@ -809,6 +813,18 @@ def trigger_guards(db, relations):
         raise Stop('always_or_replica_trigger_in_restore_scope')
 
 
+STANDALONE_SEQUENCE_COLUMNS = {
+    'public.document_package_field_public_id_seq':
+        ('public', 'document_package_field_catalog', 'public_id'),
+    'public.document_package_role_public_id_seq':
+        ('public', 'document_package_role_catalog', 'public_id'),
+}
+STANDALONE_SEQUENCE_PATTERNS = {
+    'public.document_package_field_public_id_seq': '^pf-[0-9]{6}$',
+    'public.document_package_role_public_id_seq': '^ln-[0-9]{6}$',
+}
+
+
 def sequence_owners(db, keys):
     rows = fetch(db, """SELECT sn.nspname||'.'||seq.relname,
       tn.nspname,tab.relname,a.attname
@@ -825,7 +841,25 @@ def sequence_owners(db, keys):
     for key, schema, table, column in rows:
         if key in result:
             raise Stop('ambiguous_sequence_owner')
+        if key in STANDALONE_SEQUENCE_COLUMNS:
+            raise Stop('reviewed_standalone_sequence_has_unexpected_ownership_dependency')
         result[key] = (schema, table, column)
+    for key in set(keys) - set(result):
+        if key not in STANDALONE_SEQUENCE_COLUMNS:
+            raise Stop('missing_reviewed_sequence_owner')
+        # These two generators are trigger-based standalone sequences, not
+        # SERIAL/IDENTITY OWNED BY dependencies. Do not invent that dependency
+        # or grant permissions. Pin their actual role ownership and exact use.
+        found = fetch(db, """SELECT 1 FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+          WHERE (n.nspname||'.'||c.relname)=%s AND c.relkind='S'
+          AND pg_catalog.pg_get_userbyid(c.relowner)=current_user
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+            WHERE d.classid='pg_catalog.pg_class'::regclass AND d.objid=c.oid
+            AND d.refclassid='pg_catalog.pg_class'::regclass AND d.deptype IN ('a','i'))""", (key,))
+        if found != [(1,)]:
+            raise Stop('reviewed_standalone_sequence_role_or_dependency_mismatch')
+        result[key] = STANDALONE_SEQUENCE_COLUMNS[key]
     if set(result) != set(keys):
         raise Stop('missing_reviewed_sequence_owner')
     return result
@@ -836,6 +870,22 @@ def guard_explicit_sequence_columns(db, inventory, keys):
         schema, table, column = owner
         if column not in inventory['tables'].get(schema + '.' + table, {}).get('columns', []):
             raise Stop('sequence_default_must_not_be_called_during_COPY')
+
+
+def sequence_column_maximum(db, key, owner):
+    schema, table, column = owner
+    if key in STANDALONE_SEQUENCE_COLUMNS:
+        invalid, maximum = fetch(db, sql.SQL("""SELECT
+          count(*) FILTER(WHERE {column} IS NULL OR {column} !~ %s),
+          max(CASE WHEN {column} ~ %s THEN substring({column} FROM 4)::bigint END)
+          FROM {table}""").format(column=sql.Identifier(column),
+            table=sql.Identifier(schema, table)), (STANDALONE_SEQUENCE_PATTERNS[key],)*2)[0]
+        if invalid:
+            raise Stop('standalone_sequence_public_id_format_not_reviewed')
+    else:
+        maximum = fetch(db, sql.SQL('SELECT max({}) FROM {}').format(
+            sql.Identifier(column), sql.Identifier(schema, table)))[0][0]
+    return maximum
 
 
 def apply_sequences(db, metadata, native_sequences, reviewed_app_sequences):
@@ -853,8 +903,7 @@ def apply_sequences(db, metadata, native_sequences, reviewed_app_sequences):
         raise Stop('native_Auth_sequence_missing')
     for key, owner in sequence_owners(db, set(app) | set(auth)).items():
         schema, table, column = owner
-        maximum = fetch(db, sql.SQL('SELECT max({}) FROM {}').format(
-            sql.Identifier(column), sql.Identifier(schema, table)))[0][0]
+        maximum = sequence_column_maximum(db, key, owner)
         value, called = metadata[key]
         if maximum is not None and (maximum > value or (maximum == value and not called)):
             raise Stop('source_sequence_metadata_would_collide_with_restored_rows')

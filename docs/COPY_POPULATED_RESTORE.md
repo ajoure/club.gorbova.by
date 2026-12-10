@@ -161,3 +161,19 @@ copy ref/actor: временный secret не переиспользуется 
 также пишет durable `data_load_dispatched=true` ДО TRUNCATE; такой run продолжать
 этим способом нельзя даже после успешного rollback. Frozen SQL verifier,
 единственный Target mutex и запрет новых dispatch остаются.
+
+Две sequence public_id каталога документов — standalone, без `OWNED BY`:
+`document_package_field_public_id_seq` → `document_package_field_catalog.public_id`
+и `document_package_role_public_id_seq` → `document_package_role_catalog.public_id`.
+Это точный allowlist, не общий fallback для неизвестных sequence. Проверяется
+существование, role owner=current_user и отсутствие неожиданной dependency;
+структура/права Native не меняются. Обе public_id-колонки должны быть явно в COPY,
+обычные назначающие триггеры подавлены replica mode. Максимум разбирается как
+числовая часть строго pf-/ln-XXXXXX; неверный формат или коллизия останавливают
+все RESTART/setval. Четыре APP sequence по-прежнему используют только
+transactional RESTART→setval; Auth/дополнительные Native sequence сохраняются.
+Проверка включает реальные synthetic standalone sequence PostgreSQL17.
+
+Для сохранённого runner6f92 также распознаётся pre-data recovery, только если его
+durable data_load_dispatched строго false и отсутствуют full data proof. История
+и тот же attempt_id сохраняются; UNKNOWN и любой достигнутый data gate закрыты.
