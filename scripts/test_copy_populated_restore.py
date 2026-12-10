@@ -15,6 +15,41 @@ from pglast import parse_sql
 import copy_populated_restore as runner
 
 
+class ConfigurationCollectionContracts(unittest.TestCase):
+    def test_collection_order_does_not_change_fingerprint(self):
+        for path, key in [('/functions', 'slug'), ('/secrets', 'name')]:
+            rows = [{key: 'b', 'version': 2}, {key: 'a', 'version': 1}]
+            self.assertEqual(runner.digest(runner.configuration_value(path, rows)),
+                             runner.digest(runner.configuration_value(path, rows[::-1])))
+            self.assertEqual(rows[0][key], 'b')  # No mutation of the API response.
+
+    def test_every_field_remains_part_of_fingerprint(self):
+        for path, key in [('/functions', 'slug'), ('/secrets', 'name')]:
+            before = [{key: 'a', 'verify_jwt': True, 'nested': {'version': 1}}]
+            for changed in [[{key: 'a', 'verify_jwt': False, 'nested': {'version': 1}}],
+                            [{key: 'a', 'verify_jwt': True, 'nested': {'version': 2}}],
+                            [], [{key: 'b', 'verify_jwt': True, 'nested': {'version': 1}}]]:
+                self.assertNotEqual(runner.digest(runner.configuration_value(path, before)),
+                                    runner.digest(runner.configuration_value(path, changed)))
+
+    def test_ambiguous_or_malformed_collections_fail_closed(self):
+        for value in [None, {}, [None], [{}], [{'slug': ''}], [{'slug': 1}],
+                      [{'slug': 'a'}, {'slug': 'a', 'version': 2}]]:
+            with self.assertRaises(runner.Stop):
+                runner.configuration_value('/functions', value)
+
+    def test_auth_order_is_preserved(self):
+        value = {'ordered_setting': ['b', 'a']}
+        self.assertIs(runner.configuration_value('/config/auth', value), value)
+
+    def test_configuration_uses_canonical_collections(self):
+        def response(path):
+            return [{'slug': 'b'}, {'slug': 'a'}] if path == '/functions' else []
+        with patch.object(runner.connection, 'management_get', side_effect=response):
+            self.assertEqual(runner.configuration()['/functions'],
+                             runner.digest([{'slug': 'a'}, {'slug': 'b'}]))
+
+
 class LockPathContracts(unittest.TestCase):
     def test_persistent_flock_is_distinct_from_coordination_owner_file(self):
         self.assertEqual(runner.MUTEX.suffix, '.flock')

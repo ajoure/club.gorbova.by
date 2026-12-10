@@ -432,8 +432,25 @@ def row_snapshot_baseline(baseline):
             if key not in {'configuration_sha256', 'ledger_identity_row_digests'}}
 
 
+def configuration_value(path, value):
+    # These API collections have identities, but no ordering contract. Preserve
+    # every field and reject ambiguous identities; do not reorder Auth settings.
+    identity_key = {'/functions': 'slug', '/secrets': 'name'}.get(path)
+    if identity_key is None:
+        return value
+    if not isinstance(value, list) or any(
+            not isinstance(row, dict) or
+            not isinstance(row.get(identity_key), str) or not row[identity_key]
+            for row in value):
+        raise Stop('configuration_collection_identity_shape_invalid')
+    identities = [row[identity_key] for row in value]
+    if len(set(identities)) != len(identities):
+        raise Stop('configuration_collection_duplicate_identity')
+    return sorted(value, key=lambda row: row[identity_key])
+
+
 def configuration():
-    return {path: digest(connection.management_get(path)) for path in
+    return {path: digest(configuration_value(path, connection.management_get(path))) for path in
             ('/config/auth', '/config/auth/signing-keys', '/config/auth/signing-keys/legacy',
              '/functions', '/secrets', '/config/disk')}
 
