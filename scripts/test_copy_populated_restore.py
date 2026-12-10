@@ -104,6 +104,111 @@ def synthetic_bindings():
 
 
 class RunnerSafetyTests(unittest.TestCase):
+    def setUp(self):
+        # Offline tests must never inspect or overwrite a live operator journal.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        patcher = patch.object(runner, 'JOURNAL', Path(directory.name) / 'journal.json')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def recovered_fixture(self, root):
+        baseline = {'tables': {'synthetic': 'rowhash'}, 'configuration_sha256': 'cfg',
+                    'ledger_identity_row_digests': {'old': 'same'}}
+        previous_path = root / 'previous.json'
+        previous = {'state': 'STOP_ROLLBACK_REHEARSAL', 'restore_started': True,
+                    'binding_proofs': {'preflight_existing': {}}}
+        runner.exclusive_json(previous_path, previous)
+        runner.exclusive_json(Path(str(previous_path)+'.baseline.json'), baseline)
+        recovery_path = root / 'recovery.json'
+        recovery = {'state': 'PASS_READONLY_RECOVERY', 'target': runner.TARGET,
+            'restore_started': False, 'attempt_id': 'same-workflow', 'new_dispatch_allowed': False,
+            'readback': {k: True for k in ('original_transaction_ended',
+                'full_native_baseline_restored', 'ledger_preexisting_rows_preserved')}}
+        runner.exclusive_json(recovery_path, recovery)
+        launch_path = root / 'launch.json'
+        runner.exclusive_json(launch_path, {'code_sha': 'ed1d1ebfa547c6ff21bc4966c43f9c53643d9250',
+            'report_sha256': hashlib.sha256(previous_path.read_bytes()).hexdigest()})
+        journal = {'target': runner.TARGET, 'state': 'RECOVERY_READBACK_PASS',
+            'archive_sha256': 'a'*64, 'attempt_id': 'same-workflow',
+            'rehearsal_authorization_consumed': True, 'new_dispatch_allowed': False,
+            'recovery_readback_passed': True, 'report_file': str(previous_path),
+            'baseline_file': str(previous_path)+'.baseline.json', 'baseline_sha256': runner.digest(baseline),
+            'recovery_report_file': str(recovery_path),
+            'recovery_report_sha256': hashlib.sha256(recovery_path.read_bytes()).hexdigest()}
+        runner.JOURNAL.write_text(json.dumps(journal))
+        manifest = root / 'review.json'
+        runner.exclusive_json(manifest, {'prior_launch_file': str(launch_path),
+            'continued_attempt_id': 'same-workflow', 'recovered_predata_reviewed': True,
+            'prior_recovery_sha256': journal['recovery_report_sha256']})
+        return SimpleNamespace(expected_sha='a'*64, review_manifest=manifest,
+                               report=root/'continued.json'), journal, baseline
+
+    def test_recovered_predata_continues_same_identity_and_preserves_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            args, previous, baseline = self.recovered_fixture(Path(temp))
+            recovered = runner.recovered_predata_source(args)
+            runner.recovered_predata_baseline_gate(recovered, baseline)
+            journal = runner.DispatchJournal.claim(args, baseline, 456, {}, recovered)
+            self.assertEqual(journal.value['attempt_id'], previous['attempt_id'])
+            self.assertEqual(journal.value['run_number'], 2)
+            self.assertFalse(journal.value['new_dispatch_allowed'])
+            self.assertFalse(journal.value['data_load_dispatched'])
+            self.assertEqual(json.loads(Path(journal.value['prior_journal_file']).read_text()), previous)
+            with self.assertRaises(runner.Stop):runner.require_unconsumed_dispatch()
+            with self.assertRaises(runner.Stop):runner.recovered_predata_source(args)
+
+    def test_uncertain_success_or_any_data_dispatch_cannot_continue(self):
+        for change in ({'state':'UNCERTAIN'}, {'state':'PASS_ROLLBACK_REHEARSAL'},
+                       {'data_load_dispatched':True}, {'data_load_dispatched':'true'},
+                       {'recovery_readback_passed':False}, {'target':'foreign'}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temp:
+                args, journal, _ = self.recovered_fixture(Path(temp))
+                runner.JOURNAL.write_text(json.dumps(journal|change))
+                with self.assertRaises(runner.Stop):runner.recovered_predata_source(args)
+
+    def test_proof_of_reaching_data_gate_rejects_even_with_successful_recovery(self):
+        for key in ('explicit_COPY_full','before_copy','after_post_data'):
+            with tempfile.TemporaryDirectory() as temp:
+                args, journal, _ = self.recovered_fixture(Path(temp))
+                path=Path(journal['report_file']);d=json.loads(path.read_text())
+                d['binding_proofs'][key]={};path.write_text(json.dumps(d))
+                with self.assertRaisesRegex(runner.Stop,'data_stage_may_have_started'):
+                    runner.recovered_predata_source(args)
+
+    def test_modified_recovery_or_baseline_blocks_predata_continuation(self):
+        for target in ('recovery_report_file','baseline_file'):
+            with tempfile.TemporaryDirectory() as temp:
+                args,journal,_=self.recovered_fixture(Path(temp))
+                Path(journal[target]).write_text('{}')
+                with self.assertRaises(runner.Stop):runner.recovered_predata_source(args)
+
+    def test_changed_live_baseline_or_ledger_rejects_continuation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            args,_,baseline=self.recovered_fixture(Path(temp));old=runner.recovered_predata_source(args)
+            runner.recovered_predata_baseline_gate(old,baseline|{'ledger_identity_row_digests':{'old':'same','new':'genuine_append'}})
+            for change in ({'tables':{}},{'configuration_sha256':'changed'},
+                           {'ledger_identity_row_digests':{'old':'changed'}}):
+                with self.assertRaises(runner.Stop):runner.recovered_predata_baseline_gate(old,baseline|change)
+
+    def test_readback_failure_does_not_hide_primary_failure_or_leak_payload(self):
+        diagnostics={}
+        def fail():raise runner.Stop('resource_monitor_stale_two_seconds')
+        def readback():raise RuntimeError('private auth secret payload')
+        with self.assertRaises(RuntimeError):
+            runner.rollback_trial(FakeDB(),fail,readback,diagnostics=diagnostics)
+        self.assertEqual(diagnostics['primary_failure']['reason'],'resource_monitor_stale_two_seconds')
+        self.assertNotIn('private',json.dumps(diagnostics))
+
+    def test_independent_readback_obtains_new_official_context_before_connecting(self):
+        args=SimpleNamespace(cli_workdir=Path('synthetic-workdir'),ca=Path('synthetic-ca'))
+        with patch.object(runner.connection,'linked_credentials',return_value={'fresh':'context'}) as credentials, \
+             patch.object(runner.connection,'connect',side_effect=RuntimeError('synthetic-stop')) as connect:
+            with self.assertRaises(RuntimeError):
+                runner.independent_readback({'expired':'context'},args,{},None,123,MagicMock())
+            credentials.assert_called_once_with(args.cli_workdir)
+            self.assertEqual(connect.call_args.args[0],{'fresh':'context'})
+
     def test_early_failure_always_rolls_back_then_independent_readback(self):
         db = FakeDB()
         def fail():

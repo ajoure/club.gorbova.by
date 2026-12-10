@@ -164,6 +164,30 @@ class DiskTests(unittest.TestCase):
         query=cur.execute.call_args_list[-1].args[0]
         self.assertIn('pg_stat_database',query);self.assertIn('clock_timestamp()',query)
 
+    def test_slow_platform_HTTP_never_blocks_primary_runtime_monitor(self):
+        import threading,time
+        entered,release=threading.Event(),threading.Event()
+        def slow():
+            entered.set();release.wait(2);return self.physical(age=100)
+        with self.guard_patches(),patch('copy_restore_connection.disk_observation',side_effect=slow):
+            guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+            with guard.runtime():
+                self.assertTrue(entered.wait(1));start=time.monotonic()
+                guard.check();self.assertLess(time.monotonic()-start,.5)
+                release.set()
+            self.assertIsNone(guard._runtime_thread)
+
+    def test_secondary_runtime_error_is_sticky_after_observer_stops(self):
+        import time
+        with self.guard_patches(),patch('copy_restore_connection.disk_observation',side_effect=SafetyError('Management_read_failed_no_mutation')):
+            guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+            with guard.runtime():
+                for _ in range(100):
+                    if guard._platform_error:break
+                    time.sleep(.001)
+                with self.assertRaisesRegex(SafetyError,'secondary_platform_read_failed'):guard.check()
+            with self.assertRaisesRegex(SafetyError,'secondary_platform_read_failed'):guard.check()
+
 
 if __name__ == '__main__':
     unittest.main()

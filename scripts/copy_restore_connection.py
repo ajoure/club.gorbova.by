@@ -1,5 +1,6 @@
 """Own-copy session/TLS and read-only Management API; secrets stay in memory."""
 import datetime as dt
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import shlex
 import subprocess
 import time
+import threading
 import urllib.request
 
 import psycopg
@@ -178,6 +180,9 @@ class ResourceGuard:
         self.sql_samples = 0
         self.maximum_accounted_fraction = 0.0
         self.maximum_primary_age_seconds = 0.0
+        self._platform_lock = threading.Lock()
+        self._runtime_thread = None
+        self._platform_error = None
         self.initial = self._fresh_sql_sample()
         initial = wait_for_fresh_disk_sample()
         self.size = initial['size_bytes']
@@ -234,6 +239,16 @@ class ResourceGuard:
         # A stale secondary sample is labelled with its REAL age. It never
         # replaces the primary SQL timestamp or permits lower accounted usage.
         now = time.monotonic()
+        if self._platform_error:
+            raise SafetyError('secondary_platform_read_failed')
+        if self._runtime_thread is not None:
+            with self._platform_lock:
+                if self._platform_error:
+                    raise SafetyError('secondary_platform_read_failed')
+                value, fetched = self._physical, self._physical_fetched
+            age = value['age_seconds'] + max(0, now - fetched)
+            self.maximum_platform_age_seconds = max(self.maximum_platform_age_seconds, age)
+            return value
         if now >= self._physical_expires:
             self._physical = disk_observation()
             self._physical_fetched = now
@@ -242,6 +257,35 @@ class ResourceGuard:
         age = self._physical['age_seconds'] + max(0, now - self._physical_fetched)
         self.maximum_platform_age_seconds = max(self.maximum_platform_age_seconds, age)
         return self._physical
+
+    @contextlib.contextmanager
+    def runtime(self):
+        # A control-plane HTTP request can take up to 20s; it must never block
+        # the independent 2s SQL/closure watchdog. Errors remain fail-closed.
+        done = threading.Event()
+        def refresh():
+            while not done.is_set():
+                try:
+                    value = disk_observation()
+                    with self._platform_lock:
+                        self._physical = value
+                        self._physical_fetched = time.monotonic()
+                        self.platform_samples += 1
+                except BaseException:
+                    with self._platform_lock:
+                        self._platform_error = True
+                    return
+                done.wait(10)
+        self._runtime_thread = threading.Thread(target=refresh, daemon=True)
+        self._runtime_thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            self._runtime_thread.join(25)
+            if self._runtime_thread.is_alive():
+                raise SafetyError('secondary_platform_observer_not_stopped')
+            self._runtime_thread = None
 
     def check(self):
         physical = self._physical_sample()

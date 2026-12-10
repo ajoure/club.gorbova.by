@@ -131,3 +131,33 @@ bindings и column coverage. Все fixture изменения откатыва�
 только проверяет его inode/содержимое и никогда не снимает чужую блокировку.
 Дополнительный постоянный `.flock` sidecar сериализует сам runner; он не
 подменяет coordination lock и не удаляется между запусками.
+
+## Transport, watchdog и продолжение до первой загрузки
+
+Control-plane HTTP выполняется отдельным конечным observer только в runtime
+контексте runner. Он закрывается при выходе; его задержка не блокирует независимый
+двухсекундный SQL/closure watchdog. Ошибка observer остаётся sticky fail-closed,
+даже если поток уже завершён. Начальный физический anchor и SQL freshness30сек,
+70%, all-WAL/temp accounting и резерв не меняются.
+
+Для независимого readback получается новый штатный CLI login context того же
+copy ref/actor: временный secret не переиспользуется после длинного прогона.
+Если readback тоже падает, тип/безопасная причина первичной ошибки остаются в
+отчёте; данные/пароли/SQL payload не записываются.
+
+Обычный новый dispatch по-прежнему запрещён при любом canonical receipt.
+Узкий `--continue-recovered-predata` может продолжить тот же attempt_id только
+после полного `PASS_READONLY_RECOVERY`, привязанного хешем, с повторной проверкой
+исходного baseline/config/ledger и новым bound review. Поддерживается только
+известный предыдущий runner `ed1d1ebfa`: у него full COPY/binding proof строго
+предшествует TRUNCATE; отсутствие обоих proof в терминальном отчёте доказывает,
+что data-stage не начинался. Проверяется хеш связанного launch/report и точный
+старый code SHA. Старый journal сохраняется в immutable history, attempt_id и
+`new_dispatch_allowed=false` не сбрасываются. Это продолжение незавершённой
+подготовки, не повтор загрузки данных и не универсальный retry.
+
+При UNKNOWN/UNCERTAIN, неполной сверке, любом full-COPY proof, расхождении baseline,
+уже успешном прогоне или неизвестном code SHA продолжение закрыто. Новый runner
+также пишет durable `data_load_dispatched=true` ДО TRUNCATE; такой run продолжать
+этим способом нельзя даже после успешного rollback. Frozen SQL verifier,
+единственный Target mutex и запрет новых dispatch остаются.

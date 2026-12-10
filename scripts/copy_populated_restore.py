@@ -119,7 +119,7 @@ class DispatchJournal:
     def __init__(self, path, value):
         self.path, self.value = Path(path), value
     @classmethod
-    def claim(cls, args, baseline, pid, coordination_metadata=None):
+    def claim(cls, args, baseline, pid, coordination_metadata=None, recovered_predata=None):
         value = {'target': TARGET, 'archive_sha256': args.expected_sha,
                  'attempt_id': str(uuid.uuid4()), 'state': 'DISPATCHED_BEFORE_BEGIN',
                  'backend_pid': pid, 'baseline_sha256': digest(baseline),
@@ -128,7 +128,23 @@ class DispatchJournal:
                  'baseline_file': str(Path(str(args.report) + '.baseline.json').resolve()),
                  'started_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                  'rehearsal_authorization_consumed': True, 'new_dispatch_allowed': False}
-        exclusive_json(JOURNAL, value)
+        value['data_load_dispatched'] = False
+        if recovered_predata is None:
+            exclusive_json(JOURNAL, value)
+        else:
+            previous = recovered_predata['journal']
+            if digest(json.loads(JOURNAL.read_text())) != recovered_predata['journal_sha256']:
+                raise Stop('recovered_predata_journal_changed_before_claim')
+            number = previous.get('run_number', 1)
+            history = Path(previous['report_file'] + '.journal-history.json')
+            exclusive_json(history, previous)
+            value.update(attempt_id=previous['attempt_id'], run_number=number + 1,
+                prior_journal_file=str(history), prior_journal_sha256=digest(previous),
+                continuation_kind='verified_rollback_before_any_data_load')
+            temp = JOURNAL.with_name('.' + JOURNAL.name + '.' + str(uuid.uuid4()) + '.next')
+            exclusive_json(temp, value)
+            os.replace(temp, JOURNAL)
+            fsync_directory(JOURNAL.parent)
         return cls(JOURNAL, value)
     def phase(self, state, **safe_fields):
         value = dict(self.value, state=state, **safe_fields)
@@ -145,6 +161,58 @@ def require_unconsumed_dispatch():
         # no force/delete/retry CLI. Recovery is independently read-only using
         # this journal's same immutable baseline, never a new report dispatch.
         raise Stop('canonical_rehearsal_receipt_exists_readonly_recovery_only')
+
+
+def recovered_predata_source(args):
+    """Only continue the SAME workflow after an exact, proven pre-data rollback.
+
+    No uncertain outcome, completed run or dispatched TRUNCATE/COPY can enter
+    this path. The default new-dispatch prohibition remains unchanged.
+    """
+    value = json.loads(JOURNAL.read_text())
+    if (value.get('target') != TARGET or value.get('state') != 'RECOVERY_READBACK_PASS' or
+            value.get('recovery_readback_passed') is not True or
+            value.get('rehearsal_authorization_consumed') is not True or
+            value.get('new_dispatch_allowed') is not False or value.get('data_load_dispatched', False) is not False or
+            value.get('archive_sha256') != args.expected_sha):
+        raise Stop('predata_continuation_requires_verified_rollback_without_data_dispatch')
+    recovery_path = Path(value['recovery_report_file'])
+    if hashlib.sha256(recovery_path.read_bytes()).hexdigest() != value.get('recovery_report_sha256'):
+        raise Stop('predata_recovery_report_digest_mismatch')
+    recovery = json.loads(recovery_path.read_text())
+    if (recovery.get('state') != 'PASS_READONLY_RECOVERY' or recovery.get('restore_started') is not False or recovery.get('new_dispatch_allowed') is not False or recovery.get('target') != TARGET or recovery.get('attempt_id') != value['attempt_id'] or
+            any(recovery.get('readback', {}).get(key) is not True for key in
+                ('original_transaction_ended', 'full_native_baseline_restored', 'ledger_preexisting_rows_preserved'))):
+        raise Stop('predata_recovery_full_readback_required')
+    previous_path = Path(value['report_file'])
+    previous = json.loads(previous_path.read_text())
+    if (previous.get('state') != 'STOP_ROLLBACK_REHEARSAL' or previous.get('restore_started') is not True or
+            any(key in previous.get('binding_proofs', {}) for key in
+                ('explicit_COPY_full', 'before_copy', 'after_post_data'))):
+        raise Stop('predata_only_continuation_data_stage_may_have_started')
+    # Before the durable data marker existed, only this reviewed runner version
+    # is recognised: its explicit/full binding proof strictly precedes TRUNCATE.
+    manifest = json.loads(args.review_manifest.read_text())
+    launch = json.loads(Path(manifest['prior_launch_file']).read_text())
+    if (launch.get('report_sha256') != hashlib.sha256(previous_path.read_bytes()).hexdigest() or
+            launch.get('code_sha') != 'ed1d1ebfa547c6ff21bc4966c43f9c53643d9250' or
+            manifest.get('continued_attempt_id') != value['attempt_id'] or
+            manifest.get('prior_recovery_sha256') != value['recovery_report_sha256'] or
+            manifest.get('recovered_predata_reviewed') is not True):
+        raise Stop('predata_continuation_exact_previous_code_and_review_required')
+    baseline = json.loads(Path(value['baseline_file']).read_text())
+    if digest(baseline) != value['baseline_sha256']:
+        raise Stop('predata_previous_baseline_digest_mismatch')
+    return dict(journal=value, baseline=baseline, journal_sha256=digest(value))
+
+
+def recovered_predata_baseline_gate(previous, baseline):
+    old = previous['baseline']
+    if (row_snapshot_baseline(old) != row_snapshot_baseline(baseline) or
+            old['configuration_sha256'] != baseline['configuration_sha256'] or
+            any(baseline['ledger_identity_row_digests'].get(key) != value
+                for key, value in old['ledger_identity_row_digests'].items())):
+        raise Stop('predata_continuation_original_baseline_no_longer_current')
 
 
 @contextlib.contextmanager
@@ -862,7 +930,7 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
         finally:
             bounded_call(monitor.rollback, 10, 'UNCERTAIN_monitor_rollback_client_deadline')
     coordination.check()
-    with Watchdog(guard, db, monitor_closure, coordination.check) as watchdog:
+    with guard.runtime(), Watchdog(guard, db, monitor_closure, coordination.check) as watchdog:
         db = CheckedDB(db, watchdog.pulse)
         with db.cursor() as cur:
             for operation in plan.pre_data:
@@ -872,7 +940,7 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
                 set(manifest['app_sequence_allowlist']) | {'auth.refresh_tokens_id_seq'})
             proofs['explicit_COPY_full'] = guard_column_coverage(db, inventory, allowed)
             binding_proof(db, pairs, binding_manifest, proofs, timings, 'before_copy', 'full_444_APP_Auth_plus_QA')
-            phase('PRE_DATA_APPLIED_BEFORE_TRUNCATE')
+            phase('PRE_DATA_APPLIED_BEFORE_TRUNCATE', data_load_dispatched=True)
             cur.execute(sql.SQL('TRUNCATE TABLE {}').format(sql.SQL(',').join(
                 sql.Identifier(*k.split('.')) for k in sorted(set(allowed) | {'copy_preview.qa_users'}))))
         with archive_process(args) as stream:
@@ -899,6 +967,9 @@ def perform_restore(db, args, inventory, allowed, plan, baseline, guard,
 
 def independent_readback(fields, args, baseline, ledger, original_pid, coordination):
     coordination.check()
+    # CLI login contexts are temporary. A new readback connection must obtain a
+    # new official context, never reuse a password retained across a long trial.
+    fields = connection.linked_credentials(args.cli_workdir)
     with managed_connection(connection.connect(fields, args.ca, 'copy-restore-independent-readback')) as db:
         raw_db = db
         db = CheckedDB(db, coordination.check)
@@ -936,7 +1007,7 @@ def timed_phase(timings, name):
         timings[name] = round(time.monotonic() - start, 6)
 
 
-def rollback_trial(db, mutate, readback, timings=None, phase=lambda *args, **kwargs: None):
+def rollback_trial(db, mutate, readback, timings=None, phase=lambda *args, **kwargs: None, diagnostics=None):
     """No reconnect/retry/commit path, including early and mid-COPY exceptions."""
     failed = None
     timings = {} if timings is None else timings
@@ -945,6 +1016,11 @@ def rollback_trial(db, mutate, readback, timings=None, phase=lambda *args, **kwa
             mutate()
     except BaseException as error:
         failed = error
+        if diagnostics is not None:
+            diagnostics['primary_failure'] = {'error_type': type(error).__name__,
+                'sqlstate': getattr(error, 'sqlstate', None),
+                'reason': str(error) if isinstance(error, (Stop, connection.SafetyError))
+                    and re.fullmatch(r'[A-Za-z0-9_]+', str(error)) else 'payload_suppressed'}
     finally:
         try:
             phase('ROLLBACK_REQUESTED')
@@ -983,10 +1059,12 @@ def recover_journal(args, report, coordination):
             value['backend_pid'], coordination), 180, 'UNCERTAIN_independent_readback_client_deadline')
     coordination.check()
     journal = DispatchJournal(JOURNAL, value)
-    journal.phase('RECOVERY_READBACK_PASS', recovery_readback_passed=True)
     report.update(state='PASS_READONLY_RECOVERY', restore_started=False, readback=result,
                   attempt_id=value['attempt_id'], new_dispatch_allowed=False)
     exclusive_json(args.report, report)
+    journal.phase('RECOVERY_READBACK_PASS', recovery_readback_passed=True,
+        recovery_report_file=str(args.report.resolve()),
+        recovery_report_sha256=hashlib.sha256(args.report.read_bytes()).hexdigest())
     return 0
 
 
@@ -1002,6 +1080,7 @@ def _main_locked(argv=None):
     parser.add_argument('--binding-review', type=Path)
     parser.add_argument('--auth-enum-review', type=Path)
     parser.add_argument('--run-rollback-rehearsal', action='store_true')
+    parser.add_argument('--continue-recovered-predata', action='store_true')
     args = parser.parse_args(argv)
     baseline_path = Path(str(args.report) + '.baseline.json')
     if args.report.exists() or baseline_path.exists():
@@ -1017,10 +1096,12 @@ def _main_locked(argv=None):
             coordination = CoordinationLock.capture(args.coordination_session)
             report['coordination_lock'] = coordination.metadata()
         if args.recover_journal:
-            if args.run_rollback_rehearsal:
+            if args.run_rollback_rehearsal or args.continue_recovered_predata:
                 raise Stop('readonly_recovery_cannot_dispatch_rehearsal')
             return recover_journal(args, report, coordination)
-        require_unconsumed_dispatch()
+        previous = recovered_predata_source(args) if args.continue_recovered_predata else None
+        if previous is None:
+            require_unconsumed_dispatch()
         if any(getattr(args, name) is None for name in ('archive', 'inventory', 'pg_restore', 'pg_dump', 'budget', 'binding_review', 'auth_enum_review')):
             raise Stop('preflight_archive_inventory_tools_budget_binding_reviews_required')
         if not isinstance(args.expected_sha, str) or not SHA.fullmatch(args.expected_sha):
@@ -1071,6 +1152,8 @@ def _main_locked(argv=None):
                 report.update(plan=plan.metadata(), typed_catalog_preflight=typed_preflight.metadata(), baseline_captured=True, backend_pid=pid)
                 manifest = json.loads(args.review_manifest.read_text()) if args.review_manifest else {}
                 checker = review_gate(manifest, plan, args, baseline, catalog_verifier=verify_catalog, binding_manifest=bindings)
+                if previous is not None:
+                    recovered_predata_baseline_gate(previous, baseline)
                 guard.check()
                 report['resource_monitor'] = guard.metadata()
                 if not args.run_rollback_rehearsal:
@@ -1078,12 +1161,12 @@ def _main_locked(argv=None):
                     exclusive_json(args.report, report)
                     return 0
                 coordination.check()
-                journal = DispatchJournal.claim(args, baseline, pid, coordination.metadata())
+                journal = DispatchJournal.claim(args, baseline, pid, coordination.metadata(), previous)
                 report['restore_started'] = True
                 def readback():
                     report['readback'] = independent_readback(fields, args, baseline, ledger, pid, coordination)
                 rollback_trial(db, lambda: perform_restore(db, args, inventory, allowed, plan,
-                    baseline, guard, monitor, manifest, checker, journal.phase, coordination, bindings, report['binding_proofs'], report['timings']), readback, report['timings'], journal.phase)
+                    baseline, guard, monitor, manifest, checker, journal.phase, coordination, bindings, report['binding_proofs'], report['timings']), readback, report['timings'], journal.phase, report)
                 coordination.check()
                 journal.phase('PASS_ROLLBACK_REHEARSAL')
                 report['resource_monitor'] = guard.metadata()
