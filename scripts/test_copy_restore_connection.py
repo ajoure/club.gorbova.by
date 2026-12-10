@@ -58,49 +58,111 @@ class DiskTests(unittest.TestCase):
         with patch('copy_restore_connection.management_get', return_value=self.value(30, 699)):
             self.assertEqual(disk_sample(now=self.now)['used_bytes'], 699)
 
-    @patch('copy_restore_connection.disk_sample',
-           return_value={'size_bytes': 1000, 'used_bytes': 200, 'age_seconds': 0})
-    def test_projection_rejects_before_connection_or_load(self, _):
-        with self.assertRaisesRegex(SafetyError, 'preflight_projected'):
-            ResourceGuard(None, 100, 1000, 500)
+    G = 1024 ** 3
 
-    @patch('copy_restore_connection.disk_sample',
-           return_value={'size_bytes': 1000, 'used_bytes': 200, 'age_seconds': 0})
-    def test_unreviewed_resize_refused(self, _):
-        with self.assertRaisesRegex(SafetyError, 'disk_allocation'):
-            ResourceGuard(None, 100, 2000, 400)
+    def primary(self, database=1, wal=1, temp=0, age=0, **changes):
+        value = dict(database_bytes=int(database*self.G), lsn=int(wal*self.G),
+                     temp_bytes=int(temp*self.G), stats_fingerprint='stable',
+                     postmaster_start='same-boot',
+                     timestamp=dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=age))
+        return value | changes
 
-    def test_negative_or_omitted_reserve_refused(self):
-        for reserve, extra in ((-1, 200), (300, 200)):
-            with self.assertRaisesRegex(SafetyError, 'invalid_reviewed'):
-                ResourceGuard(None, reserve, 1000, extra)
+    def physical(self, used=2, age=0, size=16):
+        return dict(size_bytes=int(size*self.G), used_bytes=int(used*self.G),
+                    age_seconds=age, timestamp=self.now.isoformat())
 
-    def test_cumulative_wal_does_not_credit_recycling(self):
-        sample = {'size_bytes': 1000, 'used_bytes': 200, 'age_seconds': 0}
-        with patch('copy_restore_connection.disk_sample', return_value=sample), patch.object(ResourceGuard, 'sql_sample', side_effect=[(50, 100), (100, 400), (100, 450)]):
-            guard = ResourceGuard(None, 100, 1000, 400)
-            with patch('copy_restore_connection.disk_sample', return_value=sample | {'used_bytes': 50}):
-                self.assertEqual(guard.check()['accounted_bytes'], 650)
-                with self.assertRaisesRegex(SafetyError, 'accounted_disk'):
-                    guard.check()
-
-    def test_physical_cache_keeps_original_age_and_sql_checks_every_time(self):
-        first = {'size_bytes': 1000, 'used_bytes': 200, 'age_seconds': 0}
-        with patch('copy_restore_connection.time.monotonic', side_effect=[0, 1, 2, 11]), patch('copy_restore_connection.disk_sample', side_effect=[first, first]) as metric, patch.object(ResourceGuard, 'sql_sample', return_value=(50,100)) as db:
-            guard = ResourceGuard(None, 100, 1000, 400)
-            guard.check();guard.check()
-            self.assertEqual(metric.call_count,1)
-            self.assertEqual(db.call_count,3)
-            guard.check()
+    def test_waits_only_for_stale_initial_sample(self):
+        from copy_restore_connection import wait_for_fresh_disk_sample
+        with patch('copy_restore_connection.disk_sample', side_effect=[SafetyError('disk_metric_not_fresh_30_seconds'),self.physical()]) as metric, patch('copy_restore_connection.time.sleep'):
+            self.assertEqual(wait_for_fresh_disk_sample(),self.physical())
             self.assertEqual(metric.call_count,2)
-            self.assertEqual(db.call_count,4)
+        for reason in ('disk_threshold_70_percent','Management_read_failed_no_mutation'):
+            with patch('copy_restore_connection.disk_sample',side_effect=SafetyError(reason)) as metric:
+                with self.assertRaisesRegex(SafetyError,reason):wait_for_fresh_disk_sample()
+                self.assertEqual(metric.call_count,1)
 
-    def test_near_stale_physical_sample_refreshes_without_extended_window(self):
-        old = {'size_bytes': 1000, 'used_bytes': 200, 'age_seconds': 29.5}
-        with patch('copy_restore_connection.time.monotonic', side_effect=[0, 0.1]), patch('copy_restore_connection.disk_sample', side_effect=[old,SafetyError('disk_metric_not_fresh_30_seconds')]), patch.object(ResourceGuard, 'sql_sample',return_value=(50,100)):
-            guard=ResourceGuard(None,100,1000,400)
-            with self.assertRaisesRegex(SafetyError,'not_fresh'):
+    def test_initial_wait_is_bounded(self):
+        from copy_restore_connection import wait_for_fresh_disk_sample
+        with patch('copy_restore_connection.disk_sample',side_effect=SafetyError('disk_metric_not_fresh_30_seconds')), patch('copy_restore_connection.time.monotonic',side_effect=[0,181]):
+            with self.assertRaisesRegex(SafetyError,'fresh_initial_disk_sample_timeout'):
+                wait_for_fresh_disk_sample()
+
+    def guard_patches(self, samples=None, physical=None):
+        import contextlib
+        stack=contextlib.ExitStack()
+        stack.enter_context(patch('copy_restore_connection.wait_for_fresh_disk_sample',return_value=physical or self.physical()))
+        stack.enter_context(patch.object(ResourceGuard,'sql_sample',side_effect=samples or [self.primary()]*20))
+        return stack
+
+    def test_projection_and_reserve_reject_before_load(self):
+        with self.guard_patches():
+            with self.assertRaisesRegex(SafetyError,'preflight_projected'):
+                ResourceGuard(None,2*self.G,16*self.G,8*self.G)
+        for reserve,extra in ((-1,4),(1,4),(3,2)):
+            with self.assertRaisesRegex(SafetyError,'invalid_reviewed'):
+                ResourceGuard(None,reserve*self.G,16*self.G,extra*self.G)
+
+    def test_unreviewed_resize_refused(self):
+        with self.guard_patches():
+            with self.assertRaisesRegex(SafetyError,'disk_allocation'):
+                ResourceGuard(None,2*self.G,8*self.G,4*self.G)
+
+    def test_all_wal_temp_and_peak_database_growth_never_credit_recycling(self):
+        samples=[self.primary(),self.primary(),self.primary(database=2,wal=3,temp=1),
+                 self.primary(database=1,wal=3.5,temp=1),self.primary(database=1,wal=8,temp=1)]
+        with self.guard_patches(samples):
+            guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+            self.assertEqual(guard.check()['accounted_bytes'],8*self.G)
+            self.assertEqual(guard.check()['accounted_bytes'],8.5*self.G)
+            with self.assertRaisesRegex(SafetyError,'accounted_disk'):
                 guard.check()
+
+    def test_fresh_primary_accepts_stale_secondary_without_relabelling_timestamp(self):
+        with self.guard_patches(), patch('copy_restore_connection.disk_observation',return_value=self.physical(age=300)):
+            guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+            guard._physical_expires=0
+            result=guard.check()
+            self.assertLess(result['fraction'],0.70)
+            self.assertGreaterEqual(guard.metadata()['platform_maximum_observed_age_seconds'],300)
+            self.assertEqual(guard.metadata()['freshness_limit_seconds'],30)
+            self.assertFalse(guard.metadata()['exact_filesystem_measurement'])
+
+    def test_stale_primary_refused_even_with_fresh_platform(self):
+        for age in (31,-6):
+            with self.guard_patches([self.primary(age=age)]):
+                with self.assertRaisesRegex(SafetyError,'primary_resource_sample_not_fresh'):
+                    ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+
+    def test_counter_reset_or_restart_refused(self):
+        for change in ({'lsn':0},{'temp_bytes':-1},{'stats_fingerprint':'reset'},
+                       {'postmaster_start':'restarted'}):
+            with self.guard_patches([self.primary(),self.primary(),self.primary(**change)]):
+                guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+                with self.assertRaises(SafetyError):guard.check()
+
+    def test_later_wal_regression_cannot_credit_space(self):
+        with self.guard_patches([self.primary(),self.primary(wal=3),self.primary(wal=2)]):
+            guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+            with self.assertRaisesRegex(SafetyError,'resource_counter_baseline'):
+                guard.check()
+
+    def test_secondary_capacity_resize_and_transport_errors_still_stop(self):
+        for value in (self.physical(used=12),self.physical(size=32),SafetyError('Management_read_failed_no_mutation')):
+            with self.guard_patches():
+                guard=ResourceGuard(None,2*self.G,16*self.G,4*self.G)
+                guard._physical_expires=0
+                with patch('copy_restore_connection.disk_observation',side_effect=value if isinstance(value,Exception) else None,return_value=None if isinstance(value,Exception) else value):
+                    with self.assertRaises(SafetyError):guard.check()
+
+    def test_direct_sql_sample_rolls_back_and_has_server_timestamp_and_temp_counters(self):
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value=(123,'0/10',456,'stats','boot',dt.datetime.now(dt.timezone.utc))
+        guard=ResourceGuard.__new__(ResourceGuard);guard.monitor=db
+        sample=guard.sql_sample()
+        self.assertEqual(sample['database_bytes'],123);self.assertEqual(sample['lsn'],16)
+        self.assertEqual(sample['temp_bytes'],456);db.rollback.assert_called_once()
+        query=cur.execute.call_args_list[-1].args[0]
+        self.assertIn('pg_stat_database',query);self.assertIn('clock_timestamp()',query)
 
 
 if __name__ == '__main__':

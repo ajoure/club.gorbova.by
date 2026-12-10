@@ -303,6 +303,7 @@ def begin(db, readonly=False):
         isolation = 'REPEATABLE READ READ ONLY' if readonly else 'READ COMMITTED'
         cur.execute('BEGIN ISOLATION LEVEL ' + isolation)
         for statement in ("SET LOCAL search_path=''", "SET LOCAL statement_timeout='120s'",
+                          "SET LOCAL max_parallel_maintenance_workers=0", "SET LOCAL max_parallel_workers_per_gather=0",
                           "SET LOCAL lock_timeout='2s'", "SET LOCAL idle_in_transaction_session_timeout='120s'"):
             cur.execute(statement)
     verify.require_bypassrls(db)
@@ -1006,6 +1007,7 @@ def _main_locked(argv=None):
     if args.report.exists() or baseline_path.exists():
         raise Stop('existing_report_or_baseline_refuse_retry')
     journal = None
+    guard = None
     report = {'state': 'NO_GO', 'restore_started': False, 'target': TARGET,
               'commit_mode_available': False, 'auth_sequence_restored': False,
               'started_at_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'timings': {}}
@@ -1070,6 +1072,7 @@ def _main_locked(argv=None):
                 manifest = json.loads(args.review_manifest.read_text()) if args.review_manifest else {}
                 checker = review_gate(manifest, plan, args, baseline, catalog_verifier=verify_catalog, binding_manifest=bindings)
                 guard.check()
+                report['resource_monitor'] = guard.metadata()
                 if not args.run_rollback_rehearsal:
                     report.update(state='PASS_PREFLIGHT_ONLY', reason='explicit_rehearsal_flag_absent')
                     exclusive_json(args.report, report)
@@ -1083,10 +1086,13 @@ def _main_locked(argv=None):
                     baseline, guard, monitor, manifest, checker, journal.phase, coordination, bindings, report['binding_proofs'], report['timings']), readback, report['timings'], journal.phase)
                 coordination.check()
                 journal.phase('PASS_ROLLBACK_REHEARSAL')
+                report['resource_monitor'] = guard.metadata()
                 report.update(state='PASS_ROLLBACK_REHEARSAL', reason='rollback_and_independent_readback_passed')
                 exclusive_json(args.report, report)
                 return 0
     except BaseException as error:
+        if guard is not None:
+            report['resource_monitor'] = guard.metadata()
         safe = isinstance(error, (Stop, connection.SafetyError, verify.VerificationError))
         reason = (error.args[0] if safe and len(error.args) == 1 and
                   isinstance(error.args[0], str) and re.fullmatch(r'[A-Za-z0-9_]+', error.args[0])

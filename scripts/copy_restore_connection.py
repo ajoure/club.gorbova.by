@@ -114,18 +114,44 @@ def management_get(path):
         raise SafetyError('Management_read_failed_no_mutation') from None
 
 
-def disk_sample(now=None):
+def disk_observation(now=None):
     value = management_get('/config/disk/util')
     timestamp = dt.datetime.fromisoformat(value['timestamp'].replace('Z', '+00:00'))
     age = ((now or dt.datetime.now(dt.timezone.utc)) - timestamp).total_seconds()
     metrics = value['metrics']
     size, used = metrics['fs_size_bytes'], metrics['fs_used_bytes']
-    if not -5 <= age <= 30:
-        raise SafetyError('disk_metric_not_fresh_30_seconds')
+    if age < -5:
+        raise SafetyError('disk_metric_future_timestamp')
     if not 0 <= used < size or used / size >= 0.70:
         raise SafetyError('disk_threshold_70_percent')
     return dict(timestamp=value['timestamp'], age_seconds=age,
                 size_bytes=size, used_bytes=used)
+
+
+def disk_sample(now=None):
+    value = disk_observation(now)
+    if value['age_seconds'] > 30:
+        raise SafetyError('disk_metric_not_fresh_30_seconds')
+    return value
+
+
+INITIAL_DISK_WAIT_SECONDS = 180
+MIN_RESOURCE_RESERVE = 2 * 1024 ** 3
+
+
+def wait_for_fresh_disk_sample():
+    # Only the read-only, before-dispatch anchor may wait. No authentication,
+    # capacity or transport failure is retried or converted into freshness.
+    deadline = time.monotonic() + INITIAL_DISK_WAIT_SECONDS
+    while True:
+        try:
+            return disk_sample()
+        except SafetyError as error:
+            if str(error) != 'disk_metric_not_fresh_30_seconds':
+                raise
+        if time.monotonic() >= deadline:
+            raise SafetyError('fresh_initial_disk_sample_timeout')
+        time.sleep(1)
 
 
 def lsn_bytes(value):
@@ -136,57 +162,118 @@ def lsn_bytes(value):
 
 
 class ResourceGuard:
-    """Conservative all-WAL accounting; never credits WAL recycling."""
+    """Fresh DB/WAL/temp accounting; platform samples are a secondary control.
+
+    One genuinely fresh physical anchor is mandatory before dispatch. Direct DB
+    samples start BEFORE that anchor so WAL/temp generated while waiting is also
+    charged. All WAL and completed temp growth are charged without recycling
+    credit; a >=2GiB reviewed reserve covers unreported active temp/ancillary
+    growth. This is conservative accounting, not an exact filesystem measure.
+    """
     def __init__(self, monitor, reserve_bytes, required_size_bytes, projected_extra_bytes):
-        if not (0 <= reserve_bytes <= projected_extra_bytes and required_size_bytes > 0):
+        if not (MIN_RESOURCE_RESERVE <= reserve_bytes <= projected_extra_bytes and required_size_bytes > 0):
             raise SafetyError('invalid_reviewed_resource_budget')
         self.monitor = monitor
         self.reserve = reserve_bytes
-        initial = self._physical_sample()
+        self.sql_samples = 0
+        self.maximum_accounted_fraction = 0.0
+        self.maximum_primary_age_seconds = 0.0
+        self.initial = self._fresh_sql_sample()
+        initial = wait_for_fresh_disk_sample()
         self.size = initial['size_bytes']
         self.used = initial['used_bytes']
-        self.maximum_accounted_fraction = 0.0
+        self._physical = initial
+        self._physical_fetched = time.monotonic()
+        self._physical_expires = self._physical_fetched + 10
+        self.platform_samples = 1
+        self.maximum_platform_age_seconds = initial['age_seconds']
+        self.anchor_timestamp = initial['timestamp']
         if self.size != required_size_bytes:
             raise SafetyError('disk_allocation_not_reviewed_size')
-        if (self.used + projected_extra_bytes) / self.size >= 0.70:
+        if (self.used + projected_extra_bytes + self.reserve) / self.size >= 0.70:
             raise SafetyError('preflight_projected_budget_exceeds_70_percent')
-        self.initial_database, self.initial_lsn = self.sql_sample()
+        self.maximum_database_growth = 0
+        self.maximum_temp_growth = 0
+        self.last_lsn = self.initial['lsn']
+        self.last_temp = self.initial['temp_bytes']
+        self.check()
 
     def sql_sample(self):
         try:
             with self.monitor.cursor() as cur:
                 cur.execute('BEGIN READ ONLY')
                 cur.execute("SET LOCAL statement_timeout='5s'")
-                cur.execute("SELECT pg_database_size(current_database()),pg_current_wal_insert_lsn()::text")
-                database, lsn = cur.fetchone()
-                return database, lsn_bytes(lsn)
+                cur.execute("""SELECT pg_database_size(current_database()),
+                  pg_current_wal_insert_lsn()::text,
+                  (SELECT coalesce(sum(temp_bytes),0)::bigint FROM pg_stat_database),
+                  (SELECT md5(jsonb_agg(jsonb_build_array(datid,stats_reset)
+                    ORDER BY datid)::text) FROM pg_stat_database),
+                  pg_postmaster_start_time(),clock_timestamp()""")
+                database, lsn, temp, stats, postmaster, timestamp = cur.fetchone()
+                return dict(database_bytes=database, lsn=lsn_bytes(lsn),
+                            temp_bytes=temp, stats_fingerprint=stats,
+                            postmaster_start=postmaster, timestamp=timestamp)
         finally:
             self.monitor.rollback()
 
+    def _fresh_sql_sample(self):
+        started = time.monotonic()
+        value = self.sql_sample()
+        elapsed = time.monotonic() - started
+        age = (dt.datetime.now(dt.timezone.utc) - value['timestamp']).total_seconds()
+        if not -5 <= age <= 30 or not 0 <= elapsed <= 30:
+            raise SafetyError('primary_resource_sample_not_fresh_30_seconds')
+        if any(not isinstance(value[k], int) or value[k] < 0
+               for k in ('database_bytes', 'lsn', 'temp_bytes')):
+            raise SafetyError('invalid_primary_resource_counters')
+        self.sql_samples += 1
+        self.maximum_primary_age_seconds = max(self.maximum_primary_age_seconds, age, elapsed)
+        return value
+
     def _physical_sample(self):
-        # Management metrics are refreshed at most every ten seconds; WAL and
-        # DB growth are still read on EVERY monitor check. Cached physical data
-        # never gets an extended freshness window or resets its observed age.
+        # A stale secondary sample is labelled with its REAL age. It never
+        # replaces the primary SQL timestamp or permits lower accounted usage.
         now = time.monotonic()
-        if not hasattr(self, '_physical') or now >= self._physical_expires:
-            value = disk_sample()
-            self._physical = value
+        if now >= self._physical_expires:
+            self._physical = disk_observation()
             self._physical_fetched = now
-            self._physical_expires = now + min(10, max(0, 29 - value['age_seconds']))
+            self._physical_expires = now + 10
+            self.platform_samples += 1
         age = self._physical['age_seconds'] + max(0, now - self._physical_fetched)
-        if age > 30:
-            raise SafetyError('disk_metric_not_fresh_30_seconds')
+        self.maximum_platform_age_seconds = max(self.maximum_platform_age_seconds, age)
         return self._physical
 
     def check(self):
         physical = self._physical_sample()
-        database, lsn = self.sql_sample()
-        if physical['size_bytes'] != self.size or lsn < self.initial_lsn:
-            raise SafetyError('disk_size_or_WAL_baseline_changed')
-        estimated = self.used + max(0, database - self.initial_database) + lsn - self.initial_lsn + self.reserve
+        value = self._fresh_sql_sample()
+        if (physical['size_bytes'] != self.size or value['lsn'] < self.last_lsn or
+                value['temp_bytes'] < self.last_temp or
+                value['stats_fingerprint'] != self.initial['stats_fingerprint'] or
+                value['postmaster_start'] != self.initial['postmaster_start']):
+            raise SafetyError('disk_or_resource_counter_baseline_changed')
+        self.last_lsn, self.last_temp = value['lsn'], value['temp_bytes']
+        self.maximum_database_growth = max(self.maximum_database_growth,
+            value['database_bytes'] - self.initial['database_bytes'])
+        self.maximum_temp_growth = max(self.maximum_temp_growth,
+            value['temp_bytes'] - self.initial['temp_bytes'])
+        estimated = (self.used + self.maximum_database_growth +
+                     value['lsn'] - self.initial['lsn'] + self.maximum_temp_growth + self.reserve)
         fraction = max(estimated, physical['used_bytes']) / self.size
         self.maximum_accounted_fraction = max(self.maximum_accounted_fraction, fraction)
         if fraction >= 0.70:
             raise SafetyError('accounted_disk_threshold_70_percent')
         return dict(accounted_bytes=estimated, fraction=fraction,
+                    primary_sample_timestamp=value['timestamp'].isoformat(),
                     maximum_fraction=self.maximum_accounted_fraction)
+
+    def metadata(self):
+        return dict(primary_source='fresh_SQL_database_size_all_WAL_completed_temp_plus_reserve',
+                    primary_maximum_age_seconds=self.maximum_primary_age_seconds,
+                    primary_samples=self.sql_samples, freshness_limit_seconds=30,
+                    platform_anchor_timestamp=self.anchor_timestamp,
+                    platform_maximum_observed_age_seconds=self.maximum_platform_age_seconds,
+                    platform_samples=self.platform_samples, reserve_bytes=self.reserve,
+                    size_bytes=self.size, maximum_fraction=self.maximum_accounted_fraction,
+                    maximum_database_growth_bytes=self.maximum_database_growth,
+                    maximum_completed_temp_growth_bytes=self.maximum_temp_growth,
+                    exact_filesystem_measurement=False)
