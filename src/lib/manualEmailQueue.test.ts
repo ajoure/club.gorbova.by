@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BroadcastSmtpError, processManualEmailBatch, type ManualEmailJob } from "../../supabase/functions/email-mass-broadcast/manualEmailQueue";
 
 const jobs: ManualEmailJob[] = Array.from({ length: 10 }, (_, index) => ({ delivery_id: String(index), account_id: "account", recipient: "test@example.invalid", subject: "test", html: "<p>test</p>", attempts: 1 }));
-const dependencies = () => ({ now: () => 0, send: vi.fn().mockResolvedValue(undefined), accepted: vi.fn().mockResolvedValue(undefined), settle: vi.fn().mockResolvedValue(undefined), cooldown: vi.fn().mockResolvedValue(undefined) });
+const dependencies = () => ({ now: () => 0, pause: vi.fn().mockResolvedValue(undefined), send: vi.fn().mockResolvedValue(undefined), accepted: vi.fn().mockResolvedValue(undefined), settle: vi.fn().mockResolvedValue(undefined), cooldown: vi.fn().mockResolvedValue(undefined) });
 
 describe("durable manual email batches", () => {
   it("persists every acceptance before sending the next recipient", async () => {
@@ -56,5 +56,36 @@ describe("durable manual email batches", () => {
     deps.send.mockImplementation(async () => { now += 31_000; });
     expect(await processManualEmailBatch(jobs, deps)).toEqual({ accepted: 2, failed: 0, deferred: 8 });
     expect(deps.send).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe("scheduled email queue pacing and retry bounds", () => {
+  it("spaces SMTP attempts at least six seconds and journals before the next attempt", async () => {
+    const deps = dependencies();
+    let now = 0;
+    const starts: number[] = [];
+    deps.now = () => now;
+    deps.pause.mockImplementation(async (ms) => { now += ms; });
+    deps.send.mockImplementation(async () => { starts.push(now); now += 1_000; });
+    expect(await processManualEmailBatch(jobs, deps)).toEqual({ accepted: 10, failed: 0, deferred: 0 });
+    expect(starts).toEqual([0, 6_000, 12_000, 18_000, 24_000, 30_000, 36_000, 42_000, 48_000, 54_000]);
+  });
+
+  it("consumes retry allowance only for the recipient rejected with 450", async () => {
+    const deps = dependencies();
+    deps.send.mockRejectedValueOnce(new BroadcastSmtpError(450, false));
+    await processManualEmailBatch(jobs, deps);
+    expect(deps.settle).toHaveBeenCalledWith(jobs[0], "queued", "smtp_temporary_450", "1970-01-01T00:15:00.000Z");
+    expect(deps.settle).toHaveBeenCalledWith(jobs[1], "queued", undefined, "1970-01-01T00:15:00.000Z");
+  });
+
+  it("terminates exhausted 450 retries but still cools down the provider before untouched recipients", async () => {
+    const deps = dependencies();
+    deps.send.mockRejectedValueOnce(new BroadcastSmtpError(450, false));
+    expect(await processManualEmailBatch([{ ...jobs[0], attempts: 8 }, jobs[1]], deps)).toEqual({ accepted: 0, failed: 1, deferred: 1 });
+    expect(deps.settle).toHaveBeenCalledWith(expect.objectContaining({ attempts: 8 }), "failed", "smtp_rejected_450");
+    expect(deps.cooldown).toHaveBeenCalledTimes(1);
+    expect(deps.send).toHaveBeenCalledTimes(1);
   });
 });

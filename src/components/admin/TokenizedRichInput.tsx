@@ -1,7 +1,7 @@
 /**
  * TokenizedRichInput — TipTap-based editor with inline token chips.
  * 
- * SoT: plain markdown string with {{token}} placeholders.
+ * SoT: message Markdown, or literal HTML source, with {{token}} placeholders.
  * UI: renders {{token}} as visual chips with labels from tokenRegistry.
  * 
  * Features:
@@ -30,6 +30,7 @@ import Italic from "@tiptap/extension-italic";
 import Code from "@tiptap/extension-code";
 import Link from "@tiptap/extension-link";
 import { PlaceholderLinkProtection } from "@/lib/tokens/placeholderLinkProtection";
+import { parseTokenizedDoc, serializeTokenizedDoc, type TokenizedInputFormat } from "@/lib/tokens/tokenizedInputFormat";
 import { MessageHardBreak } from "@/lib/tokens/messageHardBreak";
 import TextAlign from "@tiptap/extension-text-align";
 import {
@@ -224,118 +225,6 @@ const SingleLine = Extension.create({
   },
 });
 
-function serializeDoc(editor: Editor): string {
-  const doc = editor.getJSON();
-  if (!doc.content) return "";
-
-  const lines: string[] = [];
-
-  for (const block of doc.content) {
-    const align = block.attrs?.textAlign;
-    const prefix = align && align !== "left" ? `[[align:${align}]]` : "";
-    lines.push(prefix + serializeInline(block.content || []));
-  }
-
-  return lines.join("\n");
-}
-
-function serializeInline(nodes: any[]): string {
-  return nodes
-    .map((node) => {
-      if (node.type === "hardBreak") return "\n";
-      if (node.type === "token") {
-        return node.attrs?.tokenString || "";
-      }
-      if (node.type === "text") {
-        let text = node.text || "";
-        const marks = node.marks || [];
-        for (const mark of marks) {
-          if (mark.type === "code") text = "`" + text + "`";
-          if (mark.type === "bold") text = "*" + text + "*";
-          if (mark.type === "italic") text = "_" + text + "_";
-          if (mark.type === "link") text = `[${text}](${mark.attrs?.href || ""})`;
-        }
-        return text;
-      }
-      return "";
-    })
-    .join("");
-}
-
-const ALIGN_PREFIX_RE = /^\[\[align:(left|center|right)\]\]/;
-
-function parseToDoc(value: string): any {
-  const lines = value.split("\n");
-  const content = lines.map((line) => {
-    const m = line.match(ALIGN_PREFIX_RE);
-    const textAlign = m ? m[1] : null;
-    const cleanLine = m ? line.slice(m[0].length) : line;
-    return {
-      type: "paragraph",
-      attrs: textAlign ? { textAlign } : undefined,
-      content: parseInline(cleanLine),
-    };
-  });
-
-  return { type: "doc", content };
-}
-
-function parseInline(text: string): any[] {
-  if (!text) return [];
-
-  const nodes: any[] = [];
-  const parts = text.split(/(\{\{[^}]+\}\})/g);
-
-  for (const part of parts) {
-    if (!part) continue;
-    if (part.startsWith("{{") && part.endsWith("}}")) {
-      nodes.push({
-        type: "token",
-        attrs: { tokenString: part },
-      });
-    } else {
-      const textNodes = parseMarkdownText(part);
-      nodes.push(...textNodes);
-    }
-  }
-
-  return nodes;
-}
-
-function parseMarkdownText(text: string): any[] {
-  if (!text) return [];
-
-  const MD_RE = /`([^`]+)`|\[([^\]]+)\]\(((?:[^)\s])+)\)|\*([^*\s][^*]*[^*\s]|\S)\*|_([^_\s][^_]*[^_\s]|\S)_/g;
-
-  const nodes: any[] = [];
-  let lastIndex = 0;
-  let m: RegExpExecArray | null;
-
-  while ((m = MD_RE.exec(text)) !== null) {
-    if (m.index > lastIndex) {
-      nodes.push({ type: "text", text: text.slice(lastIndex, m.index) });
-    }
-
-    if (m[1] !== undefined) {
-      nodes.push({ type: "text", text: m[1], marks: [{ type: "code" }] });
-    } else if (m[2] !== undefined && m[3] !== undefined) {
-      nodes.push({ type: "text", text: m[2], marks: [{ type: "link", attrs: { href: m[3] } }] });
-    } else if (m[4] !== undefined) {
-      nodes.push({ type: "text", text: m[4], marks: [{ type: "bold" }] });
-    } else if (m[5] !== undefined) {
-      nodes.push({ type: "text", text: m[5], marks: [{ type: "italic" }] });
-    }
-
-    lastIndex = m.index + m[0].length;
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push({ type: "text", text: text.slice(lastIndex) });
-  }
-
-  return nodes.length > 0 ? nodes : [{ type: "text", text }];
-}
-
 // ─── Helper: check if selection contains only token nodes ──────────
 function isSelectionOnlyTokens(editor: Editor): boolean {
   const { from, to } = editor.state.selection;
@@ -353,6 +242,8 @@ function isSelectionOnlyTokens(editor: Editor): boolean {
 
 interface TokenizedRichInputProps {
   value: string;
+  /** Literal HTML source with token chips; message Markdown remains the default. */
+  format?: TokenizedInputFormat;
   onChange: (value: string) => void;
   placeholder?: string;
   rows?: number;
@@ -389,6 +280,7 @@ interface TokenizedRichInputProps {
 
 export function TokenizedRichInput({
   value,
+  format = "message",
   onChange,
   placeholder = "",
   rows = 4,
@@ -499,12 +391,14 @@ export function TokenizedRichInput({
       Document,
       Paragraph,
       Text,
-      Bold.configure({}),
-      Italic.configure({}),
-      Code.configure({}),
-      Link.configure({ openOnClick: false }),
-      PlaceholderLinkProtection,
-      TextAlign.configure({ types: ["paragraph"] }),
+      ...(format === "message" ? [
+        Bold.configure({}),
+        Italic.configure({}),
+        Code.configure({}),
+        Link.configure({ openOnClick: false }),
+        PlaceholderLinkProtection,
+        TextAlign.configure({ types: ["paragraph"] }),
+      ] : []),
       TokenNode,
     ];
     if (singleLine) {
@@ -513,11 +407,11 @@ export function TokenizedRichInput({
       exts.push(MessageHardBreak);
     }
     return exts;
-  }, [singleLine]);
+  }, [singleLine, format]);
 
   const editor = useEditor({
     extensions: extensions as any,
-    content: parseToDoc(singleLine ? value.replace(/\n/g, " ") : value),
+    content: parseTokenizedDoc(singleLine ? value.replace(/\n/g, " ") : value, format),
     editable: !disabled,
     editorProps: {
       attributes: {
@@ -534,9 +428,22 @@ export function TokenizedRichInput({
         "data-placeholder": placeholder,
       },
       handlePaste: (_view, event) => {
-        if (!onPaste) return false;
-        onPaste(event as unknown as ReactClipboardEvent<HTMLDivElement>);
-        return event.defaultPrevented;
+        onPaste?.(event as unknown as ReactClipboardEvent<HTMLDivElement>);
+        if (event.defaultPrevented) return true;
+        if (format !== "html-source") return false;
+        const text = event.clipboardData?.getData("text/plain");
+        if (text === undefined) return false;
+        event.preventDefault();
+        const doc = parseTokenizedDoc(singleLine ? text.replace(/\n/g, " ") : text, format);
+        // Paste inline with hard breaks: block paragraphs would split an
+        // attribute when a URL is pasted between its quotes.
+        const content = (doc.content || []).flatMap((paragraph, index) => [
+          ...(index ? [{ type: "hardBreak" }] : []),
+          ...(paragraph.content || []),
+        ]);
+        // Insert JSON, never parse the HTML source as browser DOM on paste.
+        editorRef.current?.commands.insertContent(content);
+        return true;
       },
       handleKeyDown: (_view, event) => {
         if (
@@ -557,17 +464,17 @@ export function TokenizedRichInput({
     },
     onUpdate: ({ editor: ed }) => {
       isInternalUpdate.current = true;
-      let serialized = serializeDoc(ed);
+      let serialized = serializeTokenizedDoc(ed.getJSON(), format);
       if (singleLine) {
         serialized = serialized.replace(/\n/g, " ");
       }
       // Strip align markers when not allowed (Telegram-safe)
-      if (!allowAlign) {
+      if (format === "message" && !allowAlign) {
         serialized = serialized.replace(/\[\[align:(left|center|right)\]\]/g, "");
       }
       onChange(serialized);
     },
-  });
+  }, [format]);
 
   // Keep editorRef in sync
   useEffect(() => { editorRef.current = editor ?? null; }, [editor]);
@@ -709,12 +616,12 @@ export function TokenizedRichInput({
       return;
     }
 
-    const currentSerialized = serializeDoc(editor);
+    const currentSerialized = serializeTokenizedDoc(editor.getJSON(), format);
     const compareValue = singleLine ? value.replace(/\n/g, " ") : value;
     if (currentSerialized !== compareValue) {
-      editor.commands.setContent(parseToDoc(compareValue));
+      editor.commands.setContent(parseTokenizedDoc(compareValue, format));
     }
-  }, [value, editor, singleLine]);
+  }, [value, editor, singleLine, format]);
 
   // legacy handleTokenSelect удалён — единый путь handleFieldPick.
 
@@ -760,7 +667,7 @@ export function TokenizedRichInput({
   // ── P0.1: Bubble toolbar logic ──
   const updateBubble = useCallback(() => {
     const ed = editorRef.current;
-    if (!ed || singleLine) {
+    if (!ed || singleLine || format === "html-source") {
       setBubbleOpen(false);
       return;
     }
@@ -810,7 +717,7 @@ export function TokenizedRichInput({
     } catch {
       setBubbleOpen(false);
     }
-  }, [singleLine, allowAlign]);
+  }, [singleLine, allowAlign, format]);
 
   useEffect(() => {
     if (!editor) return;
@@ -857,7 +764,7 @@ export function TokenizedRichInput({
       </div>
 
       {/* P0.1: Bubble toolbar on text selection (multi-line only) */}
-      {bubbleOpen && bubbleCoords && !singleLine && createPortal(
+      {bubbleOpen && bubbleCoords && !singleLine && format === "message" && createPortal(
         <div
           ref={bubbleRef}
           className="fixed z-[9999] flex items-center gap-0.5 px-1 py-0.5 rounded-md border bg-popover shadow-md animate-in fade-in-0 zoom-in-95 duration-100"

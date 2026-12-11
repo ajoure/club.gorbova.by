@@ -216,36 +216,52 @@ Deno.serve(async (req) => {
       if (!account) throw new Error('email_queue_account_missing');
       const { data: jobs, error: claimError } = await supabase.rpc('claim_manual_broadcast_emails', { _account_id: account.id });
       if (claimError) throw new Error('email_queue_claim_failed');
-      const result = await processManualEmailBatch((jobs || []) as ManualEmailJob[], {
-        now: () => Date.now(),
-        send: async (job) => { await sendEmailViaSMTP({ to: job.recipient, subject: job.subject, html: job.html, account, db: supabase, apiBase: Deno.env.get("SUPABASE_URL")! }); },
-        skipped: async (job) => {
-          await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'skipped', provider: 'smtp', error_code: 'recipient_suppressed' }]);
-          const { error } = await supabase.from('broadcast_email_queue').update({ status: 'failed', error_code: 'recipient_suppressed', updated_at: new Date().toISOString() }).eq('delivery_id', job.delivery_id).eq('status', 'processing');
-          if (error) throw new Error('email_queue_suppression_journal_failed');
-        },
-        accepted: async (job) => {
-          await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'accepted', provider: 'smtp' }]);
-          // SMTP acceptance is durable before optional email-log evidence.
-          const { data: delivery } = await supabase.from('broadcast_deliveries').select('campaign_id,profile_id,user_id').eq('id',job.delivery_id).single();
-          const { data: log } = await supabase.from('email_logs').insert({
-            direction: 'outgoing', from_email: account.from_email || account.email,
-            to_email: job.recipient, subject: job.subject, body_html: job.html, status: 'sent',
-            profile_id: delivery?.profile_id, user_id: delivery?.user_id, provider: 'smtp', template_code: 'mass_broadcast',
-            meta: { broadcast: true, analytics_campaign_id: delivery?.campaign_id, analytics_delivery_id: job.delivery_id },
-          }).select('id').maybeSingle();
-          if (log?.id) await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'accepted', provider: 'smtp', email_log_id: log.id }]);
-        },
-        settle: async (job, status, errorCode, nextAttemptAt) => {
-          const { error } = await supabase.from('broadcast_email_queue').update({ status, error_code: errorCode || null, next_attempt_at: nextAttemptAt || new Date().toISOString(), updated_at: new Date().toISOString() }).eq('delivery_id',job.delivery_id).eq('status','processing');
-          if (error) throw new Error('email_queue_outcome_failed');
-          if (status === 'failed' || status === 'uncertain') await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'failed', provider: 'smtp', error_code: errorCode, metadata: { manual_email_queue: true, outcome_unknown: status === 'uncertain' } }]);
-        },
-        cooldown: async (until) => {
-          const { error } = await supabase.from('broadcast_email_queue_gate').update({ next_batch_at: until }).eq('account_id',account.id);
-          if (error) throw new Error('email_queue_cooldown_failed');
-        },
-      });
+      let result;
+      let batchError: unknown;
+      try {
+        result = await processManualEmailBatch((jobs || []) as ManualEmailJob[], {
+          now: () => Date.now(),
+          pause: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+          send: async (job) => { await sendEmailViaSMTP({ to: job.recipient, subject: job.subject, html: job.html, account, db: supabase, apiBase: Deno.env.get("SUPABASE_URL")! }); },
+          skipped: async (job) => {
+            await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'skipped', provider: 'smtp', error_code: 'recipient_suppressed' }]);
+            const { error } = await supabase.from('broadcast_email_queue').update({ status: 'failed', error_code: 'recipient_suppressed', updated_at: new Date().toISOString() }).eq('delivery_id', job.delivery_id).eq('status', 'processing');
+            if (error) throw new Error('email_queue_suppression_journal_failed');
+          },
+          accepted: async (job) => {
+            await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'accepted', provider: 'smtp' }]);
+            // SMTP acceptance is durable before optional email-log evidence.
+            const { data: delivery } = await supabase.from('broadcast_deliveries').select('campaign_id,profile_id,user_id').eq('id',job.delivery_id).single();
+            const { data: log } = await supabase.from('email_logs').insert({
+              direction: 'outgoing', from_email: account.from_email || account.email,
+              to_email: job.recipient, subject: job.subject, body_html: job.html, status: 'sent',
+              profile_id: delivery?.profile_id, user_id: delivery?.user_id, provider: 'smtp', template_code: 'mass_broadcast',
+              meta: { broadcast: true, analytics_campaign_id: delivery?.campaign_id, analytics_delivery_id: job.delivery_id },
+            }).select('id').maybeSingle();
+            if (log?.id) await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'accepted', provider: 'smtp', email_log_id: log.id }]);
+          },
+          settle: async (job, status, errorCode, nextAttemptAt) => {
+            const { error } = await supabase.from('broadcast_email_queue').update({ status, error_code: errorCode || null, next_attempt_at: nextAttemptAt || new Date().toISOString(), ...(status === 'queued' && !errorCode ? { attempts: Math.max(0, job.attempts - 1) } : {}), updated_at: new Date().toISOString() }).eq('delivery_id',job.delivery_id).eq('status','processing');
+            if (error) throw new Error('email_queue_outcome_failed');
+            if (status === 'failed' || status === 'uncertain') await applyAnalyticsOutcomes(supabase, [{ id: job.delivery_id, status: 'failed', provider: 'smtp', error_code: errorCode, metadata: { manual_email_queue: true, outcome_unknown: status === 'uncertain' } }]);
+          },
+          cooldown: async (until) => {
+            const { error } = await supabase.from('broadcast_email_queue_gate').update({ next_batch_at: until }).eq('account_id',account.id);
+            if (error) throw new Error('email_queue_cooldown_failed');
+          },
+        });
+      } catch (error) {
+        batchError = error;
+        throw error;
+      } finally {
+        // Refresh only durable payload jobs, including a quarantined lost worker.
+        // A reconciliation failure must stay visible rather than claim success.
+        const { error } = await supabase.rpc('reconcile_broadcast_email_queue', { _account_id: account.id });
+        if (error) {
+          if (!batchError) throw new Error('email_queue_reconciliation_failed');
+          console.error('[email-broadcast] queue reconciliation failed after a batch error');
+        }
+      }
       return new Response(JSON.stringify({ success: true, ...result }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     const {
@@ -268,6 +284,10 @@ Deno.serve(async (req) => {
     const productContextId = (product_context_id && product_context_id !== 'all') ? product_context_id : null;
     const isDryRun = dry_run === true;
     const isTestSelf = test_self === true;
+    const isScheduledEmail = isSystemActor && (analytics_send_mode === 'scheduled' || analytics_send_mode === 'recurring');
+    if (isScheduledEmail && (!analytics_run_id || !analytics_template_id || !analytics_campaign_id)) {
+      return new Response(JSON.stringify({ error: 'scheduled_email_identity_required' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
     const allowFullAudience = allow_full_audience === true;
     const confirmFullAudienceText = typeof confirm_full_audience_text === 'string' ? confirm_full_audience_text : null;
 
@@ -708,7 +728,7 @@ Deno.serve(async (req) => {
     const deliveryByProfileId = new Map(
       analyticsDeliveries.map((delivery) => [delivery.profileId, delivery]),
     );
-    if (!isSystemActor && !isTestSelf) {
+    if ((!isSystemActor && !isTestSelf) || isScheduledEmail) {
       const jobs = filteredProfiles.filter((profile) => profile.email).map((profile) => {
         const delivery = deliveryByProfileId.get(profile.profile_id);
         if (!delivery) throw new Error('analytics_delivery_missing');
@@ -718,12 +738,13 @@ Deno.serve(async (req) => {
           html: instrumentEmailHtml(resolveSystemTokens(resolveContactTokens(htmlAfterCf, profile), broadcastNow), analyticsTracking.get(delivery.id) ?? { clickTokens: new Map() }),
         };
       });
-      // Only explicit NEW manual sends enqueue payloads. No old campaigns are
-      // discovered or resumed here. A retry of the same run keeps unique jobs.
+      // Only explicit NEW manual or scheduled/recurring dispatches enqueue
+      // payloads. No historic campaigns are discovered or resumed here.
+      // Delivery identity and the atomic enqueue RPC prevent duplicate jobs.
       const { error: enqueueError } = await supabase.rpc('enqueue_manual_broadcast_emails', { _jobs: jobs });
       if (enqueueError) throw new Error('email_queue_prepare_failed');
       await supabase.from('audit_logs').insert({ actor_user_id: user?.id, action: 'email_mass_broadcast_queued', meta: { total: jobs.length, subject, analytics_campaign_id: analyticsContext.campaignId, analytics_run_id: analyticsContext.runId } });
-      return new Response(JSON.stringify({ success: true, queued: jobs.length, sent: 0, failed: 0, analytics_campaign_id: analyticsContext.campaignId }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ success: true, queued: jobs.length, delivery_pending: jobs.length > 0, sent: 0, failed: 0, analytics_campaign_id: analyticsContext.campaignId }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
     const analyticsOutcomes: AnalyticsOutcome[] = [];

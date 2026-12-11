@@ -927,6 +927,7 @@ export default function AdminEmail() {
               <div className="space-y-2">
                 <Label>Тело письма (HTML)</Label>
                 <TokenizedRichInput
+                  format="html-source"
                   value={templateDialog.template.body_html}
                   onChange={(val) => {
                     setTemplateValidationError(null);

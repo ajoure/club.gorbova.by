@@ -243,6 +243,7 @@ export function BroadcastTemplateDialog({
               <div className="space-y-2">
                 <Label>Текст письма</Label>
                 <TokenizedRichInput
+                  format="html-source"
                   value={emailBodyHtml}
                   onChange={setEmailBodyHtml}
                   tokenContext="messages"

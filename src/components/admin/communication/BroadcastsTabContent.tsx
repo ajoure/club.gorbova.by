@@ -2100,6 +2100,7 @@ export function BroadcastsTabContent() {
                   <Label>Текст письма (HTML)</Label>
                   <BroadcastEmailImageUpload />
                   <TokenizedRichInput
+                    format="html-source"
                     value={emailBody}
                     onChange={setEmailBody}
                     tokenContext="messages"

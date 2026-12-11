@@ -16,6 +16,7 @@ export class BroadcastSmtpError extends Error {
 
 export interface QueueDependencies {
   now: () => number;
+  pause: (ms: number) => Promise<void>;
   send: (job: ManualEmailJob) => Promise<void>;
   skipped?: (job: ManualEmailJob) => Promise<void>;
   accepted: (job: ManualEmailJob) => Promise<void>;
@@ -31,9 +32,16 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
   let failed = 0;
   let deferred = 0;
   let skipped = 0;
+  let lastAttemptAt: number | null = null;
   for (let index = 0; index < jobs.length; index++) {
     const job = jobs[index];
-    if (deps.now() - started > 60_000) {
+    // Ten claims per minute is also paced within the batch, so a cron tick
+    // cannot burst ten fresh SMTP connections at the provider at once.
+    if (lastAttemptAt !== null) {
+      const remainingDelay = 6_000 - (deps.now() - lastAttemptAt);
+      if (remainingDelay > 0) await deps.pause(remainingDelay);
+    }
+    if (deps.now() - started >= 60_000) {
       for (const remaining of jobs.slice(index)) {
         await deps.settle(remaining, "queued");
         deferred++;
@@ -41,6 +49,7 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
       break;
     }
     try {
+      lastAttemptAt = deps.now();
       await deps.send(job);
     } catch (error) {
       if (error instanceof SuppressedBroadcastRecipient) {
@@ -54,11 +63,19 @@ export async function processManualEmailBatch(jobs: ManualEmailJob[], deps: Queu
         continue;
       }
       // A definite 4xx SMTP rejection is safe to retry after a cooldown.
-      if (error instanceof BroadcastSmtpError && !error.ambiguous && (error.code === 0 || (error.code >= 400 && error.code < 500)) && job.attempts < 8) {
+      if (error instanceof BroadcastSmtpError && !error.ambiguous && (error.code === 0 || (error.code >= 400 && error.code < 500))) {
         const retryAt = new Date(deps.now() + 15 * 60_000).toISOString();
         await deps.cooldown(retryAt);
-        for (const remaining of jobs.slice(index)) {
-          await deps.settle(remaining, "queued", `smtp_temporary_${error.code}`, retryAt);
+        if (job.attempts < 8) {
+          await deps.settle(job, "queued", `smtp_temporary_${error.code}`, retryAt);
+          deferred++;
+        } else {
+          await deps.settle(job, "failed", `smtp_rejected_${error.code}`);
+          failed++;
+        }
+        for (const remaining of jobs.slice(index + 1)) {
+          // Claimed but never attempted: do not consume its retry allowance.
+          await deps.settle(remaining, "queued", undefined, retryAt);
           deferred++;
         }
         break;
