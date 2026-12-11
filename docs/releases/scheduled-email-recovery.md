@@ -20,3 +20,8 @@ HTML-body поля используют format=html-source: URL и HTML сохр
 Vitest: real TipTap editor paste inside src, literal codec roundtrip, Telegram regression; SMTP pacing/450/cooldown/exhaustion/journalfailure; isolated PostgreSQL staleclaims/acceptance/dedupe/ACL/new lifecycle alongside orphan legacyrun/recurring race. Deno check entrypoints. Production build.
 
 Досылка старых писем отдельна. Код/merge/deploy не разрешают backfill или повтор.
+
+## Аварийный hold подготовки
+После прерывания dispatcher его метка сохраняется, а через10min расписание получает paused и metadata.email_queue_dispatch_error=dispatch_interrupted_no_retry. Это намеренный hold до сверки, не команда повторить кампанию. Обычная кнопка «Включить» метку не снимает: использовать её для этого случая нельзя. Перед восстановлением оператор проверяет точный template/run/campaign, существование очереди и результаты SMTP; подтверждает отсутствие живого прежнего dispatcher. Принятые SMTP и uncertain delivery не возвращаются в queued. Только после этой сверки и отдельного решения по конкретному расписанию допускается адресное снятие точной метки с CAS по её исходному timestamp; новая дата/следующий recurring slot задаются отдельно. Без такой сверки hold сохраняется. UI для отдельной процедуры сверки/снятия метки — follow-up, не часть этого выпуска.
+
+Скорость ограничена консервативно: 5–10 писем в минуту с учётом времени SMTP и минутного cron; аудитория порядка330 адресатов занимает35–70min без временных отказов. Письма по событиям сохраняют прежний синхронный путь, их перевод в очередь отдельно не поручался.
