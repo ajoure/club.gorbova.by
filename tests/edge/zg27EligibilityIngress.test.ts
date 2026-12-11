@@ -1,3 +1,4 @@
+import * as checkoutDiagnostics from '../../supabase/functions/bepaid-create-token/diagnostics';
 import { describe, expect, it, vi } from 'vitest';
 import { load } from './zg27-ingress-harness';
 import * as guard from '../../supabase/functions/_shared/zg27-checkout-guard';
@@ -117,6 +118,7 @@ for (const endpoint of ['bepaid-create-token', 'public-create-installment-link']
     const f = fixture(); Object.assign(f.state.offer, { offer_type: 'invoice', payment_method: 'bank_transfer' });
     f.db.auth.getUser = async () => ({ data: { user: { id: 'recipient', email: 'synthetic@example.invalid' } }, error: null });
     const h = load(`supabase/functions/${endpoint}/index.ts`, {
+      './diagnostics.ts': checkoutDiagnostics,
       'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-checkout-guard.ts': guard,
       '../_shared/cors.ts': cors,
       '../_shared/sales-runtime/checkout-auth.ts': { cbAlumniOfferAllowed: async () => true },
