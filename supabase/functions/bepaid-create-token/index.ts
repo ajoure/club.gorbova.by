@@ -5,9 +5,11 @@ import { getBepaidCredsStrict, createBepaidAuthHeader, isBepaidCredsError } from
 import { createPaymentCheckout } from '../_shared/create-payment-checkout.ts';
 import { referralDiscountMeta, resolveReferralCheckoutDiscount } from '../_shared/referral-checkout-discount.ts';
 import { resolveOrderRouting, buildNegativeSnapshot, auditNegativeSnapshot } from '../_shared/crm-routing.ts';
-import { resolveComposableCheckout } from '../_shared/resolve-composable-checkout.ts';
+import { ComposableCheckoutError, resolveComposableCheckout } from '../_shared/resolve-composable-checkout.ts';
 import { materializeComposableOrderGroup } from '../_shared/materialize-composable-order-group.ts';
 import { resolvePublicReturnOrigin } from '../_shared/access-alias-origin.ts';
+
+import { checkoutDiagnosticContext, composableDiagnosticCodes, logCheckoutFailure, type CheckoutDiagnosticStage } from './diagnostics.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -54,11 +56,13 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
   });
 }
 
-function paymentFallbackResponse(error: string, details?: Record<string, unknown>) {
+function paymentFallbackResponse(error: string, details?: Record<string, unknown>, errorCode?: string, message?: string) {
   return jsonResponse({
     success: false,
     error,
     fallback: true,
+    ...(errorCode ? { error_code: errorCode } : {}),
+    ...(message ? { message } : {}),
     ...(details ? { details } : {}),
   });
 }
@@ -104,6 +108,8 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  let diagnosticContext = checkoutDiagnosticContext();
+  let diagnosticStage: CheckoutDiagnosticStage = 'request_setup';
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -120,6 +126,7 @@ Deno.serve(async (req) => {
       authUserEmail = user?.email?.toLowerCase().trim() || null;
     }
 
+    diagnosticStage = 'request_body';
     const { 
       productId, 
       customerEmail, 
@@ -141,6 +148,9 @@ Deno.serve(async (req) => {
       partnerBonusRequestedMinor,
       partnerBonusCheckoutKey,
     }: CreateTokenRequest = await req.json();
+
+    diagnosticContext = checkoutDiagnosticContext({ productId, offerId, tariffCode, isOneTime, isTrial });
+    diagnosticStage = 'checkout_validation';
 
     if (useMitTokenization) {
       return jsonResponse({
@@ -205,6 +215,7 @@ Deno.serve(async (req) => {
         error instanceof Zg27CheckoutError ? error.status : 409);
     }
 
+    diagnosticStage = 'product_lookup';
     // Try to get product from products_v2 first (new system), then fallback to products (legacy)
     let productInfo: ProductInfo | null = null;
     
@@ -340,6 +351,7 @@ Deno.serve(async (req) => {
       });
     }
 
+    diagnosticStage = 'tariff_lookup';
     // Resolve tariff_id for per-tariff trial scoping
     let resolvedTariffId: string | null = null;
     if (offerId) {
@@ -362,6 +374,7 @@ Deno.serve(async (req) => {
 
     // Check for existing trial usage for this product+tariff (prevent repeat trials per tariff)
     if (isTrial && (userId || authUserId)) {
+      diagnosticStage = 'trial_eligibility';
       const checkUserId = userId || authUserId;
       let trialQuery = supabase
         .from('subscriptions_v2')
@@ -388,6 +401,7 @@ Deno.serve(async (req) => {
     }
 
     if (customerPhone || customerFirstName) {
+      diagnosticStage = 'profile_update';
       const fullName = customerFirstName && customerLastName
         ? `${customerFirstName} ${customerLastName}`.trim()
         : customerFirstName || null;
@@ -413,6 +427,7 @@ Deno.serve(async (req) => {
     //   4. requires_card_tokenization === false
     // ────────────────────────────────────────────────────────────────────────
     if (isTrial && productInfo.isV2) {
+      diagnosticStage = 'trial_access';
       let trialOfferRow: {
         id: string;
         amount: number;
@@ -705,6 +720,7 @@ Deno.serve(async (req) => {
     // Provider-aware one-time payment (e.g. consultations). This branch runs before any bePaid
     // credentials/order/bootstrap work, so Stripe-only offers never try bePaid and never fallback to bePaid.
     if (isOneTime) {
+      diagnosticStage = 'one_time_tariff';
       console.log('[bepaid-create-token] One-time payment: early provider-aware createPaymentCheckout');
 
       let tariffIdForCheckout: string | null = null;
@@ -727,13 +743,13 @@ Deno.serve(async (req) => {
       }
 
       if (!tariffIdForCheckout) {
-        console.error('[bepaid-create-token] Cannot resolve tariff_id for early one-time checkout', { tariffCode, offerId, productId });
+        logCheckoutFailure(diagnosticContext, diagnosticStage, 'tariff_resolution_failed', null);
         return paymentFallbackResponse('Не удалось определить тариф для оплаты. Попробуйте ещё раз.', {
           flow: 'one_time_checkout_early',
           productId,
           tariffCode: tariffCode || null,
           offerId: offerId || null,
-        });
+        }, 'tariff_resolution_failed');
       }
 
       let effectiveProvider: 'bepaid' | 'stripe' = 'bepaid';
@@ -763,61 +779,82 @@ Deno.serve(async (req) => {
       }
 
       const origin = resolvePublicReturnOrigin(req.headers.get('origin'));
-      const composableQuote = offerId
-        ? await resolveComposableCheckout(supabase, {
-            parentOfferId: offerId,
-            addonOfferIds,
-          })
-        : null;
-      const checkoutResult = await createPaymentCheckout({
-        supabase,
-        user_id: userId as string,
-        product_id: productId,
-        tariff_id: tariffIdForCheckout,
-        amount: Math.round((composableQuote?.total ?? productInfo.price) * 100),
-        payment_type: 'one_time',
-        description: composableQuote
-          ? composableQuote.items.map((item) => item.product_name).join('; ')
-          : (description || productInfo.name),
-        offer_id: offerId,
-        origin,
-        actor_type: 'system',
-        provider: effectiveProvider,
-        account_code: effectiveAccountCode,
-        currency: productInfo.currency || (effectiveProvider === 'stripe' ? 'BYN' : undefined),
-        customer_credit_requested_minor: Math.max(0, Math.round(Number(customerCreditRequestedMinor ?? 0))),
-        customer_credit_checkout_key:
-          typeof customerCreditCheckoutKey === 'string' && customerCreditCheckoutKey.length <= 200
-            ? customerCreditCheckoutKey
-            : undefined,
-        partner_bonus_requested_minor: isOneTime
-          ? Math.max(0, Math.round(Number(partnerBonusRequestedMinor ?? 0)))
-          : 0,
-        partner_bonus_checkout_key:
-          typeof partnerBonusCheckoutKey === 'string' && partnerBonusCheckoutKey.length <= 200
-            ? partnerBonusCheckoutKey
-            : undefined,
-        meta_extra: {
-          composable_checkout: composableQuote,
-          provider_choice_resolution: {
-            mode: 'fixed',
-            chosen: effectiveProvider,
-            allowed_payment_providers: allowedPaymentProviders.length > 0 ? allowedPaymentProviders : null,
-            source: 'tariff_offer_meta_acquiring',
+      diagnosticStage = 'composable_quote';
+      let composableQuote: Awaited<ReturnType<typeof resolveComposableCheckout>> | null = null;
+      try {
+        composableQuote = offerId
+          ? await resolveComposableCheckout(supabase, { parentOfferId: offerId, addonOfferIds })
+          : null;
+      } catch (error) {
+        const typed = error instanceof ComposableCheckoutError && composableDiagnosticCodes.has(error.code);
+        const code = typed ? error.code : 'composable_checkout_failed';
+        logCheckoutFailure(diagnosticContext, diagnosticStage, code, error);
+        // Preserve the legacy HTTP-200 fallback; typed status is additive metadata only.
+        return paymentFallbackResponse('Payment service error', {
+          provider: 'bepaid', flow: 'unexpected_error',
+          ...(typed && [400, 404, 409, 500].includes(error.status) ? { error_status: error.status } : {}),
+        }, code, 'Не удалось проверить состав покупки. Сообщите поддержке код ошибки.');
+      }
+      diagnosticStage = 'create_checkout';
+      let checkoutResult: Awaited<ReturnType<typeof createPaymentCheckout>>;
+      try {
+        checkoutResult = await createPaymentCheckout({
+          supabase,
+          user_id: userId as string,
+          product_id: productId,
+          tariff_id: tariffIdForCheckout,
+          amount: Math.round((composableQuote?.total ?? productInfo.price) * 100),
+          payment_type: 'one_time',
+          description: composableQuote
+            ? composableQuote.items.map((item) => item.product_name).join('; ')
+            : (description || productInfo.name),
+          offer_id: offerId,
+          origin,
+          actor_type: 'system',
+          provider: effectiveProvider,
+          account_code: effectiveAccountCode,
+          currency: productInfo.currency || (effectiveProvider === 'stripe' ? 'BYN' : undefined),
+          customer_credit_requested_minor: Math.max(0, Math.round(Number(customerCreditRequestedMinor ?? 0))),
+          customer_credit_checkout_key:
+            typeof customerCreditCheckoutKey === 'string' && customerCreditCheckoutKey.length <= 200
+              ? customerCreditCheckoutKey
+              : undefined,
+          partner_bonus_requested_minor: isOneTime
+            ? Math.max(0, Math.round(Number(partnerBonusRequestedMinor ?? 0)))
+            : 0,
+          partner_bonus_checkout_key:
+            typeof partnerBonusCheckoutKey === 'string' && partnerBonusCheckoutKey.length <= 200
+              ? partnerBonusCheckoutKey
+              : undefined,
+          meta_extra: {
+            composable_checkout: composableQuote,
+            provider_choice_resolution: {
+              mode: 'fixed',
+              chosen: effectiveProvider,
+              allowed_payment_providers: allowedPaymentProviders.length > 0 ? allowedPaymentProviders : null,
+              source: 'tariff_offer_meta_acquiring',
+            },
           },
-        },
-      });
+        });
+      } catch (error) {
+        // The helper may throw AFTER provider/order persistence: never retry or switch provider here.
+        logCheckoutFailure(diagnosticContext, diagnosticStage, 'payment_checkout_failed', error);
+        return paymentFallbackResponse('Payment service error', {
+          provider: 'bepaid', flow: 'unexpected_error',
+        }, 'payment_checkout_failed', 'Не удалось завершить подготовку оплаты. Сообщите поддержке код ошибки.');
+      }
 
       if (!checkoutResult.success) {
-        console.error('[bepaid-create-token] early createPaymentCheckout failed:', checkoutResult.error);
+        logCheckoutFailure(diagnosticContext, diagnosticStage, 'payment_checkout_rejected', { message: checkoutResult.error });
         return paymentFallbackResponse(checkoutResult.error, {
           flow: 'one_time_checkout_early',
           productId,
           offerId: offerId || null,
           provider: effectiveProvider,
-        });
+        }, 'payment_checkout_rejected');
       }
       if (composableQuote && checkoutResult.order_id) {
+        diagnosticStage = 'materialize_order';
         try {
           await materializeComposableOrderGroup(supabase, {
             primaryOrderId: checkoutResult.order_id,
@@ -826,11 +863,11 @@ Deno.serve(async (req) => {
             idempotencyKey: `card:${checkoutResult.order_id}`,
           });
         } catch (error) {
-          console.error('[bepaid-create-token] composable materialization failed', error);
+          logCheckoutFailure(diagnosticContext, diagnosticStage, 'composable_materialization_failed', error);
           return paymentFallbackResponse('Не удалось сохранить состав покупки. Платёж не начат.', {
             flow: 'one_time_checkout_early',
             orderId: checkoutResult.order_id,
-          });
+          }, 'composable_materialization_failed');
         }
       }
 
@@ -847,6 +884,7 @@ Deno.serve(async (req) => {
 
     // PATCH-D: Get bePaid credentials STRICTLY from integration_instances (NO env fallback).
     // Loaded only for non-Stripe/non-one-time legacy bePaid flows.
+    diagnosticStage = 'credentials';
     const credsResult = await getBepaidCredsStrict(supabase);
     if (isBepaidCredsError(credsResult)) {
       console.error('[create-token] bePaid credentials error:', credsResult.error);
@@ -859,6 +897,7 @@ Deno.serve(async (req) => {
     console.log('[create-token] Using bePaid credentials from:', bepaidCreds.creds_source);
 
     // Get payment settings - use integration_instances values if available, fallback to payment_settings
+    diagnosticStage = 'payment_settings';
     const { data: settings } = await supabase
       .from('payment_settings')
       .select('key, value');
@@ -970,6 +1009,7 @@ Deno.serve(async (req) => {
     }
     console.log('Final payment amount:', paymentAmount, 'BYN');
 
+    diagnosticStage = 'create_order';
     // Create order in database (using legacy orders table for compatibility)
     const { data: order, error: orderError } = await supabase
       .from('orders')
@@ -1000,13 +1040,14 @@ Deno.serve(async (req) => {
       .single();
 
     if (orderError) {
-      console.error('Failed to create order:', orderError);
+      logCheckoutFailure(diagnosticContext, diagnosticStage, 'order_creation_failed', orderError);
       return new Response(
-        JSON.stringify({ success: false, error: 'Failed to create order' }),
+        JSON.stringify({ success: false, error: 'Failed to create order', error_code: 'order_creation_failed' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
+    diagnosticStage = 'persist_result';
     console.log('Created order:', order.id, 'for user:', userId, 'amount:', paymentAmount);
 
     // For admin test payments, skip bePaid integration.
@@ -1452,10 +1493,10 @@ Deno.serve(async (req) => {
     );
 
   } catch (error) {
-    console.error('Error creating payment token:', error);
+    logCheckoutFailure(diagnosticContext, diagnosticStage, 'payment_service_error', error);
     return paymentFallbackResponse('Payment service error', {
       provider: 'bepaid',
       flow: 'unexpected_error',
-    });
+    }, 'payment_service_error');
   }
 });
