@@ -3599,6 +3599,7 @@ export type Database = {
           education_condition: Json | null
           email_body_html: string | null
           email_only_when_no_telegram: boolean
+          email_queue_dispatch_started_at: string | null
           email_subject: string | null
           failed_count: number | null
           id: string
@@ -3639,6 +3640,7 @@ export type Database = {
           education_condition?: Json | null
           email_body_html?: string | null
           email_only_when_no_telegram?: boolean
+          email_queue_dispatch_started_at?: string | null
           email_subject?: string | null
           failed_count?: number | null
           id?: string
@@ -3678,6 +3680,7 @@ export type Database = {
           education_condition?: Json | null
           email_body_html?: string | null
           email_only_when_no_telegram?: boolean
+          email_queue_dispatch_started_at?: string | null
           email_subject?: string | null
           failed_count?: number | null
           id?: string
@@ -29262,6 +29265,10 @@ export type Database = {
           provider_payment_id: string
           receipt_url: string
         }[]
+      }
+      reconcile_broadcast_email_queue: {
+        Args: { _account_id: string }
+        Returns: Json
       }
       record_club_paid_lesson_correction: {
         Args: {
