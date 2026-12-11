@@ -113,4 +113,3 @@ function parseMarkdownText(text: string): JSONContent[] {
 
   return nodes.length > 0 ? nodes : [{ type: "text", text }];
 }
-

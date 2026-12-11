@@ -90,4 +90,3 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.claim_manual_broadcast_emails(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_manual_broadcast_emails(uuid) TO service_role;
-
