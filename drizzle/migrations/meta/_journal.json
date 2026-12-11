@@ -351,6 +351,13 @@
       "when": 1796649190279,
       "tag": "0049_zg27_bank_current_pages",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797004146798,
+      "tag": "0050_scheduled_email_queue_lifecycle",
+      "breakpoints": true
     }
   ]
 }
