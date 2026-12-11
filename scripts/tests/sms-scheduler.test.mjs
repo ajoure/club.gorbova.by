@@ -5,7 +5,9 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import {webcrypto} from 'node:crypto';
 const source=readFileSync(new URL('../../supabase/functions/process-scheduled-broadcasts/index.ts',import.meta.url),'utf8');
-const script=ts.transpileModule(source.replace(/^import .*;\r?\n/gm,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+// Load the real folder-local email helpers into the VM, just like Deno imports.
+const helper=readFileSync(new URL('../../supabase/functions/process-scheduled-broadcasts/emailRunProgress.ts',import.meta.url),'utf8').replace(/^export /gm,'');
+const script=ts.transpileModule(helper+'\n'+source.replace(/^import .*;\r?\n/gm,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const template={id:'11111111-1111-4111-8111-111111111111',name:'Synthetic SMS',channels:['sms'],channel:'sms',status:'scheduled',send_mode:'scheduled',approval_status:'approved',next_run_at:'2026-01-01T00:00:00Z',metadata:{sms_text:'Synthetic fixture'},audience_filters:{include:[],exclude:[]},total_runs:0};
 function fixture({enabled=true,approved=true,templates=[{...template}],events=[],sms={sent:1,failed:0,unknown:0,queued:0},smsError=false}={}){
  const calls=[],writes=[];let handler;
@@ -14,7 +16,7 @@ function fixture({enabled=true,approved=true,templates=[{...template}],events=[]
   if(name==='claim_broadcast_automation_deliveries')return{data:events};
   if(name==='compute_next_broadcast_run')return{data:'2027-01-01T00:00:00Z'};
   throw Error(`Unexpected RPC ${name}: SMS-only must not use email/TG audience`);
- },from(table){let op='select',payload,selected=false,single=false;const q={};for(const m of ['select','insert','update','eq','in','not','lte','limit','maybeSingle','single'])q[m]=(...args)=>{if(m==='insert'||m==='update'){op=m;payload=args[0];}if(m==='select')selected=true;if(m==='single'||m==='maybeSingle')single=true;return q;};q.then=(resolve,reject)=>Promise.resolve().then(()=>{
+ },from(table){let op='select',payload,selected=false,single=false;const q={};for(const m of ['select','insert','update','eq','in','not','is','lte','limit','maybeSingle','single'])q[m]=(...args)=>{if(m==='insert'||m==='update'){op=m;payload=args[0];}if(m==='select')selected=true;if(m==='single'||m==='maybeSingle')single=true;return q;};q.then=(resolve,reject)=>Promise.resolve().then(()=>{
   if(op!=='select'){writes.push({table,op,payload});if(table==='broadcast_runs'&&op==='insert')return{data:{id:'22222222-2222-4222-8222-222222222222'},error:null};if(table==='broadcast_templates'&&selected)return{data:[{id:template.id}],error:null};return{data:null,error:null};}
   if(table==='broadcast_dispatcher_config')return{data:{enabled,production_approved:approved},error:null};
   if(table==='broadcast_templates')return{data:single?templates[0]:templates,error:null};
