@@ -551,6 +551,7 @@ export function CommunicationSettingsTabContent() {
               <div className="space-y-2">
                 <Label>HTML-содержимое</Label>
                 <TokenizedRichInput
+                  format="html-source"
                   value={templateDialog.template.body_html}
                   onChange={(val) =>
                     setTemplateDialog((prev) => ({

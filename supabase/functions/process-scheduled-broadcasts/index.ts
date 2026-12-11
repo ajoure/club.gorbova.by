@@ -1,3 +1,4 @@
+import { emailRunProgress, emailDispatchClaim, emailDispatchCompletion } from './emailRunProgress.ts';
 import { drainFunnelQueue } from '../_shared/telegram-funnel.ts';
 import { resolveWebinarBroadcastCounts } from "./webinarRegistration.ts";
 /**
@@ -59,6 +60,8 @@ interface BroadcastTemplate {
   live_event_id: string | null;
   trigger_kind?: string | null;
   metadata?: Record<string, unknown> | null;
+  /** Local proof of the marker acquired by this invocation, never inherited from a read. */
+  owned_email_queue_dispatch_started_at?: string | null;
 }
 
 interface AutomationDelivery {
@@ -75,6 +78,7 @@ interface BroadcastFunctionResult {
   failed?: number;
   skipped?: number;
   queued?: number;
+  delivery_pending?: boolean;
   unknown?: number;
   per_bot?: unknown;
   error?: string;
@@ -217,8 +221,8 @@ Deno.serve(async (req) => {
   let totalSent = 0, totalFailed = 0, totalSkipped = 0;
   const perTemplateLog: unknown[] = [];
 
-  // Existing approved minute cron processes only the new durable manual email
-  // payload queue. Force-template and read-only invocations never drain it.
+  // Existing approved minute cron processes the durable manual and scheduled
+  // email payload queue. Force-template and read-only invocations never drain it.
   if (isCronCaller && !isDryRun && !forceTemplateId) {
     const { data, error } = await supabase.functions.invoke('email-mass-broadcast', {
       headers: { 'x-system-actor': 'broadcast-dispatcher', 'x-broadcast-internal-secret': internalSecret },
@@ -449,12 +453,14 @@ Deno.serve(async (req) => {
     // Skip lock for: dry_run (read-only), force_template_id (operator override).
     // Stable slot key for idempotency — origin scheduled slot, не «минута запуска».
     const slotKey: string = (tpl.next_run_at as string) || `force:${nowIso}`;
+    const emailDispatchStartedAt = new Date().toISOString();
     if (!isDryRun && !forceTemplateId && tpl.next_run_at) {
       const { data: lockedRows, error: lockErr } = await supabase
         .from('broadcast_templates')
-        .update({ next_run_at: null })
+        .update(emailDispatchClaim(channels, emailDispatchStartedAt))
         .eq('id', tpl.id)
         .eq('next_run_at', tpl.next_run_at)
+        .is('email_queue_dispatch_started_at', null)
         .select('id');
       if (lockErr) {
         console.error(`[broadcast-dispatcher] lock failed for ${tpl.id}:`, lockErr);
@@ -466,6 +472,18 @@ Deno.serve(async (req) => {
         perTemplateLog.push({ template_id: tpl.id, skipped: 'lock_lost_to_parallel_tick' });
         continue;
       }
+      if (channels.includes('email')) tpl.owned_email_queue_dispatch_started_at = emailDispatchStartedAt;
+    } else if (!isDryRun && forceTemplateId && channels.includes('email')) {
+      // A force run keeps its original next_run_at until normal advancement,
+      // but still owns the same preparation marker as a scheduled dispatch.
+      const { data: markedRows, error: markerError } = await supabase.from('broadcast_templates')
+        .update(emailDispatchClaim(channels, emailDispatchStartedAt, true))
+        .eq('id', tpl.id).is('email_queue_dispatch_started_at', null).select('id');
+      if (markerError || !markedRows?.length) {
+        perTemplateLog.push({ template_id: tpl.id, error: 'email_dispatch_already_claimed_or_unavailable' });
+        continue;
+      }
+      tpl.owned_email_queue_dispatch_started_at = emailDispatchStartedAt;
     }
 
     // ===== Anti-empty-audience guard =====
@@ -497,22 +515,26 @@ Deno.serve(async (req) => {
         const nowIso2 = new Date().toISOString();
         if (tpl.send_mode === 'recurring' && tpl.recurrence_rule) {
           // Skip this cycle — roll forward to next slot. Status stays 'recurring'.
-          const { data: nextTs } = await supabase
+          const { data: nextTs, error: computeError } = await supabase
             .rpc('compute_next_broadcast_run', { rule: tpl.recurrence_rule, from_ts: nowIso2 });
-          await supabase.from('broadcast_templates').update({
+          if (computeError) {
+            perTemplateLog.push({ template_id: tpl.id, error: 'compute_next_failed_dispatch_unresolved' });
+            continue;
+          }
+          await updateTemplateSchedule(supabase, tpl, {
             last_run_at: nowIso2,
             next_run_at: nextTs ?? null,
             // do NOT increment total_runs/sent_count — nothing was sent
-          }).eq('id', tpl.id);
+          });
         } else {
           // One-shot scheduled: revert to draft so it does NOT re-pick infinitely,
           // but is also NOT falsely marked as 'sent'. Operator must re-schedule.
-          await supabase.from('broadcast_templates').update({
+          await updateTemplateSchedule(supabase, tpl, {
             status: 'draft',
             send_mode: 'manual',
             next_run_at: null,
             last_run_at: nowIso2,
-          }).eq('id', tpl.id);
+          });
         }
 
         // Audit log: explicit warning so operator sees it.
@@ -539,6 +561,7 @@ Deno.serve(async (req) => {
 
     // Per-channel send
     let templateSent = 0, templateFailed = 0;
+    let emailPending = false;
     // Telegram and Email executions of one scheduled template share one
     // campaign id, while retaining their existing per-channel run ids.
     const analyticsCampaignId = crypto.randomUUID();
@@ -667,13 +690,12 @@ Deno.serve(async (req) => {
         const skipped = Number(result.skipped || 0);
         templateSent += sent;
         templateFailed += failed;
+        const queuedEmail = channel === 'email' && result.delivery_pending === true;
+        emailPending ||= queuedEmail;
 
         await supabase.from('broadcast_runs').update({
-          finished_at: new Date().toISOString(),
-          sent_count: sent,
-          failed_count: failed,
+          ...emailRunProgress(queuedEmail, { sent, failed, skipped }, new Date().toISOString()),
           error: channel === 'sms' && Number(result.unknown || 0) > 0 ? 'sms_delivery_unknown_no_retry' : null,
-          skipped_count: skipped,
           audience_snapshot: {
             telegram_count: tgCount,
             email_count: emailCount,
@@ -681,7 +703,8 @@ Deno.serve(async (req) => {
             email_only_when_no_telegram: tpl.email_only_when_no_telegram,
             per_bot: result.per_bot ?? null,
             sms_count: smsCount,
-            sms_queued: result.queued ?? null,
+            sms_queued: channel === 'sms' ? result.queued ?? null : null,
+            email_queued: queuedEmail ? result.queued ?? null : null,
             sms_unknown: result.unknown ?? null,
           },
         }).eq('id', runId);
@@ -689,9 +712,12 @@ Deno.serve(async (req) => {
         const msg = (e as Error).message;
         console.error(`[broadcast-dispatcher] send failed tpl=${tpl.id} ch=${channel}: ${msg}`);
         await supabase.from('broadcast_runs').update({
-          finished_at: new Date().toISOString(),
-          error: msg,
+          // A lost enqueue response is not proof that no payload committed.
+          // Never finish or retry that run while its queue outcome is unknown.
+          ...(channel === 'email' ? {} : { finished_at: new Date().toISOString() }),
+          error: channel === 'email' ? 'email_enqueue_unresolved_no_retry' : msg,
         }).eq('id', runId);
+        if (channel === 'email') emailPending = true;
         templateFailed += 1;
       }
     }
@@ -701,7 +727,7 @@ Deno.serve(async (req) => {
 
     // Advance template state
     if (!isDryRun) {
-      await advanceTemplate(supabase, tpl, false, templateSent, templateFailed);
+      await advanceTemplate(supabase, tpl, false, templateSent, templateFailed, emailPending);
     }
 
     perTemplateLog.push({
@@ -749,6 +775,20 @@ Deno.serve(async (req) => {
  *  - recurring: recompute next_run_at via compute_next_broadcast_run()
  *               If returned null (past ends_at) → status='sent', next_run_at=null
  */
+/** Release only our own marker, in the same mutation as schedule advancement. */
+async function updateTemplateSchedule(
+  supabase: ReturnType<typeof createClient<any>>,
+  tpl: BroadcastTemplate,
+  patch: Record<string, unknown>,
+) {
+  const marker = tpl.owned_email_queue_dispatch_started_at;
+  let update = supabase.from('broadcast_templates')
+    .update(emailDispatchCompletion(patch, Boolean(marker))).eq('id', tpl.id);
+  if (marker) update = update.eq('email_queue_dispatch_started_at', marker);
+  const { data: updatedRows, error } = await update.select('id');
+  if (error || (marker && !updatedRows?.length)) throw new Error('broadcast_schedule_advance_failed');
+}
+
 async function advanceTemplate(
   // Supabase JS 2.45 loses the concrete public schema through ReturnType unless
   // the generic database parameter is fixed; the runtime client remains typed.
@@ -758,6 +798,7 @@ async function advanceTemplate(
   dryRun: boolean,
   sent = 0,
   failed = 0,
+  emailPending = false,
 ) {
   if (dryRun) return;
 
@@ -773,37 +814,32 @@ async function advanceTemplate(
     }
 
     if (nextTs) {
-      await supabase.from('broadcast_templates').update({
+      await updateTemplateSchedule(supabase, tpl, {
         last_run_at: nowIso,
         next_run_at: nextTs,
         total_runs: (tpl.total_runs || 0) + 1,
-        sent_count: (tpl as unknown as { sent_count?: number }).sent_count
-          ? ((tpl as unknown as { sent_count: number }).sent_count + sent) : sent,
-        failed_count: (tpl as unknown as { failed_count?: number }).failed_count
-          ? ((tpl as unknown as { failed_count: number }).failed_count + failed) : failed,
-      }).eq('id', tpl.id);
+        ...(!emailPending ? {
+          sent_count: ((tpl as unknown as { sent_count?: number }).sent_count || 0) + sent,
+          failed_count: ((tpl as unknown as { failed_count?: number }).failed_count || 0) + failed,
+        } : {}),
+      });
     } else {
       // Past ends_at — finalize
-      await supabase.from('broadcast_templates').update({
-        status: 'sent',
+      await updateTemplateSchedule(supabase, tpl, {
+        ...(!emailPending ? { status: 'sent', sent_at: nowIso, sent_count: sent, failed_count: failed } : {}),
         last_run_at: nowIso,
         next_run_at: null,
         total_runs: (tpl.total_runs || 0) + 1,
-        sent_at: nowIso,
-        sent_count: sent,
-        failed_count: failed,
-      }).eq('id', tpl.id);
+      });
     }
   } else {
     // One-shot scheduled
-    await supabase.from('broadcast_templates').update({
-      status: 'sent',
+    await updateTemplateSchedule(supabase, tpl, {
+      // Do not overwrite SQL completion if the worker has already finished.
+      ...(!emailPending ? { status: 'sent', sent_at: nowIso, sent_count: sent, failed_count: failed } : {}),
       last_run_at: nowIso,
       next_run_at: null,
       total_runs: (tpl.total_runs || 0) + 1,
-      sent_at: nowIso,
-      sent_count: sent,
-      failed_count: failed,
-    }).eq('id', tpl.id);
+    });
   }
 }
