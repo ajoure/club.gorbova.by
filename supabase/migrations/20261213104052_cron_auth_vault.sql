@@ -13,6 +13,10 @@ DECLARE
   legacy_pattern text;
   failure_code text;
 BEGIN
+  -- The managed postgres role can call cron.alter_job but cannot UPDATE
+  -- cron.job directly (including SELECT FOR UPDATE). Serialize cooperating
+  -- releases without widening that ACL; mutation stays inside pg_cron's API.
+  PERFORM pg_advisory_xact_lock(hashtextextended('gorbova:cron-auth-vault:20:29', 0));
   IF current_setting('standard_conforming_strings') <> 'on' THEN
     RAISE EXCEPTION 'cron_auth_vault_string_mode_changed';
   END IF;
@@ -24,7 +28,7 @@ BEGIN
       'system_health_full_check_cron_secret', '''source''\s*,\s*''cron''', '''source'', ''cron''')
   ) AS t(job_id,job_name,function_name,vault_name,body_pattern,body_arguments)
   LOOP
-    SELECT * INTO STRICT existing_job FROM cron.job WHERE jobid=target.job_id FOR UPDATE;
+    SELECT * INTO STRICT existing_job FROM cron.job WHERE jobid=target.job_id;
     IF existing_job.jobname IS DISTINCT FROM target.job_name
       OR existing_job.active IS DISTINCT FROM true
       OR existing_job.schedule IS DISTINCT FROM '* * * * *'

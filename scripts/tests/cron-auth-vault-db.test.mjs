@@ -118,5 +118,30 @@ test('native migration: exact conversion, replay, drift, rollback and runtime mi
     const initialId=sql("SELECT id FROM vault.secrets WHERE name='telegram_media_worker_cron_secret'");sql(migration);
     assert.equal(sql("SELECT id FROM vault.secrets WHERE name='telegram_media_worker_cron_secret'"),initialId);
     assert.equal(sql('SELECT count(*)FROM vault.secrets'),'2');
+    // Managed postgres has SELECT but no table/column UPDATE on cron.job.
+    // pg_cron's C API authorizes the owning job role internally. This isolated
+    // PL/pgSQL fixture uses SECURITY DEFINER only to model that API boundary;
+    // production's function definition/ACL is neither replaced nor widened.
+    fixture();
+    sql(`CREATE ROLE cron_migrator NOLOGIN NOSUPERUSER;
+      GRANT USAGE ON SCHEMA cron,vault,net TO cron_migrator;
+      GRANT SELECT ON cron.job,vault.secrets,vault.decrypted_secrets TO cron_migrator;
+      GRANT INSERT ON vault.secrets TO cron_migrator;
+      ALTER FUNCTION cron.alter_job(bigint,text,text,text,text,boolean) SECURITY DEFINER;`);
+    assert.equal(sql("SELECT has_table_privilege('cron_migrator','cron.job','UPDATE') OR has_any_column_privilege('cron_migrator','cron.job','UPDATE')"),'f');
+    const forbiddenLock = migration.replace('FROM cron.job WHERE jobid=target.job_id;',
+      'FROM cron.job WHERE jobid=target.job_id FOR UPDATE;');
+    assert.notEqual(forbiddenLock,migration);
+    const beforeAcl = state();
+    const rejected = run('psql',args,'SET ROLE cron_migrator;\n'+forbiddenLock);
+    assert.notEqual(rejected.status,0,'old row lock must fail under managed ACL');
+    assert.match(rejected.stderr,/cron_auth_vault_migration_rejected/);
+    assert.equal(state(),beforeAcl,'permission failure rolls back without mutations');
+    sql('SET ROLE cron_migrator;\n'+migration);
+    assert.ok(sql(readback).split('\n').every(line=>line.split('|').slice(2).every(value=>value==='t')));
+    assert.equal(sql('SELECT to_jsonb(j)FROM cron.job j WHERE jobid=44'),oldOther);
+    assert.equal(sql('SELECT count(*)FROM net.requests'),'0');
+    const afterAcl = state();sql('SET ROLE cron_migrator;\n'+migration);
+    assert.equal(state(),afterAcl,'restricted-role replay has no writes');
   } finally { command('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']); }
 });

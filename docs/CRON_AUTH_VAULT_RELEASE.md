@@ -26,6 +26,11 @@ legacy request shapes, including URL, headers and body. Each secret is extracted
 inside PostgreSQL and passed directly to `vault.create_secret`. Values never
 appear in this file, returned result sets or newly written cron commands.
 Existing matching named secrets are reused; mismatches abort without rotation.
+The managed `postgres` role has no direct UPDATE privilege on `cron.job`, so
+the migration does not use `SELECT FOR UPDATE` or change table privileges.
+A transaction advisory lock serializes cooperating executions; job changes
+still use the authorized `cron.alter_job` API. The project Lovable mutex must
+exclude other cron configuration writers during preflight/application.
 The two requests, bodies (`limit:10` / `source:cron`), default HTTP timeout and
 cadences are preserved. No request is enqueued during application.
 
