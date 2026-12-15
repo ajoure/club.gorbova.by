@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRequire } from "node:module";
 import { TokenizedRichInput } from "./TokenizedRichInput";
 
 const editorState = vi.hoisted(() => ({ editor: null as Editor | null }));
@@ -31,6 +32,57 @@ function setup(value: string, format: "message" | "html-source" = "html-source")
 }
 
 describe("email source editor", () => {
+  it("preserves a full multiline document, blank lines, indentation and trailing newline", async () => {
+    const { container, onChange } = setup("");
+    await waitFor(() => expect(editorState.editor).not.toBeNull());
+    const source = '<!doctype html>\n<html lang="ru">\n<head>\n  <style>.mail_box { color:#123456; }</style>\n</head>\n\n<body>\n  <p>Первая строка</p>\n  <a href="https://example.test/a_b?q=1&amp;x=2">{{contact.first_name}}</a>\n</body>\n</html>\n';
+    fireEvent.paste(container.querySelector(".ProseMirror")!, { clipboardData: { getData: (type: string) => type === "text/plain" ? source.replace(/\n/g, "\r\n") : "<p>Preview</p>" } });
+    expect(onChange).toHaveBeenLastCalledWith(source);
+    expect(container.querySelector(".ProseMirror html, .ProseMirror style, .ProseMirror a")).toBeNull();
+    expect(editorState.editor!.state.selection.empty).toBe(true);
+  });
+
+  it("joins pasted lines to the surrounding selection without losing its prefix or suffix", async () => {
+    const { container, onChange } = setup('<p>before REPLACE after</p>');
+    await waitFor(() => expect(editorState.editor).not.toBeNull());
+    act(() => editorState.editor!.commands.setTextSelection({ from: 11, to: 18 }));
+    fireEvent.paste(container.querySelector(".ProseMirror")!, { clipboardData: { getData: () => 'first\n\n  last' } });
+    expect(onChange).toHaveBeenLastCalledWith('<p>before first\n\n  last after</p>');
+  });
+
+  it("can paste when a Fragment from a second module instance is rejected by the active view", async () => {
+    const { container, onChange } = setup("");
+    await waitFor(() => expect(editorState.editor).not.toBeNull());
+    // The published failure is an instanceof boundary: ESM and CJS are real,
+    // distinct module instances, not a mock of the editor's paste handler.
+    const { Fragment } = createRequire(import.meta.url)("prosemirror-model");
+    const editor = editorState.editor!;
+    const foreign = Fragment.fromJSON(editor.schema, [
+      { type: "text", text: "first" }, { type: "hardBreak" }, { type: "text", text: "second" },
+    ]);
+    expect(() => editor.state.tr.replaceWith(1, 1, foreign)).toThrow(/multiple versions of prosemirror-model/);
+    fireEvent.paste(container.querySelector(".ProseMirror")!, { clipboardData: { getData: () => 'first\nsecond' } });
+    expect(onChange).toHaveBeenLastCalledWith('first\nsecond');
+  });
+
+  it.each(['<p>Одна строка <a href="https://example.test/a_b">ссылка</a></p>', 'Обычный текст https://example.test/a_b?q=1&x=2'])('keeps single-line source and ordinary text literal: %s', async source => {
+    const { container, onChange } = setup("");
+    await waitFor(() => expect(editorState.editor).not.toBeNull());
+    fireEvent.paste(container.querySelector(".ProseMirror")!, { clipboardData: { getData: () => source } });
+    expect(onChange).toHaveBeenLastCalledWith(source);
+    expect(container.querySelector(".ProseMirror a")).toBeNull();
+  });
+
+  it("does not delete selected source when the clipboard has no plain text", async () => {
+    const source = '<p>Keep this</p>';
+    const { container, onChange } = setup(source);
+    await waitFor(() => expect(editorState.editor).not.toBeNull());
+    act(() => editorState.editor!.commands.selectAll());
+    fireEvent.paste(container.querySelector(".ProseMirror")!, { clipboardData: { getData: () => '' } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.querySelector(".ProseMirror")!.textContent).toBe(source);
+  });
+
   it("edits HTML without auto-linkifying URLs or interpreting Markdown", async () => {
     const source = '<img src="https://example.test/a_b.png"><p>_literal_ {{contact.first_name}}</p>';
     const { onChange } = setup(source);

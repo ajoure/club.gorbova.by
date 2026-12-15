@@ -427,22 +427,25 @@ export function TokenizedRichInput({
         style: singleLine ? "min-height: 2.25rem" : `min-height: ${Math.max(rows * 1.5, 3)}rem`,
         "data-placeholder": placeholder,
       },
-      handlePaste: (_view, event) => {
+      handlePaste: (view, event) => {
         onPaste?.(event as unknown as ReactClipboardEvent<HTMLDivElement>);
         if (event.defaultPrevented) return true;
         if (format !== "html-source") return false;
         const text = event.clipboardData?.getData("text/plain");
         if (text === undefined) return false;
         event.preventDefault();
-        const doc = parseTokenizedDoc(singleLine ? text.replace(/\n/g, " ") : text, format);
-        // Paste inline with hard breaks: block paragraphs would split an
-        // attribute when a URL is pasted between its quotes.
-        const content = (doc.content || []).flatMap((paragraph, index) => [
-          ...(index ? [{ type: "hardBreak" }] : []),
-          ...(paragraph.content || []),
-        ]);
-        // Insert JSON, never parse the HTML source as browser DOM on paste.
-        editorRef.current?.commands.insertContent(content);
+        if (!text) return true;
+        const normalized = text.replace(/\r\n?/g, "\n");
+        // Build the slice with the active view's schema. TipTap's insertContent
+        // can create a Fragment from another ProseMirror module instance in a
+        // split production bundle; multiline content then throws on replaceWith.
+        const doc = view.state.schema.nodeFromJSON(parseTokenizedDoc(
+          singleLine ? normalized.replace(/\n/g, " ") : normalized, format,
+        ));
+        // Open paragraph edges join the selection, so pasting a URL inside an
+        // attribute stays inline, while actual line breaks remain intact.
+        // This is JSON/text only: pasted HTML is never parsed as browser DOM.
+        view.dispatch(view.state.tr.replaceSelection(doc.slice(1, doc.content.size - 1)).scrollIntoView());
         return true;
       },
       handleKeyDown: (_view, event) => {
