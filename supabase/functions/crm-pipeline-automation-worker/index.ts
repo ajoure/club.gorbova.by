@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.108.2";
 import { corsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
 import { resolveCanonicalPayload } from "../_shared/document-render.ts";
+import { requestHasServiceRoleKey } from "../_shared/service-request-auth.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -217,7 +218,10 @@ Deno.serve(async (req: Request) => {
     workerSecret.length > 0 &&
     providedSecret.length > 0 &&
     timingSafeEqual(workerSecret, providedSecret);
-  if (!secretOk) {
+  // The existing cron calls with the managed service key as Bearer; newer
+  // internal clients put the same exact key in apikey. Neither is a user JWT.
+  // Keep the dedicated worker credential as an independent supported caller.
+  if (!secretOk && !requestHasServiceRoleKey(req, serviceRoleKey)) {
     console.warn(
       JSON.stringify({
         evt: "crm-automation-worker.auth_denied",
