@@ -313,3 +313,15 @@ verify_jwt = false
 # Public illustration reader: fixed private bucket and validated raster UUID paths only.
 [functions.broadcast-email-image]
 verify_jwt = false
+
+# pg_cron uses CRON_SECRET, not a user JWT. These handlers authenticate internally.
+[functions.telegram-media-worker-cron]
+verify_jwt = false
+
+# The authenticated cron wrapper calls this worker with TELEGRAM_MEDIA_WORKER_TOKEN.
+[functions.telegram-media-worker]
+verify_jwt = false
+
+# Internal CRON_SECRET/service key or verified staff role is required by the handler.
+[functions.system-health-full-check]
+verify_jwt = false
