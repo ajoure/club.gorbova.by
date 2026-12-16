@@ -1,3 +1,5 @@
+import {atomicPaidFulfillment} from '../paid-fulfillment-owner.ts';
+import {isPaidFulfillmentHold,paidFulfillmentHoldAck} from '../paid-fulfillment-hold.ts';
 // §A.2 REBILL Materialization — orchestrator (mode=on wired). Shared by canonical webhook and recovery paths.
 // Принимает deps (supabase-like, grant-invoker), возвращает decision + signal.
 // Все БД-операции — через deps interface; offline-тесты через faked deps.
@@ -55,6 +57,7 @@ export interface RebillFlowInput {
 }
 
 export type RebillDecision =
+  | "manual_review"
   | "off_noop"
   | "idempotent_skip"            // REBILL exists + grant already success
   | "resumed_repoint_only"       // REBILL exists, repoint payment, no grant needed (full-refund) / or completed
@@ -106,6 +109,7 @@ export function classifyRebillAccessOutcome(
     case "resumed_grant":
     case "idempotent_skip":
       return "ok";
+    case "manual_review":
     case "resumed_repoint_only":
     case "skip_grant_full_refunded":
     case "skip_sbs_mismatch_pre_check":
@@ -295,6 +299,7 @@ export async function runRebillFlow(
       return {
         decision: "idempotent_skip", mode, proceedLegacy: false,
         rebill_order_id: existing.id,
+        ...(atomicPaidFulfillment(meta)?{grant_result:{success:true,paid_fulfillment:atomicPaidFulfillment(meta)}}:{}),
         existing_rebill_order_id: existing.id,
       };
     }
@@ -357,10 +362,12 @@ export async function runRebillFlow(
     }
 
     const grant = await safeInvokeGrant(deps, existing.id);
+    if(!grant.ok&&grant.held)return {decision:'manual_review',mode,proceedLegacy:false,rebill_order_id:existing.id,reason:grant.error,grant_result:paidFulfillmentHoldAck(grant.error)};
     if (grant.ok) {
       await deps.mergeOrderMeta({
         orderId: existing.id,
         patch: { materialization_status: "success", grant_status: "success",
+          ...(atomicPaidFulfillment(grant.result)?{paid_fulfillment:atomicPaidFulfillment(grant.result)}:{}),
           manual_review: false, last_attempt_at: new Date().toISOString() },
       });
       await deps.writeAudit({
@@ -540,6 +547,7 @@ export async function runRebillFlow(
 
   // 3f) Invoke grant.
   const grant = await safeInvokeGrant(deps, rebillOrderId);
+  if(!grant.ok&&grant.held)return {decision:'manual_review',mode,proceedLegacy:false,rebill_order_id:rebillOrderId,reason:grant.error,grant_result:paidFulfillmentHoldAck(grant.error)};
   if (grant.ok) {
     // PATCH-RB1.2: post-rebind verification BEFORE writing materialized.
     // payments_v2.order_id must equal rebill_order_id; otherwise downgrade.
@@ -571,6 +579,7 @@ export async function runRebillFlow(
     await deps.mergeOrderMeta({
       orderId: rebillOrderId,
       patch: { materialization_status: "success", grant_status: "success",
+          ...(atomicPaidFulfillment(grant.result)?{paid_fulfillment:atomicPaidFulfillment(grant.result)}:{}),
         manual_review: false, last_attempt_at: new Date().toISOString() },
     });
     await deps.writeAudit({
@@ -683,7 +692,7 @@ async function ensurePaymentRepointed(
 async function safeInvokeGrant(
   deps: RebillFlowDeps,
   rebillOrderId: string,
-): Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
+): Promise<{ ok: true; result: unknown } | { ok: false; error: string; held?:boolean }> {
   try {
     const result = await deps.invokeGrantAccess(rebillOrderId);
     // The canonical writer confirms a completed grant with success=true.
@@ -696,6 +705,7 @@ async function safeInvokeGrant(
     // Some legacy guards returned the contradictory shape
     // { success: true, skipped: true }. `skipped` wins: no ledger/access was
     // written, so this is not fulfillment success.
+    if(isPaidFulfillmentHold(r))return {ok:false,error:String(r.reason),held:true};
     if (r.skipped === true) {
       const reason = typeof r.reason === "string" && r.reason
         ? r.reason

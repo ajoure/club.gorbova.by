@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 import { chargeAttemptState, chargeRequest } from '../_shared/pending-charge.ts';
 import { resolveOrderRouting, buildNegativeSnapshot, applyCrmStageOnTerminal } from '../_shared/crm-routing.ts';
@@ -467,11 +468,32 @@ Deno.serve(async (req) => {
         try {
           const grantResult = await supabase.functions.invoke('grant-access-for-order', {
             body: {
-              orderId: order.id,
+              orderId: order.id,paymentId:payment.id,
               grantTelegram: true,
               grantGetcourse: true,
             },
           });
+          if(!grantResult.error&&isPaidFulfillmentHold(grantResult.data)){
+            const reviewReason=paidFulfillmentHoldReason(grantResult.data);
+            let chargeAuditRecorded=false;
+            // Confirmed money and pending access are independent outcomes.
+            try {
+              const audit=await supabase.from('audit_logs').insert({
+                actor_user_id:user.id,target_user_id:user_id,action:'payment.admin_manual_charge',
+                meta:{payment_id:payment.id,order_id:order.id,order_number:orderNumber,
+                  product_id,tariff_id,product_name:product?.name,tariff_name:tariff?.name,
+                  amount:amount/100,currency:'BYN',description,bepaid_uid:chargeResult.uid,
+                  card_brand:paymentMethod.brand,card_last4:paymentMethod.last4,
+                  access_status:'pending_review',manual_review:true,reason:reviewReason},
+              });
+              chargeAuditRecorded=!audit.error;
+            } catch (_) { /* Audit failure cannot turn a confirmed charge into a decline. */ }
+            return new Response(JSON.stringify({...paidFulfillmentHoldAck(reviewReason),
+              success:true,payment_id:payment.id,order_id:order.id,order_number:orderNumber,
+              payment_status:'succeeded',bepaid_uid:chargeResult.uid,charge_audit_recorded:chargeAuditRecorded,
+              access_pending_review:true,access_status:'pending_review'}),
+              {status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
+          }
           console.log('Access grant result:', grantResult.data);
           if (grantResult.error) {
             console.error('Access grant error:', grantResult.error);

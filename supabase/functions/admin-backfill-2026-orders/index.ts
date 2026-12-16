@@ -1,3 +1,5 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason} from '../_shared/paid-fulfillment-hold.ts';
+import {atomicPaidFulfillment} from '../_shared/paid-fulfillment-owner.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildPurchaseSnapshot } from "../_shared/build-purchase-snapshot.ts";
 import { classifyPayment } from "./classifier.ts";
@@ -151,14 +153,17 @@ async function resolveMapping(supabase: any, payment: any): Promise<
 async function invokeFulfillment(
   supabase: any,
   orderId: string,
-): Promise<{ ok: boolean; grant: unknown; getcourse: unknown; error?: string }> {
+): Promise<{ ok: boolean; grant: unknown; getcourse: unknown; error?: string;manual_review?:boolean;reason?:string }> {
+  const {data:paidReceipt,error:receiptError}=await supabase.from("payments_v2").select("provider")
+    .eq("order_id",orderId).eq("status","succeeded").order("paid_at",{ascending:true}).limit(1).maybeSingle();
+  if(receiptError)return {ok:false,grant:null,getcourse:null,error:"fulfillment_receipt_lookup_failed"};
   const { data: grant, error: grantError } = await supabase.functions.invoke(
     "grant-access-for-order",
     {
       body: {
         orderId,
         grantTelegram: true,
-        grantGetcourse: false,
+        grantGetcourse: paidReceipt?.provider==="bepaid",
         source: "admin-backfill-2026-orders",
         context: "historical_payment_recovery",
       },
@@ -167,6 +172,8 @@ async function invokeFulfillment(
   if (grantError) {
     return { ok: false, grant: null, getcourse: null, error: grantError.message };
   }
+  if(isPaidFulfillmentHold(grant))return {ok:false,manual_review:true,reason:paidFulfillmentHoldReason(grant),grant,getcourse:null};
+  if(atomicPaidFulfillment(grant))return {ok:true,grant,getcourse:{owner:'paid_primary'}};
   if ((grant as any)?.success === false || (grant as any)?.error) {
     return {
       ok: false,
@@ -383,7 +390,8 @@ Deno.serve(async (req) => {
         if (!orderId) throw new Error("order_id_missing_after_materialization");
         const fulfillment = await invokeFulfillment(supabase, orderId);
         row.fulfillment = fulfillment;
-        if (!fulfillment.ok) {
+        if(fulfillment.manual_review){row.action="manual_review";row.reason=fulfillment.reason;}
+        else if (!fulfillment.ok) {
           row.action = "error";
           row.reason = `fulfillment_failed:${fulfillment.error}`;
         } else {

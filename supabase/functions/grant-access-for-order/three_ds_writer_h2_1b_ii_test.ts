@@ -9,9 +9,13 @@ type Row = Record<string, any>;
 
 function makeMockSb(state: {
   orders?: Row[]; subscriptions?: Row[]; tariffs?: Row[];
-  profiles?: Row[]; products_v2?: Row[]; entitlements?: Row[];
+  profiles?: Row[]; products_v2?: Row[]; entitlements?: Row[]; payments?: Row[];
 }) {
   const tables: Record<string, Row[]> = {
+    // Existing handler tests also protect the unchanged non-bePaid path.
+    // bePaid's new transactional path is exercised separately below.
+    payments_v2: state.payments ?? (state.orders || []).map(o=>({id:'receipt-'+o.id,
+      order_id:o.id,status:'succeeded',provider:'stripe',paid_at:NOW.toISOString()})),
     orders_v2: state.orders ?? [], subscriptions_v2: state.subscriptions ?? [],
     tariffs: state.tariffs ?? [], profiles: state.profiles ?? [],
     products_v2: state.products_v2 ?? [], entitlements: state.entitlements ?? [],
@@ -25,6 +29,7 @@ function makeMockSb(state: {
       select: () => builder,
       eq: (k: string, v: any) => { filters.push((r) => r[k] === v); return builder; },
       in: (k: string, vs: any[]) => { filters.push((r) => vs.includes(r[k])); return builder; },
+      limit: () => builder,
       order: () => builder,
       maybeSingle: async () => {
         const f = rows.filter((r) => filters.every((fn) => fn(r)));

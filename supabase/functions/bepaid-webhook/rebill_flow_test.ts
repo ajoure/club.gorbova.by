@@ -469,3 +469,32 @@ Deno.test("post-cancel replay resumes payment but still never grants access", as
   assertEquals(state.grantInvocations.length, 0);
   assertEquals(state.insertedPayments.length, 1);
 });
+
+for (const reason of ['legacy_window_unproven','missing_projection'] as const) {
+  for (const resumed of [false,true]) {
+    Deno.test(`durable hold ${reason} ${resumed?'resume':'new'} is ACKed without grant success`,async()=>{
+      const state=newState();
+      const rebillId=resumed?'existing-rebill':'rebill-1';
+      if(resumed)state.rebillByOrderNumber.set(REBILL_NUM,{id:rebillId,order_number:REBILL_NUM,meta:{}});
+      state.grantResults.set(rebillId,{accepted:true,manual_review:true,skipped:true,reason});
+      const result=await runRebillFlow(makeDeps(state),baseInput());
+      assertEquals(result.decision,'manual_review');assertEquals(result.reason,reason);
+      assertEquals(result.proceedLegacy,false);assertEquals(classifyRebillAccessOutcome(result.decision),'skip');
+      assertEquals(state.grantInvocations,[rebillId]);
+      assertEquals(state.metaMerges.some(item=>item.patch.grant_status==='success'||item.patch.materialization_status==='success'),false);
+      assertEquals(state.audits.some(item=>item.action==='bepaid.rebill.materialized'),false);
+    });
+  }
+}
+
+Deno.test('atomic owner survives rebill success and duplicate callback without invoking grant again',async()=>{
+ const state=newState();
+ const marker={owner:'paid_primary',operation_id:'operation',kind:'committed',subscription_id:'canonical-sub'};
+ state.grantResults.set('rebill-1',{success:true,paid_fulfillment:marker});
+ const first=await runRebillFlow(makeDeps(state),baseInput());
+ const replay=await runRebillFlow(makeDeps(state),baseInput());
+ assertEquals(first.decision,'materialized');assertEquals(replay.decision,'idempotent_skip');
+ assertEquals((replay.grant_result as any).paid_fulfillment,marker);
+ assertEquals(state.grantInvocations,['rebill-1']);
+ assertEquals(state.inserted.length,1);
+});

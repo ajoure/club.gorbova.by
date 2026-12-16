@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getBepaidCredsStrict, createBepaidAuthHeader, isBepaidCredsError } from '../_shared/bepaid-credentials.ts';
@@ -78,7 +79,8 @@ serve(async (req) => {
           
           if (payment.order_id) {
             await supabase.from('orders_v2').update({ status: 'paid', paid_amount: payment.amount }).eq('id', payment.order_id);
-            await supabase.functions.invoke('grant-access-for-order', { body: { orderId: payment.order_id } });
+            const grant=await supabase.functions.invoke('grant-access-for-order', { body: { orderId: payment.order_id,paymentId:payment.id } });
+            if(!grant.error&&isPaidFulfillmentHold(grant.data)){results.push({id:payment.id,action:'manual_review',reason:paidFulfillmentHoldReason(grant.data),payment_status:'succeeded'});continue;}
           }
           succeeded++;
           results.push({ id: payment.id, action: 'set_succeeded' });

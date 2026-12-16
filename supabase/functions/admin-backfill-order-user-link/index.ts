@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason} from '../_shared/paid-fulfillment-hold.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -185,7 +186,7 @@ Deno.serve(async (req) => {
       });
       const grant = await grantResponse.json().catch(() => null);
       const granted = grantResponse.ok && grant?.success === true;
-      outcomes.push({ order_id: candidate.order_id, linked: true, granted, resolution: candidate.resolution, ...(granted ? {} : { error: "grant_failed" }) });
+      outcomes.push({ order_id: candidate.order_id, linked: true, granted, resolution: candidate.resolution, ...(granted ? {} : isPaidFulfillmentHold(grant)?{manual_review:true,reason:paidFulfillmentHoldReason(grant)}:{ error: "grant_failed" }) });
 
       await admin.from("audit_logs").insert({
         actor_type: "system",

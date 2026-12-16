@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason} from '../_shared/paid-fulfillment-hold.ts';
 // admin-create-deal-from-payment (Stage 2R)
 // - RBAC: has_admin_section_access(actor, 'payments','manage')
 // - Server-computed request_hash (SHA-256 over normalized payload)
@@ -227,7 +228,7 @@ Deno.serve(async (req) => {
           (grantResult as any)?.error ||
           (grantResult as any)?.warning ||
           grantError?.message ||
-          "grant_not_confirmed";
+          (isPaidFulfillmentHold(grantResult)?paidFulfillmentHoldReason(grantResult):"grant_not_confirmed");
       } else {
         grantSuccess = true;
         subscriptionId = (grantResult as any)?.subscription_id ?? null;
@@ -265,6 +266,7 @@ Deno.serve(async (req) => {
         idempotent_replay: !!result.idempotent_replay,
         request_hash: requestHash,
         grant_success: grantSuccess,
+      ...(["legacy_window_unproven","missing_projection"].includes(grantErrorCode||"")?{manual_review:true,reason:grantErrorCode}:{}),
         grant_error_code: grantErrorCode,
         subscription_id: subscriptionId,
         recalc: result.recalc,
@@ -286,6 +288,7 @@ Deno.serve(async (req) => {
       source_currency: result.source_currency,
       recalc: result.recalc,
       grant_success: grantSuccess,
+      ...(["legacy_window_unproven","missing_projection"].includes(grantErrorCode||"")?{manual_review:true,reason:grantErrorCode}:{}),
       grant_error_code: grantErrorCode,
       subscription_id: subscriptionId,
       offer_id: result.offer_id ?? body.offerId ?? null,
