@@ -275,7 +275,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
     const f=fixture(); const source=readFileSync('supabase/functions/grant-access-for-order/index.ts','utf8');
     const start=source.indexOf('    const tariffId = order.tariff_id;'); const end=source.indexOf('    let paidAddonWindow:',start);
     expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
-    const order={...f.order,product:{},tariff:{meta:{}},purchase_snapshot:{course_access:{kind:'fixed_exclusive_end',timezone:'Europe/Minsk',end_exclusive:'2027-04-30T21:00:00Z'}}};
+    const order={...f.order,product:{id:f.order.product_id,meta:{}},tariff:{meta:{}},purchase_snapshot:{course_access:{kind:'fixed_exclusive_end',timezone:'Europe/Minsk',end_exclusive:'2027-04-30T21:00:00Z'}}};
     const writes=vi.fn();
     class FixedDate extends Date {constructor(value?:any){super(value??'2027-04-30T21:00:00Z')}}
     const h=loadText(`Deno.serve(async()=>{${source.slice(start,end)};writes();return new Response('allowed')})`,{}, {
