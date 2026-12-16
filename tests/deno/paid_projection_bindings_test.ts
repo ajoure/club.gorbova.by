@@ -25,7 +25,7 @@ Deno.test('unpaid identity rejected without provider call',async()=>{
  eq(await h.notification(p('notification'),id),'rejected');
 });
 Deno.test('provider non2xx and semantic errors quarantined',async()=>{
- for(const response of [new Response('',{status:503}),Response.json({success:false}),Response.json({status:'failed'}),Response.json({success:true,telegram_admin:{results:[{error:'synthetic failure'}]}})]){
+ for(const response of [new Response('',{status:503}),Response.json(null),Response.json([]),Response.json({}),Response.json('accepted'),Response.json({success:false}),Response.json({status:'failed'}),Response.json({success:true,telegram_admin:{results:[{error:'synthetic failure'}]}})]){
   const h=createPaidProjectionHandlers(dbMock(),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>response});
   eq(await h.notification(p('notification'),id),'unknown');
  }
@@ -50,9 +50,9 @@ Deno.test('worker exact auth before DB for spoofed claims, missing secret and me
  const empty=createPaidFulfillmentWorker({serviceKey:'',db(){throw Error()}});eq((await empty(new Request('https://synthetic.invalid',{method:'POST'}))).status,401);
 });
 Deno.test('worker recovers orphan pending without webhook, bounded query, unique operation',async()=>{
- let calls=0; const filters:any[]=[]; const query:any={select(){return this},in(...x:any[]){filters.push(x);return this},lt(...x:any[]){filters.push(x);return this},lte(k:string,v:string){eq(k,'next_attempt_at');if(!Number.isFinite(Date.parse(v)))throw Error();return this},order(){return this},limit(n:number){eq(n,20);return Promise.resolve({data:[{fulfillment_id:id},{fulfillment_id:id}],error:null})}};
- const worker=createPaidFulfillmentWorker({serviceKey:'synthetic',db:()=>({from:()=>query}),dispatch:async()=>{calls++;return {results:{notification:'completed'},projection_status:'completed'}}});
- const response=await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{apikey:'synthetic'}}));eq(response.status,200);eq(calls,1);eq(filters,[['state',['pending','rejected']],['attempts',8]]);
+ let calls=0; const reads:any[]=[];
+ const worker=createPaidFulfillmentWorker({serviceKey:'synthetic',db:()=>({rpc(name:string,args:any){reads.push([name,args]);return Promise.resolve({data:[{fulfillment_id:id},{fulfillment_id:id}],error:null})}}),dispatch:async()=>{calls++;return {results:{notification:'completed'},projection_status:'completed'}}});
+ const response=await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{apikey:'synthetic'}}));eq(response.status,200);eq(calls,1);eq(reads,[['list_due_paid_fulfillment_operations',{}]]);
 });
 Deno.test('secondary no-rule path converts prereg and preorder without primary mutation',async()=>{
  const writes:string[]=[]; const rpcs:any[]=[];
@@ -105,16 +105,61 @@ Deno.test('worker existing realtime verifier fails closed before business reads'
  eq(reads,0);eq(verifies,2);
 });
 Deno.test('worker accepts verified existing realtime cron credential without service header',async()=>{
- let reads=0;const q:any={select(){return q},in(){return q},lt(){return q},lte(){return q},order(){return q},limit(){return Promise.resolve({data:[],error:null})}};
- const worker=createPaidFulfillmentWorker({serviceKey:'synthetic-service',db(){reads++;return {from:()=>q}},verifyRealtimeCredential:async candidate=>candidate==='synthetic-existing-cron'});
+ let reads=0;
+ const worker=createPaidFulfillmentWorker({serviceKey:'synthetic-service',db(){reads++;return {rpc(name:string,args:any){eq(name,'list_due_paid_fulfillment_operations');eq(args,{});return Promise.resolve({data:[],error:null})}}},verifyRealtimeCredential:async candidate=>candidate==='synthetic-existing-cron'});
  eq((await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{'x-bepaid-webhook-realtime-cron-secret':'synthetic-existing-cron'}}))).status,200);eq(reads,1);
 });
 Deno.test('eligible partial order retains projections; other statuses have zero external effects',async()=>{
  for(const status of ['partial','pending','refunded','cancelled']){
   let calls=0;const h=createPaidProjectionHandlers(dbMock({status}),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{calls++;return Response.json({success:true})}});
-  for(const stage of ['notification','documents','getcourse'] as const)eq(await h[stage](p(stage),id),status==='partial'?'completed':'rejected');
-  eq(calls,status==='partial'?3:0);
+  for(const stage of ['notification','documents','getcourse'] as const)eq(await h[stage](p(stage),id),status==='partial'&&stage==='getcourse'?'completed':'rejected');
+  eq(calls,status==='partial'?1:0);
  }
+});
+Deno.test('known downstream 200 skips remain retryable and never claim completed delivery',async()=>{
+ const cases: ReadonlyArray<readonly ['notification'|'documents',Record<string,unknown>]>= [
+  ['notification',{skipped:'not_paid',status:'partial'}],
+  ...['order_status_partial','order_status_pending','no_profile','template_missing','template_version_missing','order_not_found'].map(reason=>['documents',{status:'skipped',reason}] as const),
+ ];
+ const {executePaidProjection}=await import('../../supabase/functions/grant-access-for-order/paid_projection.ts');
+ for(const [stage,response] of cases){
+  const db:any=dbMock();let finished:any=null;
+  db.rpc=(name:string,args:any)=>Promise.resolve(name==='claim_paid_fulfillment_intent'?{data:{claimed:true,id,stage,payload:p(stage),claim_token:args.p_token},error:null}:name==='paid_fulfillment_intent_is_eligible'?{data:true,error:null}:(finished=args,{data:true,error:null}));
+  const handlers=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>Response.json(response)});
+  eq(await executePaidProjection(db,id,handlers),'rejected');eq(finished.p_outcome,'rejected');eq(db.mutations,[]);
+ }
+});
+Deno.test('intentional document and notification policy noops are completed',async()=>{
+ for(const [stage,response] of [
+  ['documents',{status:'skipped',reason:'no_active_rule'}],
+  ['documents',{status:'noop',reason:'flag:synthetic=false'}],
+  ['documents',{status:'reused',document_id:id}],
+  ['notification',{skipped:'notifications_suppressed'}],
+ ] as const){
+  const handlers=createPaidProjectionHandlers(dbMock(),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>Response.json(response)});
+  eq(await handlers[stage](p(stage),id),'completed');
+ }
+});
+Deno.test('deferred claim preserves partial intents then delivers once after paid without primary writes',async()=>{
+ const state={status:'partial'};const db:any=dbMock(state);let attempts=0,network=0,done=false;
+ db.rpc=(name:string,args:any)=>{
+  if(name==='claim_paid_fulfillment_intent'){
+   if(state.status!=='paid'||done)return Promise.resolve({data:{claimed:false},error:null});
+   attempts++;return Promise.resolve({data:{claimed:true,id,stage:'documents',payload:p('documents'),claim_token:args.p_token},error:null});
+  }
+  if(name==='paid_fulfillment_intent_is_eligible')return Promise.resolve({data:true,error:null});
+  eq(name,'finish_paid_fulfillment_intent');eq(args.p_outcome,'completed');done=true;return Promise.resolve({data:true,error:null});
+ };
+ const handlers=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{network++;return Response.json({status:'generated',document_id:id})}});
+ const {executePaidProjection}=await import('../../supabase/functions/grant-access-for-order/paid_projection.ts');
+ for(let i=0;i<10;i++)eq(await executePaidProjection(db,id,handlers),'not_claimed');
+ eq(attempts,0);eq(network,0);state.status='paid';
+ eq(await executePaidProjection(db,id,handlers),'completed');eq(await executePaidProjection(db,id,handlers),'not_claimed');
+ eq(attempts,1);eq(network,1);eq(db.mutations,[]);
+});
+Deno.test('ready-operation lookup failure never dispatches anything',async()=>{
+ let calls=0;const worker=createPaidFulfillmentWorker({serviceKey:'synthetic',db:()=>({rpc:()=>Promise.resolve({data:null,error:{message:'synthetic outage'}})}),dispatch:async()=>{calls++;throw Error('must not dispatch')}});
+ eq((await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{apikey:'synthetic'}}))).status,503);eq(calls,0);
 });
 Deno.test('Telegram prior-purchase read errors quarantine instead of granting fallback; verified notfound permits fallback',async()=>{
  const {executePaidProjection}=await import('../../supabase/functions/grant-access-for-order/paid_projection.ts');

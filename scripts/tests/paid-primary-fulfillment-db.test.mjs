@@ -234,5 +234,35 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  assert.match(sql(installmentCall.replaceAll(ids.receipt,'20000000-0000-0000-0000-000000000004')),new RegExp(financialId));
  assert.equal(sql('SELECT count(*)FROM subscriptions_v2'),'1');assert.equal(sql('SELECT count(*)FROM paid_primary_fulfillments'),'1');
  seed();assert.notEqual(run('psql',args,installmentCall).status,0);assert.equal(sql('SELECT count(*)FROM entitlements'),'0');
+ seed();const partialStart=new Date(Date.now()-86400000).toISOString(),partialEnd=new Date(new Date(partialStart).getTime()+30*86400000).toISOString();
+ const partialCall=effects=>invoke(effects).replaceAll('2026-12-01T00:00:00Z',partialStart).replaceAll('2026-12-31T00:00:00Z',partialEnd);
+ sql(`UPDATE orders_v2 SET status='partial';UPDATE payments_v2 SET paid_at='${partialStart}'`);
+ sql(partialCall([{stage:'telegram'},{stage:'documents'},{stage:'notification'}]));
+ const partialIntents=JSON.parse(sql('SELECT jsonb_object_agg(stage,id) FROM paid_fulfillment_intents'));
+ const partialPrimary=sql(`SELECT to_jsonb(e) FROM entitlements e WHERE user_id='${ids.user}'`);
+ const claimDeferred=stage=>sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT claim_paid_fulfillment_intent('${partialIntents[stage]}','60000000-0000-0000-0000-000000000005');`);
+ for(let tick=0;tick<10;tick++)for(const stage of ['documents','notification'])assert.match(claimDeferred(stage),/false/);
+ assert.equal(sql("SELECT bool_and(attempts=0 AND state='pending') FROM paid_fulfillment_intents WHERE stage IN('documents','notification')"),'t');
+ assert.equal(sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT paid_fulfillment_intent_is_eligible('${partialIntents.telegram}');`),'t');
+ assert.match(claimDeferred('telegram'),/true/);
+ sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT finish_paid_fulfillment_intent('${partialIntents.telegram}','60000000-0000-0000-0000-000000000005','completed');`);
+ const due=()=>sql("SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT count(*) FROM list_due_paid_fulfillment_operations();");
+ assert.equal(due(),'0');
+ for(let n=1;n<=26;n++){
+  const suffix=String(n).padStart(12,'0'),oId='91000000-0000-0000-0000-'+suffix,pId='92000000-0000-0000-0000-'+suffix,uId='93000000-0000-0000-0000-'+suffix;
+  sql(`INSERT INTO orders_v2(id,user_id,product_id,tariff_id,status,currency)VALUES('${oId}','${uId}','${ids.product}','${ids.tariff}','${n===26?'paid':'partial'}','BYN');
+  INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('${pId}','${uId}','${oId}','bepaid','succeeded',100,'${partialStart}','BYN','synthetic-readiness-${n}');`);
+  assert.match(sql(partialCall([{stage:'documents'},{stage:'notification'}]).replaceAll(ids.order,oId).replaceAll(ids.receipt,pId)),/committed/);
+ }
+ assert.equal(due(),'1');
+ assert.notEqual(run('psql',args,"SET ROLE authenticated;SET request.jwt.claim.role='authenticated';SELECT * FROM list_due_paid_fulfillment_operations();").status,0);
+ sql(`UPDATE orders_v2 SET status='paid' WHERE id='${ids.order}'`);
+ assert.equal(due(),'2');
+ for(const stage of ['documents','notification']){
+  assert.match(claimDeferred(stage),/true/);assert.match(claimDeferred(stage),/false/);
+  sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT finish_paid_fulfillment_intent('${partialIntents[stage]}','60000000-0000-0000-0000-000000000005','completed');`);
+ }
+ assert.equal(due(),'1');assert.equal(sql(`SELECT to_jsonb(e) FROM entitlements e WHERE user_id='${ids.user}'`),partialPrimary);
+ assert.equal(sql(`SELECT count(*) FROM subscriptions_v2 WHERE user_id='${ids.user}'`),'0');
  }finally{command('pg_ctl',['-D',data,'-m','fast','-w','stop']);}
 });

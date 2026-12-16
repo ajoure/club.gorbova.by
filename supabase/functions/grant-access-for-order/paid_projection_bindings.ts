@@ -32,6 +32,14 @@ export function createPaidProjectionHandlers(db: any, runtime: ProjectionRuntime
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${runtime.serviceKey}` }, body: JSON.stringify(body) });
     if (!response.ok) return 'unknown';
     const result = await response.json();
+    if (!result || typeof result !== 'object' || Array.isArray(result) || !Object.keys(result).length) return 'unknown';
+    // HTTP 200 can prove that no delivery was attempted, rather than completion.
+    // An order may also return to partial between our read and the handler.
+    if (name === 'notify-order-purchased' && result?.skipped === 'not_paid') return 'rejected';
+    if (name === 'canonical-document-payment-hook' && result?.status === 'skipped' &&
+        (String(result.reason).startsWith('order_status_') ||
+         ['no_order_id', 'order_not_found', 'no_profile', 'template_missing', 'template_version_missing'].includes(result.reason)))
+      return 'rejected';
     return hasFailure(result) ? 'unknown' : 'completed';
   };
   const bind = (stage: ProjectionStage, fn: (p: any, o: any, product: any) => Promise<ProjectionOutcome>) =>
@@ -43,6 +51,7 @@ export function createPaidProjectionHandlers(db: any, runtime: ProjectionRuntime
       const { data: o, error } = await db.from('orders_v2').select('*').eq('id', p.order_id).maybeSingle();
       if (error) throw new Error('projection_order_read_failed');
       if (!o || !['paid', 'partial'].includes(o.status) || o.product_id !== p.product_id || o.user_id !== p.user_id || (o.profile_id || null) !== p.profile_id || (o.tariff_id || null) !== p.tariff_id || (o.offer_id || null) !== p.offer_id || !uuid.test(o.user_id)) return 'rejected';
+      if (['documents', 'notification'].includes(stage) && o.status !== 'paid') return 'rejected';
       const { data: product, error: pe } = await db.from('products_v2').select('id,code,name').eq('id', p.product_id).maybeSingle();
       if (pe || !product) throw new Error('projection_product_read_failed');
       return await fn(p, { id: p.order_id, user_id: p.user_id, profile_id: p.profile_id, tariff_id: p.tariff_id, offer_id: p.offer_id }, { ...product, code: p.product_code });

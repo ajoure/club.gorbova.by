@@ -110,3 +110,10 @@ subscription_id; график затем использует существую
 lineage закрывают все stages. Статус `partial` допускается после той же SQL
 проверки оплаты; неизвестный результат проверки prior purchase переводит
 проекцию в unknown, не в ложный not found или выбор запасного правила.
+
+При `partial` первичная выдача и access stages сохраняются. Documents/notification
+ожидают полностью оплаченный заказ: claim не меняет state/attempts, пока status
+не `paid`. Service-only `list_due_paid_fulfillment_operations()` исключает такие
+неподготовленные stages до LIMIT 20 distinct операций, поэтому они не вытесняют
+готовые операции. После `partial`→`paid` выполняются те же pending intents;
+completed/unknown и первичные сроки повторно не обрабатываются.

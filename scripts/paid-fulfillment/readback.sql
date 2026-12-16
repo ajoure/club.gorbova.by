@@ -6,7 +6,7 @@ SELECT proname,prosecdef,proconfig,
  has_function_privilege('anon',oid,'EXECUTE') AS anon_execute,
  has_function_privilege('authenticated',oid,'EXECUTE') AS authenticated_execute,
  has_function_privilege('service_role',oid,'EXECUTE') AS service_execute
-FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN('commit_paid_primary_fulfillment','claim_paid_fulfillment_intent','finish_paid_fulfillment_intent','paid_fulfillment_intent_is_eligible');
+FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN('list_due_paid_fulfillment_operations','commit_paid_primary_fulfillment','claim_paid_fulfillment_intent','finish_paid_fulfillment_intent','paid_fulfillment_intent_is_eligible');
 SELECT jobname,schedule,active,
  command LIKE '%vault.decrypted_secrets%' AND command LIKE '%bepaid_webhook_realtime_queue_cron_secret%' AS vault_reference,
  command LIKE '%/functions/v1/paid-fulfillment-worker%' AS worker_route

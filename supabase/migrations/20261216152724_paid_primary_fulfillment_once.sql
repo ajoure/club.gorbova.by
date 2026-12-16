@@ -18,13 +18,27 @@ ALTER TABLE public.paid_fulfillment_intents ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.paid_primary_fulfillments,public.paid_fulfillment_intents FROM PUBLIC,anon,authenticated;
 GRANT SELECT,INSERT,UPDATE ON public.paid_primary_fulfillments,public.paid_fulfillment_intents TO service_role;
 
+CREATE FUNCTION public.list_due_paid_fulfillment_operations()
+RETURNS TABLE(fulfillment_id uuid) LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
+BEGIN
+ IF auth.role() IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'paid_fulfillment_forbidden'; END IF;
+ RETURN QUERY SELECT i.fulfillment_id FROM public.paid_fulfillment_intents i
+ JOIN public.paid_primary_fulfillments f ON f.id=i.fulfillment_id JOIN public.orders_v2 o ON o.id=f.order_id
+ WHERE i.state IN('pending','rejected') AND i.attempts<8 AND i.next_attempt_at<=now()
+  AND(i.stage NOT IN('documents','notification') OR o.status::text='paid')
+ GROUP BY i.fulfillment_id ORDER BY min(i.created_at),i.fulfillment_id LIMIT 20;
+END $$;
+REVOKE ALL ON FUNCTION public.list_due_paid_fulfillment_operations() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.list_due_paid_fulfillment_operations() TO service_role;
+
 CREATE FUNCTION public.claim_paid_fulfillment_intent(p_intent_id uuid,p_token uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE v public.paid_fulfillment_intents%ROWTYPE;
 BEGIN
  IF auth.role() IS DISTINCT FROM 'service_role' OR p_token IS NULL THEN RAISE EXCEPTION 'paid_fulfillment_forbidden'; END IF;
- UPDATE public.paid_fulfillment_intents SET state='processing',claim_token=p_token,attempts=attempts+1,updated_at=now()
- WHERE id=p_intent_id AND state IN('pending','rejected') AND attempts<8 AND next_attempt_at<=now() RETURNING * INTO v;
+ UPDATE public.paid_fulfillment_intents AS i SET state='processing',claim_token=p_token,attempts=i.attempts+1,updated_at=now()
+ WHERE i.id=p_intent_id AND i.state IN('pending','rejected') AND i.attempts<8 AND i.next_attempt_at<=now()
+ AND(i.stage NOT IN('documents','notification') OR EXISTS(SELECT 1 FROM public.paid_primary_fulfillments f JOIN public.orders_v2 o ON o.id=f.order_id WHERE f.id=i.fulfillment_id AND o.status::text='paid')) RETURNING i.* INTO v;
  IF v.id IS NULL THEN RETURN jsonb_build_object('claimed',false); END IF;
  RETURN jsonb_build_object('claimed',true,'id',v.id,'stage',v.stage,'payload',v.payload,'claim_token',v.claim_token);
 END $$;
