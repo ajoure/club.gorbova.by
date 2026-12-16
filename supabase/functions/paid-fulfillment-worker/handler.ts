@@ -1,3 +1,4 @@
+import { PAID_GETCOURSE_RELEASED } from '../_shared/paid-fulfillment-release.ts';
 import { requestHasServiceRoleKey } from '../_shared/service-request-auth.ts';
 import { dispatchPaidFulfillment } from '../_shared/paid-fulfillment-projections.ts';
 export function createPaidFulfillmentWorker(deps: {
@@ -16,7 +17,7 @@ export function createPaidFulfillmentWorker(deps: {
     }
     if (req.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
     const db = deps.db();
-    const { data, error } = await db.rpc('list_due_paid_fulfillment_operations', {});
+    const { data, error } = await db.rpc('list_due_paid_fulfillment_operations', { p_include_getcourse: PAID_GETCOURSE_RELEASED });
     if (error || !Array.isArray(data)) return Response.json({ error: 'pending_read_failed' }, { status: 503 });
     let completed = 0, review = 0;
     for (const id of new Set<string>(data.map(row => row.fulfillment_id))) {

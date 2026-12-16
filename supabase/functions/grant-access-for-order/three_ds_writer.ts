@@ -1,3 +1,4 @@
+import { buildPaidFulfillmentEffects } from '../_shared/paid-fulfillment-release.ts';
 import {planInternalInstallmentSubscription} from './paid_primary_records.ts';
 import type {AtomicPaidFulfillment} from '../_shared/paid-fulfillment-owner.ts';
 import { resolvePaidReceiptForOrder, loadPaidPrimaryExpected } from './paid_primary_snapshot.ts';
@@ -315,7 +316,7 @@ export async function handleThreeDsFinalize(
       entitlement:{mode:ent?'update':'insert',record:{...(ent?{id:ent.id}:{}),product_code:product.code,
         status:'active',expires_at:preserved,meta:{...(ent?.meta as Record<string,unknown>||{}),granted_by:'primary_order_fulfillment'}}},
       subscription:product.entitlement_mode==='order_based_only'?(planInternalInstallmentSubscription(expected,start,end)||{mode:'none',record:{}}):{mode:target?'update':'insert',record:subRecord},
-      disable_auto_renew_ids:[],effects:[{stage:'telegram',payload:{notify_customer:true}},{stage:'getcourse'},{stage:'secondary'},{stage:'documents'},{stage:'notification'}]});
+      disable_auto_renew_ids:[],effects:buildPaidFulfillmentEffects({telegram:true,getcourse:true,notifyCustomer:true})});
     const commit=await commitPaidPrimaryPlan(supabase as any,{orderId,productId:order.product_id,
       receiptId:String(paidReceipt.id),expected,plan});
     if(commit.kind==='manual_review')return {kind:'manual_review',operation_id:commit.operation_id,reason:commit.reason};

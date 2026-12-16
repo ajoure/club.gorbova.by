@@ -2,7 +2,7 @@
 SELECT 'operations' AS kind,count(*) FROM public.paid_primary_fulfillments UNION ALL SELECT 'intents',count(*) FROM public.paid_fulfillment_intents;
 SELECT stage,state,count(*) FROM public.paid_fulfillment_intents GROUP BY stage,state ORDER BY stage,state;
 SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid IN('public.paid_primary_fulfillments'::regclass,'public.paid_fulfillment_intents'::regclass);
-SELECT proname,prosecdef,proconfig,
+SELECT proname,encode(sha256(convert_to(prosrc,'UTF8')),'hex') AS prosrc_sha256,pg_get_function_identity_arguments(oid) AS arguments,pg_get_function_arguments(oid) AS declared_arguments,prosecdef,proconfig,
  has_function_privilege('anon',oid,'EXECUTE') AS anon_execute,
  has_function_privilege('authenticated',oid,'EXECUTE') AS authenticated_execute,
  has_function_privilege('service_role',oid,'EXECUTE') AS service_execute

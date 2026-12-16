@@ -113,7 +113,7 @@ lineage закрывают все stages. Статус `partial` допуска�
 
 При `partial` первичная выдача и access stages сохраняются. Documents/notification
 ожидают полностью оплаченный заказ: claim не меняет state/attempts, пока status
-не `paid`. Service-only `list_due_paid_fulfillment_operations()` исключает такие
+не `paid`. Service-only `list_due_paid_fulfillment_operations(p_include_getcourse boolean DEFAULT false)` исключает такие
 неподготовленные stages до LIMIT 20 distinct операций, поэтому они не вытесняют
 готовые операции. После `partial`→`paid` выполняются те же pending intents;
 completed/unknown и первичные сроки повторно не обрабатываются.
@@ -141,3 +141,18 @@ bepaid-create-token. Порядок consumer-first/activation/backfill2026/healt
 обязателен. Применение не начинается до отдельного подтверждения координатором
 полномочий на обязательные managed bookkeeping files/commit; этот PR сам по
 себе такого разрешения не даёт.
+
+## Первый выпуск: GetCourse выключен
+
+Первый выпуск не включает внешние отправки в GetCourse. Центральный серверный
+release flag остаётся `false`: новые платные операции не создают GC intent,
+сохранённые GC intents не claim-ятся и не исполняются; legacy inline путь также
+закрыт этим флагом. Другие stages и первичная выдача продолжаются. Исправленная
+форма запроса к существующему обработчику не означает разрешения его вызывать.
+Включение GetCourse требует отдельного решения и отдельной проверки внешнего
+обработчика; endpoint, сохранённые legacy данные и история не исправляются этим
+выпуском. Рассылок, реальных внешних GC заявок и backfill нет.
+
+GC OFF также применяется к readiness до LIMIT: worker передаёт центральный
+false в p_include_getcourse. Сохранённые GC-only операции не вытесняют другие
+готовые операции, остаются pending без claims/attempts и без обновления данных.

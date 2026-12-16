@@ -1,6 +1,7 @@
 // Native PostgreSQL, private Unix socket, synthetic credentials only. Vault and
 // pg_cron API fixtures exercise SQL/rollback semantics, not Vault encryption.
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -171,6 +172,12 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  command('pg_ctl',['-D',data,'-l',join(temp,'server.log'),'-o',`-h '' -k '${socket}' -p 55463`,'-w','start']);
  try{
  sql(setup);sql(migration);
+ for(const match of migration.matchAll(/CREATE FUNCTION public\.(\w+)\((.*?)\)\s*RETURNS/gs)){
+  const end=migration.indexOf('END $$;',match.index)+8,definition=migration.slice(match.index,end),body=definition.split('AS $$')[1].split('$$;')[0];
+  const live=sql(`SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname='${match[1]}'`);
+  assert.equal(live,createHash('sha256').update(body).digest('hex'));
+ }
+
  sql("INSERT INTO scheduled_product_access(status)VALUES('manual_review')");assert.notEqual(run('psql',args,"INSERT INTO scheduled_product_access(status)VALUES('activated')").status,0);
 
  assert.equal(sql('SELECT count(*)FROM net.requests'),'0');
@@ -416,5 +423,21 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  seed();sql(`INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('20000000-0000-0000-0000-000000000009','${ids.user}','${ids.order}','bepaid','succeeded',100,'2026-12-02Z','BYN','synthetic-extra-not-installment');`);
  assert.match(sql(invoke()),/receipt_identity_mismatch/);assert.match(sql(invoke()),/manual_review/);
  assert.equal(sql('SELECT count(*) FROM entitlements'),'0');assert.equal(sql('SELECT count(*) FROM audit_logs'),'0');assert.equal(sql('SELECT count(*) FROM access_grant_ledger'),'0');
+ seed();let otherReady='';
+ for(let n=1;n<=26;n++){
+  const suffix=String(n).padStart(12,'0'),oId='94000000-0000-0000-0000-'+suffix,pId='95000000-0000-0000-0000-'+suffix,uId='96000000-0000-0000-0000-'+suffix;
+  sql(`INSERT INTO orders_v2(id,user_id,product_id,tariff_id,status,currency)VALUES('${oId}','${uId}','${ids.product}','${ids.tariff}','paid','BYN');
+  INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('${pId}','${uId}','${oId}','bepaid','succeeded',100,'2026-12-01Z','BYN','synthetic-gc-readiness-${n}');`);
+  const result=JSON.parse(sql(invoke([{stage:n===26?'telegram':'getcourse'}]).replaceAll(ids.order,oId).replaceAll(ids.receipt,pId)));
+  if(n===26)otherReady=result.operation_id;
+ }
+ const gcDue=flag=>sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT coalesce(jsonb_agg(fulfillment_id),'[]') FROM list_due_paid_fulfillment_operations(${flag});`);
+ assert.deepEqual(JSON.parse(gcDue('false')),[otherReady]);assert.equal(JSON.parse(gcDue('true')).length,20);
+ assert.equal(sql("SELECT bool_and(state='pending' AND attempts=0) FROM paid_fulfillment_intents WHERE stage='getcourse'"),'t');
+ const activeOther=sql(`SELECT id FROM paid_fulfillment_intents WHERE fulfillment_id='${otherReady}'`);
+ const claimOther=()=>sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT claim_paid_fulfillment_intent('${activeOther}','60000000-0000-0000-0000-000000000022');`);
+ assert.match(claimOther(),/true/);assert.match(claimOther(),/false/);
+ sql(`SET ROLE service_role;SET request.jwt.claim.role='service_role';SELECT finish_paid_fulfillment_intent('${activeOther}','60000000-0000-0000-0000-000000000022','completed');`);
+ assert.deepEqual(JSON.parse(gcDue('false')),[]);assert.equal(sql("SELECT bool_and(state='pending' AND attempts=0) FROM paid_fulfillment_intents WHERE stage='getcourse'"),'t');
  }finally{command('pg_ctl',['-D',data,'-m','fast','-w','stop']);}
 });

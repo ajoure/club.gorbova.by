@@ -24,7 +24,7 @@ for(const [file,variable,next] of [
  const end=source.indexOf(next,start);expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
  const effect=vi.fn();
  const h=loadText('Deno.serve(async()=>{'+source.slice(start,end)+';effect();return new Response("wrong")})',{},
- {...holds,[variable]:{data:holds.paidFulfillmentHoldAck('receipt_identity_mismatch'),error:null},payment:{id:'payment'},order:{id:'order'},corsHeaders:{},json:(body:any,status=200)=>new Response(JSON.stringify(body),{status}),effect});
+ {...holds,[variable]:{data:holds.paidFulfillmentHoldAck('receipt_identity_mismatch'),error:null},payment:{id:'payment'},order:{id:'order'},orderNumber:'TEST',user:{id:'staff'},user_id:'buyer',product_id:'product',tariff_id:'tariff',product:{name:'Synthetic'},tariff:{name:'Synthetic'},amount:25000,description:'synthetic',chargeResult:{uid:'uid'},paymentMethod:{brand:'synthetic',last4:'0000'},supabase:{from:()=>({insert:async()=>({error:null})})},corsHeaders:{},json:(body:any,status=200)=>new Response(JSON.stringify(body),{status}),effect});
  const response=await h.handler(new Request('https://synthetic.invalid'));expect(response.status).toBe(200);
  expect((await response.json()).manual_review).toBe(true);expect(effect).not.toHaveBeenCalled();
 });

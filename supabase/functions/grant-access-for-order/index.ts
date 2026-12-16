@@ -1,3 +1,4 @@
+import { PAID_GETCOURSE_RELEASED } from '../_shared/paid-fulfillment-release.ts';
 import { getGroupChildReferences } from './group_child_order.ts';
 import { resolvePaidReceiptForOrder } from './paid_primary_snapshot.ts';
 import { prepareAndCommitPaidPrimary } from './paid_primary_commit.ts';
@@ -2619,7 +2620,7 @@ export async function handleGrantAccessForOrder(req: Request, clientFactory: typ
     }
 
     // 4. Try to sync with GetCourse if applicable
-    if (grantGetcourse && order.offer_id) {
+    if (PAID_GETCOURSE_RELEASED && grantGetcourse && order.offer_id) {
       try {
         const getcourseResponse = await fetch(`${supabaseUrl}/functions/v1/getcourse-grant-access`, {
           method: "POST",

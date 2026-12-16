@@ -28,7 +28,7 @@ ALTER TABLE public.paid_fulfillment_intents ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.paid_primary_fulfillments,public.paid_fulfillment_intents FROM PUBLIC,anon,authenticated;
 GRANT SELECT,INSERT,UPDATE ON public.paid_primary_fulfillments,public.paid_fulfillment_intents TO service_role;
 
-CREATE FUNCTION public.list_due_paid_fulfillment_operations()
+CREATE FUNCTION public.list_due_paid_fulfillment_operations(p_include_getcourse boolean DEFAULT false)
 RETURNS TABLE(fulfillment_id uuid) LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 BEGIN
  IF auth.role() IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'paid_fulfillment_forbidden'; END IF;
@@ -36,10 +36,11 @@ BEGIN
  JOIN public.paid_primary_fulfillments f ON f.id=i.fulfillment_id JOIN public.orders_v2 o ON o.id=f.order_id
  WHERE i.state IN('pending','rejected') AND i.attempts<8 AND i.next_attempt_at<=now()
   AND(i.stage NOT IN('documents','notification') OR o.status::text='paid')
+  AND(i.stage<>'getcourse' OR coalesce(p_include_getcourse,false))
  GROUP BY i.fulfillment_id ORDER BY min(i.created_at),i.fulfillment_id LIMIT 20;
 END $$;
-REVOKE ALL ON FUNCTION public.list_due_paid_fulfillment_operations() FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.list_due_paid_fulfillment_operations() TO service_role;
+REVOKE ALL ON FUNCTION public.list_due_paid_fulfillment_operations(boolean) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.list_due_paid_fulfillment_operations(boolean) TO service_role;
 
 CREATE FUNCTION public.claim_paid_fulfillment_intent(p_intent_id uuid,p_token uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$

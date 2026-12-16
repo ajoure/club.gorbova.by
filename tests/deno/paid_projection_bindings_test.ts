@@ -52,7 +52,7 @@ Deno.test('worker exact auth before DB for spoofed claims, missing secret and me
 Deno.test('worker recovers orphan pending without webhook, bounded query, unique operation',async()=>{
  let calls=0; const reads:any[]=[];
  const worker=createPaidFulfillmentWorker({serviceKey:'synthetic',db:()=>({rpc(name:string,args:any){reads.push([name,args]);return Promise.resolve({data:[{fulfillment_id:id},{fulfillment_id:id}],error:null})}}),dispatch:async()=>{calls++;return {results:{notification:'completed'},projection_status:'completed'}}});
- const response=await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{apikey:'synthetic'}}));eq(response.status,200);eq(calls,1);eq(reads,[['list_due_paid_fulfillment_operations',{}]]);
+ const response=await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{apikey:'synthetic'}}));eq(response.status,200);eq(calls,1);eq(reads,[['list_due_paid_fulfillment_operations',{p_include_getcourse:false}]]);
 });
 Deno.test('secondary no-rule path converts prereg and preorder without primary mutation',async()=>{
  const writes:string[]=[]; const rpcs:any[]=[];
@@ -106,7 +106,7 @@ Deno.test('worker existing realtime verifier fails closed before business reads'
 });
 Deno.test('worker accepts verified existing realtime cron credential without service header',async()=>{
  let reads=0;
- const worker=createPaidFulfillmentWorker({serviceKey:'synthetic-service',db(){reads++;return {rpc(name:string,args:any){eq(name,'list_due_paid_fulfillment_operations');eq(args,{});return Promise.resolve({data:[],error:null})}}},verifyRealtimeCredential:async candidate=>candidate==='synthetic-existing-cron'});
+ const worker=createPaidFulfillmentWorker({serviceKey:'synthetic-service',db(){reads++;return {rpc(name:string,args:any){eq(name,'list_due_paid_fulfillment_operations');eq(args,{p_include_getcourse:false});return Promise.resolve({data:[],error:null})}}},verifyRealtimeCredential:async candidate=>candidate==='synthetic-existing-cron'});
  eq((await worker(new Request('https://synthetic.invalid',{method:'POST',headers:{'x-bepaid-webhook-realtime-cron-secret':'synthetic-existing-cron'}}))).status,200);eq(reads,1);
 });
 Deno.test('eligible partial order retains projections; other statuses have zero external effects',async()=>{
@@ -193,4 +193,25 @@ Deno.test('GetCourse no-mapping is intentional no-op; errors and unproved succes
   let calls=0;const h=createPaidProjectionHandlers(dbMock(),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{calls++;return Response.json(response)}});
   eq(await h.getcourse(p('getcourse'),id),expected);eq(calls,1);
  }
+});
+Deno.test('GetCourse release is closed and central effects omit its intent without fake completion',async()=>{
+ const {PAID_GETCOURSE_RELEASED,buildPaidFulfillmentEffects}=await import('../../supabase/functions/_shared/paid-fulfillment-release.ts');
+ eq(PAID_GETCOURSE_RELEASED,false);
+ for(const getcourse of [true,false]){
+  const effects=buildPaidFulfillmentEffects({telegram:true,getcourse,notifyCustomer:false});
+  eq(effects.map(e=>e.stage),['secondary','telegram','documents','notification']);
+ }
+});
+Deno.test('closed GetCourse dispatcher preserves pre-gate intents without claim and still runs other stages',async()=>{
+ for(const state of ['pending','rejected']){
+  const claimed:string[]=[];let calls=0;
+  const db:any={from(){return{select(){return this},eq(){return this},order(){return Promise.resolve({data:[{id:'gated-id',stage:'getcourse',state},{id,stage:'notification',state:'pending'}],error:null})}}},rpc(name:string,args:any){if(name==='claim_paid_fulfillment_intent'){claimed.push(args.p_intent_id);return Promise.resolve({data:{claimed:true,id:args.p_intent_id,stage:'notification',payload:p('notification'),claim_token:args.p_token},error:null})}return Promise.resolve({data:true,error:null})}};
+  const handler=async()=>{calls++;return 'completed' as const};
+  const result=await dispatchPaidFulfillment(db,id,{getcourse:async()=>{throw Error('GC must not execute')},notification:handler,telegram:handler,secondary:handler,documents:handler});
+  eq(claimed,[id]);eq(calls,1);eq(result.results.getcourse,'release_gated');eq(result.results.notification,'completed');eq(result.projection_status,'pending_review');
+ }
+});
+Deno.test('closed GetCourse-only operation needs no runtime credentials and does not claim',async()=>{
+ const db:any={from(){return{select(){return this},eq(){return this},order(){return Promise.resolve({data:[{id,stage:'getcourse',state:'pending'}],error:null})}}},rpc(){throw Error('must not claim')}};
+ const result=await dispatchPaidFulfillment(db,id);eq(result.results.getcourse,'release_gated');eq(result.projection_status,'pending_review');
 });

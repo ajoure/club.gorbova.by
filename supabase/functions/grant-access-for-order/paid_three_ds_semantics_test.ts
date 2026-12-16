@@ -91,12 +91,12 @@ for(const reason of ['legacy_window_unproven','missing_projection'] as const)Den
  assertEquals(outcome,{kind:'manual_review',operation_id:'op',reason});
 });
 
-Deno.test('bePaid atomic 3DS committed/replay owns GetCourse intent rather than inline webhook',async()=>{
+Deno.test('bePaid atomic 3DS committed/replay retains ownership while GetCourse release gate omits its intent',async()=>{
  for(const replay of [false,true]){
   const {outcome,plan}=await run({replay});
   assertEquals(outcome.paid_fulfillment?.owner,'paid_primary');
   assertEquals(outcome.paid_fulfillment?.kind,replay?'replay':'committed');
-  assertEquals(plan.effects.filter((effect:any)=>effect.stage==='getcourse').length,1);
+  assertEquals(plan.effects.filter((effect:any)=>effect.stage==='getcourse').length,0);
   assertEquals(outcome.kind,replay?'skip_already_processed':'bootstrap_created');
  }
 });
