@@ -135,10 +135,15 @@ interface MockState {
   profiles?: Row[];
   products_v2?: Row[];
   entitlements?: Row[];
+  payments?: Row[];
 }
 
 function makeMockSb(state: MockState) {
   const tables: Record<string, Row[]> = {
+    // Existing handler tests also protect the unchanged non-bePaid path.
+    // bePaid's new transactional path is exercised separately below.
+    payments_v2: state.payments ?? (state.orders || []).map(o=>({id:'receipt-'+o.id,
+      order_id:o.id,status:'succeeded',provider:'stripe',paid_at:NOW.toISOString()})),
     orders_v2: state.orders ?? [],
     subscriptions_v2: state.subscriptions ?? [],
     tariffs: state.tariffs ?? [],
@@ -156,7 +161,9 @@ function makeMockSb(state: MockState) {
     const builder: any = {
       select: (_cols: string) => builder,
       eq: (k: string, v: any) => { filters.push((r) => r[k] === v); return builder; },
+      is: (k: string, v: any) => { filters.push((r) => (r[k] ?? null) === v); return builder; },
       in: (k: string, vs: any[]) => { filters.push((r) => vs.includes(r[k])); return builder; },
+      limit: () => builder,
       order: (_k: string, _opts?: any) => builder,
       maybeSingle: async () => {
         const f = rows.filter((r) => filters.every((fn) => fn(r)));
@@ -408,3 +415,24 @@ for (const months of [6, 9, 12]) {
     }
   });
 }
+
+Deno.test('bePaid paid 3DS uses atomic commit and emits no legacy primary writes', async()=>{
+  const {sb,inserts,updates}=makeMockSb({...baseSeeds(),orders:[{id:'o1',user_id:'u',product_id:'p',tariff_id:'t1',status:'paid'}],
+    payments:[{id:'receipt',order_id:'o1',status:'succeeded',provider:'bepaid',paid_at:NOW.toISOString()}],
+    tariffs:[{id:'t1',access_days:30,amount:100}]});
+  const calls:any[]=[];
+  sb.rpc=async(name:string,args:any)=>{calls.push({name,args});return {data:{kind:'committed',
+    operation_id:'00000000-0000-4000-8000-000000000001',entitlement_id:'ent',subscription_id:'sub',
+    access_start_at:NOW.toISOString(),access_end_at:new Date(NOW.getTime()+30*DAY).toISOString(),intents:[]},error:null};};
+  const result=await handleThreeDsFinalize('o1',{supabase:sb,now:NOW,invokeTelegramGrant:tgSkip});
+  assertEquals(result.kind,'bootstrap_created');assertEquals(calls.length,1);
+  assertEquals(calls[0].name,'commit_paid_primary_fulfillment');
+  assertEquals(calls[0].args.p_plan.window.rule,'three_ds_duration');
+  assertEquals(calls[0].args.p_plan.window.start,NOW.toISOString());
+  assertEquals(inserts.length,0);assertEquals(updates.length,0);
+});
+Deno.test('paid 3DS receipt lookup failure does not fall back to legacy writes', async()=>{
+  const {sb,inserts,updates}=makeMockSb({...baseSeeds(),orders:[{id:'o1',user_id:'u',product_id:'p',tariff_id:'t1',status:'paid'}],payments:[]});
+  const result=await handleThreeDsFinalize('o1',{supabase:sb,now:NOW,invokeTelegramGrant:tgSkip});
+  assertEquals(result.kind,'error');assertEquals(inserts.length,0);assertEquals(updates.length,0);
+});

@@ -50,6 +50,7 @@ export async function checkPriorPurchase(
   excludeOrderId: string,
   requiredTariffId?: string,
   profileId?: string | null,
+  options: { throwOnReadError?: boolean } = {},
 ): Promise<PriorPurchaseResult> {
   const NOT_FOUND: PriorPurchaseResult = {
     found: false,
@@ -65,6 +66,7 @@ export async function checkPriorPurchase(
     .select('id')
     .eq('user_id', userId);
   if (profileErr) {
+    if (options.throwOnReadError) throw new Error('prior_purchase_profile_read_failed');
     console.error('[check-prior-purchase] Profile identity query error:', profileErr.message);
   }
   for (const profile of linkedProfiles || []) {
@@ -114,6 +116,7 @@ export async function checkPriorPurchase(
   const directOrders: any[] = [];
   for (const response of directResults) {
     if (response.error) {
+      if (options.throwOnReadError) throw new Error('prior_purchase_direct_read_failed');
       console.error('[check-prior-purchase] Direct query error:', response.error.message);
       continue;
     }
@@ -150,6 +153,7 @@ export async function checkPriorPurchase(
   const moduleOrders: any[] = [];
   for (const response of moduleResults) {
     if (response.error) {
+      if (options.throwOnReadError) throw new Error('prior_purchase_module_read_failed');
       console.error('[check-prior-purchase] Module fallback query error:', response.error.message);
       continue;
     }

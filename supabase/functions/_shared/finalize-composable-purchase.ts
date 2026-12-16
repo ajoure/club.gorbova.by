@@ -1,3 +1,5 @@
+import {atomicPaidFulfillment,type AtomicPaidFulfillment} from './paid-fulfillment-owner.ts';
+import {isPaidFulfillmentHold} from './paid-fulfillment-hold.ts';
 export interface FinalizeComposablePurchaseInput {
   primaryOrderId: string;
   paymentId?: string | null;
@@ -7,7 +9,9 @@ export interface FinalizeComposablePurchaseInput {
 export interface FinalizedPurchaseItem {
   order_id: string;
   role: "primary" | "addon";
-  state: "granted" | "scheduled" | "already_scheduled";
+  state: "granted" | "scheduled" | "already_scheduled" | "manual_review";
+  paid_fulfillment?:AtomicPaidFulfillment;
+  subscription_id?:string|null;
   scheduled_access_id?: string;
   opens_at?: string | null;
 }
@@ -131,15 +135,20 @@ interface FunctionInvoker {
 async function grantAccessForOrder(
   admin: FunctionInvoker,
   orderId: string,
-): Promise<void> {
+  paymentId?: string | null,
+): Promise<{state:"granted";paid_fulfillment?:AtomicPaidFulfillment;subscription_id?:string|null}|{state:"manual_review";reason:"legacy_window_unproven"|"missing_projection"}> {
   const { data, error } = await admin.functions.invoke(
     "grant-access-for-order",
-    { body: { orderId } },
+    { body: { orderId, ...(paymentId ? { paymentId } : {}) } },
   );
+  const payload=asObject(data);
+  if(!error&&isPaidFulfillmentHold(payload))return {state:'manual_review',reason:payload.reason as 'legacy_window_unproven'|'missing_projection'};
   if (grantFailed(data, error)) {
     const failure = await readGrantInvokeFailure(data, error);
     throw new GrantAccessInvokeError(failure.status, failure.code);
   }
+  const owner=atomicPaidFulfillment(payload);
+  return {state:"granted",...(owner?{paid_fulfillment:owner,subscription_id:owner.subscription_id}:{})};
 }
 
 /**
@@ -154,8 +163,12 @@ export async function finalizeComposablePurchase(
   admin: any,
   input: FinalizeComposablePurchaseInput,
 ): Promise<{
-  ok: true;
-  state: "not_grouped" | "awaiting_full_payment" | "fulfilled";
+  ok: boolean;
+  accepted?:true;
+  subscription_id?:string|null;
+  paid_fulfillment?:AtomicPaidFulfillment;
+  state: "not_grouped" | "awaiting_full_payment" | "fulfilled" | "manual_review";
+  manual_review?:true; reason?:"legacy_window_unproven"|"missing_projection";
   order_group_id?: string;
   items: FinalizedPurchaseItem[];
 }> {
@@ -167,14 +180,18 @@ export async function finalizeComposablePurchase(
   if (groupError) throw new Error(`order_group_lookup_failed:${groupError.message}`);
 
   if (!group) {
-    await grantAccessForOrder(admin, input.primaryOrderId);
+    const grantState=await grantAccessForOrder(admin, input.primaryOrderId, input.paymentId);
     return {
-      ok: true,
-      state: "not_grouped",
+      ok: grantState.state!=="manual_review",
+      ...(grantState.state==="manual_review"?{accepted:true as const}:{}),
+      state: grantState.state==="manual_review"?"manual_review":"not_grouped",
+      ...(grantState.state==="granted"&&grantState.paid_fulfillment?{paid_fulfillment:grantState.paid_fulfillment,subscription_id:grantState.subscription_id}:{}),
+      ...(grantState.state==="manual_review"?{manual_review:true as const,reason:grantState.reason}:{}),
       items: [{
         order_id: input.primaryOrderId,
         role: "primary",
-        state: "granted",
+        state: grantState.state,
+        ...(grantState.state==="granted"&&grantState.paid_fulfillment?{paid_fulfillment:grantState.paid_fulfillment,subscription_id:grantState.subscription_id}:{}),
       }],
     };
   }
@@ -227,6 +244,7 @@ export async function finalizeComposablePurchase(
   if (itemsError) throw new Error(`order_group_items_lookup_failed:${itemsError.message}`);
 
   const results: FinalizedPurchaseItem[] = [];
+  let holdReason:"legacy_window_unproven"|"missing_projection"|undefined;
   const primaryOfferId = (groupItems ?? []).find((item: any) => item.role === "primary")
     ?.offer_id ?? null;
   for (const item of groupItems ?? []) {
@@ -244,11 +262,13 @@ export async function finalizeComposablePurchase(
       fixedDateAlreadyReached;
 
     if (shouldGrantNow) {
-      await grantAccessForOrder(admin, item.order_id);
+      const grantState=await grantAccessForOrder(admin, item.order_id, input.paymentId);
+      if(grantState.state==="manual_review")holdReason=grantState.reason;
       results.push({
         order_id: item.order_id,
         role: item.role,
-        state: "granted",
+        state: grantState.state,
+        ...(grantState.state==="granted"&&grantState.paid_fulfillment?{paid_fulfillment:grantState.paid_fulfillment,subscription_id:grantState.subscription_id}:{}),
       });
       continue;
     }
@@ -313,9 +333,12 @@ export async function finalizeComposablePurchase(
   }
 
   return {
-    ok: true,
-    state: "fulfilled",
+    ok: !results.some(item=>item.state==="manual_review"),
+    ...(results.some(item=>item.state==="manual_review")?{accepted:true as const}:{}),
+    state: results.some(item=>item.state==="manual_review")?"manual_review":"fulfilled",
+    ...(results.some(item=>item.state==="manual_review")?{manual_review:true as const,reason:holdReason}:{}),
     order_group_id: group.id,
+    ...(results.find(item=>item.role==="primary")?.paid_fulfillment?{paid_fulfillment:results.find(item=>item.role==="primary")!.paid_fulfillment,subscription_id:results.find(item=>item.role==="primary")!.subscription_id}:{}),
     items: results,
   };
 }

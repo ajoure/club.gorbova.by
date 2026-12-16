@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldAck,paidFulfillmentHoldReason} from '../../supabase/functions/_shared/paid-fulfillment-hold';
 import { ensureZg27PendingSubscription, requireZg27ReadySubscription, requireZg27ActivatedSubscription } from '../../supabase/functions/_shared/zg27-subscription';
 import { settleZg27InstallmentReceipt } from '../../supabase/functions/_shared/zg27-installment-receipt';
 import { resolveZg27DebtToken } from '../../supabase/functions/_shared/zg27-debt-proof';
@@ -114,7 +115,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
       paymentMethod:'card',body:{},parsedOrderId:'order',effectiveKind:'link',startTime:0,corsHeaders:{},
       validateZg27HostedMeta,handoffZg27HostedReceipt,requireZg27ActivatedSubscription,extractBepaidDescription:()=>null,
       applyCrmStageOnTerminal:async()=>{},consumePaymentLinkForOrder:async()=>{},
-      fetch:access,
+      fetch:access,isPaidFulfillmentHold,paidFulfillmentHoldAck,paidFulfillmentHoldReason,
     });
     expect((await h.handler(new Request('https://synthetic.invalid'))).status).toBe(202);
     expect(f.order.meta).toMatchObject({zg27_mandate_state:'setup_failed',zg27_mandate_reason:'provider_token_missing'});
@@ -140,6 +141,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
     const tx={uid:'receipt2',status:'successful',amount:29667,currency:'BYN',paid_at:'2026-12-18T12:00:00Z'};
     const source=readFileSync('supabase/functions/bepaid-webhook/index.ts','utf8');
     const start=source.indexOf('    // Finite ZG27 callbacks');const end=source.indexOf('    // B3: IDEMPOTENCY GUARD (main branch)',start);
+    expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
     const grant=vi.fn(()=>{throw Error('must not enter generic grant/auto-renew/provider-sync')});
     const h=loadText(`Deno.serve(async()=>{${source.slice(start,end)};grant();return new Response('wrong')})`,{}, {
       paymentV2:pending,transactionStatus:'successful',transaction:tx,supabase:db,settleZg27InstallmentReceipt,corsHeaders:{},grant,
@@ -295,7 +297,8 @@ describe('hosted finite contract and verified receipt handoff', () => {
   });
   it('canonical grant does not select the default card for hosted finite checkout',async()=>{
     const source=readFileSync('supabase/functions/grant-access-for-order/index.ts','utf8');
-    const start=source.indexOf('    const { data: userPaymentMethod } ='); const end=source.indexOf('    // PATCH-ORDER-BASED-SKIP-SUB:',start);
+    const start=source.indexOf('    const { data: userPaymentMethod } ='); const end=source.indexOf('    if (usePaidBoundary)',start);
+    expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
     const effects=vi.fn(()=>{throw Error('must not select default card A')});
     const h=loadText(`Deno.serve(async()=>{${source.slice(start,end)};return new Response(JSON.stringify({hasPaymentMethod,shouldAutoRenew}))})`,{}, {
       zg27End:new Date('2027-04-30T21:00:00Z'),order:{meta:{zg27_installment:{},payment_flow:'renewal_one_time'}},userId:'user',supabase:{from:effects},

@@ -1,3 +1,8 @@
+import {planInternalInstallmentSubscription} from './paid_primary_records.ts';
+import type {AtomicPaidFulfillment} from '../_shared/paid-fulfillment-owner.ts';
+import { resolvePaidReceiptForOrder, loadPaidPrimaryExpected } from './paid_primary_snapshot.ts';
+import { buildPaidPrimaryPlan, commitPaidPrimaryPlan } from './paid_primary_plan.ts';
+import { dispatchPaidFulfillment } from '../_shared/paid-fulfillment-projections.ts';
 import { courseAccessEnd } from '../_shared/course-access-window.ts';
 // PATCH H2.1b-i (writer extension) + H2.1b-ii (race-INSERT guard + entitlement/telegram)
 // Self-contained handler for `context: '3ds_finalize'` payloads to
@@ -16,8 +21,9 @@ import { courseAccessEnd } from '../_shared/course-access-window.ts';
 //                                                            → outcome `incomplete_subscription_completed`
 //        - subscription found, but data inconsistent         → manual_review_existing_subscription_incomplete
 
-export type ThreeDsOutcome =
-  | { kind: "ok"; subscription_id: string; access_end_at: string; next_charge_at_suggested: string | null }
+export type ThreeDsOutcome = ({paid_fulfillment?:AtomicPaidFulfillment} & (
+  | {kind:'manual_review';operation_id:string;reason:'legacy_window_unproven'|'missing_projection'}
+  | { kind: "ok"; subscription_id: string | null; access_end_at: string; next_charge_at_suggested: string | null }
   | {
       kind: "bootstrap_created";
       subscription_id: string;
@@ -63,7 +69,7 @@ export type ThreeDsOutcome =
     }
   | { kind: "skip_concurrent_insert"; reason: string }
   | { kind: "skip_no_order" | "skip_inactive_offer" | "skip_tariff_mismatch"; reason?: string }
-  | { kind: "error"; reason: string };
+  | { kind: "error"; reason: string }));
 
 export type ExtendFromReason =
   | "same_tariff_from_end"
@@ -229,14 +235,20 @@ export async function handleThreeDsFinalize(
   // 1) Load order
   const { data: order, error: orderErr } = await supabase
     .from("orders_v2")
-    .select("id, user_id, product_id, tariff_id, is_trial, trial_end_at, status, meta")
+    .select("id, user_id, product_id, tariff_id, is_trial, trial_end_at, paid_amount, is_deleted, status, meta")
     .eq("id", orderId)
     .maybeSingle();
   if (orderErr) return { kind: "error", reason: `order_load: ${orderErr.message}` };
   if (!order) return { kind: "skip_no_order", reason: "order_not_found" };
+  if(order.is_deleted)return {kind:"error",reason:"paid_primary_order_deleted"};
   if (order.status !== "paid") {
     return { kind: "skip_inactive_offer", reason: `order_status=${order.status}` };
   }
+
+  const paidReceipt = await resolvePaidReceiptForOrder(supabase, orderId);
+  const persistedTrial = !!order.is_trial && !!order.trial_end_at && Number(order.paid_amount || 0) === 0;
+  if (!paidReceipt && !persistedTrial) return {kind:'error',reason:'paid_primary_receipt_required'};
+  const atomicPaid = paidReceipt?.provider === 'bepaid' && !persistedTrial;
 
   // Load the paid tariff before reusing an existing subscription as well.
   let orderTariff: TariffShape | null = null;
@@ -261,6 +273,65 @@ export async function handleThreeDsFinalize(
     .eq("product_id", order.product_id)
     .order("access_end_at", { ascending: false, nullsFirst: false });
   const subs: SubShape[] = (subsRaw || []) as SubShape[];
+
+  const commitPaid = async (target: SubShape | null, reuse: boolean): Promise<ThreeDsOutcome> => {
+    if (!paidReceipt?.id || !paidReceipt.paid_at) return {kind:'error',reason:'paid_primary_receipt_required'};
+    const paidClock = new Date(String(paidReceipt.paid_at));
+    const {data:product,error:productError}=await supabase.from('products_v2').select('code,entitlement_mode').eq('id',order.product_id).maybeSingle();
+    if(productError||!product)return {kind:'error',reason:'paid_primary_product_unavailable'};
+    const expected = await loadPaidPrimaryExpected(supabase, {
+      orderId, productId:order.product_id, productCode:product.code,userId:order.user_id,
+      receiptId:String(paidReceipt.id),subscriptionId:target?.id || null,
+      resolvedSubscriptionEnd:target?.access_end_at || null,
+    });
+    if (reuse && !target?.access_end_at) return {kind:'manual_review_existing_subscription_incomplete',subscription_id:target!.id,reason:'subscription_has_no_access_end_at'};
+    let bonus=0;
+    let prorationMeta: Record<string, unknown> | undefined;
+    if(!reuse&&!fixedCourseEnd&&target?.status==='active'&&target.tariff_id&&target.tariff_id!==order.tariff_id&&orderTariff){
+      const {data:oldTariff,error}=await supabase.from('tariffs').select('id,access_days,amount:price_monthly,meta').eq('id',target.tariff_id).maybeSingle();
+      if(error)return {kind:'error',reason:'paid_primary_tariff_unavailable'};
+      if(oldTariff){
+        const proration=applyProration(target,oldTariff as TariffShape,orderTariff,paidClock);
+        bonus=proration.bonus_days;
+        prorationMeta={old_tariff_id:target.tariff_id,new_tariff_id:order.tariff_id,remaining_days:proration.remaining_days,bonus_days:bonus};
+      }
+    }
+    const {extendFromDate,reason}=resolveExtendFromDate(target,order as OrderShape,paidClock);
+    const start=reuse?paidClock:extendFromDate;
+    const end=reuse&&target?.access_end_at?new Date(target.access_end_at):fixedCourseEnd||new Date(start.getTime()+((orderTariff?.access_days||0)+bonus)*DAY_MS);
+    const next=fixedCourseEnd?null:computeNextChargeAt(end,false).next_charge_at;
+    const ent=expected.entitlement;
+    const preserved=ent?.expires_at&&Date.parse(String(ent.expires_at))>end.getTime()?String(ent.expires_at):end.toISOString();
+    const oldMeta=expected.subscription?.meta as Record<string,unknown> || {};
+    const subRecord:Record<string,unknown>={...(target?{id:target.id}:{}),status:'active',access_end_at:end.toISOString(),
+      ...(target?{}:{access_start_at:start.toISOString()}),tariff_id:order.tariff_id ?? target?.tariff_id,
+      meta:{...oldMeta,...(target?{updated_by:'grant-access-for-order:3ds_finalize'}:{created_by:'grant-access-for-order:3ds_finalize',bootstrap:'recurring'}),extend_from_reason:reason,
+        ...(prorationMeta?{proration:prorationMeta}:{}),
+        ...(target?.status==='past_due'&&!reuse?{reattached_from_order_id:orderId,reattached_at:paidClock.toISOString()}:{}),
+        ...(orderSbs?{bepaid_subscription_id:orderSbs}:{})}};
+    const plan=buildPaidPrimaryPlan({window:{start:start.toISOString(),end:end.toISOString(),
+      rule:reuse?'three_ds_existing':fixedCourseEnd?'fixed_course':bonus?'three_ds_proration':'three_ds_duration'},
+      entitlement:{mode:ent?'update':'insert',record:{...(ent?{id:ent.id}:{}),product_code:product.code,
+        status:'active',expires_at:preserved,meta:{...(ent?.meta as Record<string,unknown>||{}),granted_by:'primary_order_fulfillment'}}},
+      subscription:product.entitlement_mode==='order_based_only'?(planInternalInstallmentSubscription(expected,start,end)||{mode:'none',record:{}}):{mode:target?'update':'insert',record:subRecord},
+      disable_auto_renew_ids:[],effects:[{stage:'telegram',payload:{notify_customer:true}},{stage:'getcourse'},{stage:'secondary'},{stage:'documents'},{stage:'notification'}]});
+    const commit=await commitPaidPrimaryPlan(supabase as any,{orderId,productId:order.product_id,
+      receiptId:String(paidReceipt.id),expected,plan});
+    if(commit.kind==='manual_review')return {kind:'manual_review',operation_id:commit.operation_id,reason:commit.reason};
+    await dispatchPaidFulfillment(supabase,commit.operation_id);
+    if(!commit.subscription_id){
+      if(product.entitlement_mode!=='order_based_only')return {kind:'error',reason:'paid_primary_subscription_missing'};
+      return {kind:'ok',subscription_id:null,access_end_at:commit.access_end_at,next_charge_at_suggested:null,paid_fulfillment:{owner:'paid_primary',operation_id:commit.operation_id,kind:commit.kind,subscription_id:null}};
+    }
+    const paid_fulfillment:AtomicPaidFulfillment={owner:'paid_primary',operation_id:commit.operation_id,kind:commit.kind,subscription_id:commit.subscription_id};
+    const common={paid_fulfillment,subscription_id:commit.subscription_id,access_end_at:commit.access_end_at,
+      next_charge_at_suggested:next,entitlement_id:commit.entitlement_id};
+    if(commit.kind!=='committed')return {kind:'skip_already_processed',...common};
+    if(!target)return {kind:'bootstrap_created',bootstrap:'recurring',...common};
+    if(reuse)return {kind:'incomplete_subscription_completed',reason:'atomic_existing_subscription_repair',...common};
+    return {kind:'extended',extend_from_reason:reason,
+      extended_by_days:Math.max(0,Math.round((end.getTime()-Date.parse(target.access_end_at||start.toISOString()))/DAY_MS)),...common};
+  };
 
   // 2a) B.1: sbs-multi guard FIRST (highest signal).
   if (orderSbs) {
@@ -287,6 +358,7 @@ export async function handleThreeDsFinalize(
 
   // 3) If we have a sub by order_id or sbs → reuse path, check entitlement state.
   if (reusedSub) {
+    if (atomicPaid) return await commitPaid(reusedSub,true);
     const entitlementState = await loadPrimaryEntitlement(supabase, order.user_id, order.product_id);
     const entitlementValid = entitlementState?.expires_at
       ? new Date(entitlementState.expires_at).getTime() > now.getTime()
@@ -379,6 +451,7 @@ export async function handleThreeDsFinalize(
 
   // 6a) CREATE NEW (with best-effort pre-INSERT re-check).
   if (classification.decision === "create_new") {
+    if (atomicPaid) return await commitPaid(null,false);
     const trial = bootstrapTrial(order as OrderShape);
     const { extendFromDate, reason } = resolveExtendFromDate(null, order as OrderShape, now);
     let accessEndAt: Date;
@@ -484,6 +557,7 @@ export async function handleThreeDsFinalize(
 
   // 6b) SINGLE candidate → extend / reattach / proration
   const sub = classification.candidates[0];
+  if (atomicPaid) return await commitPaid(sub,false);
   const prevStatus = sub.status;
   const sameTariff = !!sub.tariff_id && !!order.tariff_id && sub.tariff_id === order.tariff_id;
 

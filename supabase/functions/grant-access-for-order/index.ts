@@ -1,3 +1,8 @@
+import { getGroupChildReferences } from './group_child_order.ts';
+import { resolvePaidReceiptForOrder } from './paid_primary_snapshot.ts';
+import { prepareAndCommitPaidPrimary } from './paid_primary_commit.ts';
+import { dispatchPaidFulfillment } from '../_shared/paid-fulfillment-projections.ts';
+import { classifyPaidPrimaryReplay } from './paid_primary_plan.ts';
 import { requireZg27ReadySubscription } from '../_shared/zg27-subscription.ts';
 import { zg27FixedEnd, cappedZg27Merge } from '../_shared/zg27-access-policy.ts';
 import { hasHistoricalReceiptMarker } from './historical-receipt-guard.ts';
@@ -230,7 +235,7 @@ async function getRecurringAmount(order: any, supabase: any): Promise<number> {
   return recurringAmount;
 }
 
-Deno.serve(async (req) => {
+export async function handleGrantAccessForOrder(req: Request, clientFactory: typeof createClient = createClient) {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -238,7 +243,7 @@ Deno.serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const supabase = clientFactory(supabaseUrl, supabaseServiceKey);
 
     const _body = await req.json().catch(() => ({}));
 
@@ -402,6 +407,7 @@ Deno.serve(async (req) => {
       // outcomes so 3DS purchases receive the same delivery processing.
       const notifyEligible = ![
         'error',
+        'manual_review',
         'manual_review_multi_candidate',
         'manual_review_multi_candidate_sbs',
         'manual_review_existing_subscription_incomplete',
@@ -409,9 +415,9 @@ Deno.serve(async (req) => {
         'skip_inactive_offer',
         'skip_tariff_mismatch',
       ].includes(outcome.kind);
-      if (notifyEligible) await triggerOrderPurchasedNotification(orderId);
+      if (notifyEligible && !outcome.paid_fulfillment) await triggerOrderPurchasedNotification(orderId);
       return new Response(
-        JSON.stringify({ context: '3ds_finalize', outcome, request_id: requestId }),
+        JSON.stringify({ context: '3ds_finalize', outcome,...('paid_fulfillment' in outcome?{paid_fulfillment:outcome.paid_fulfillment}:{}), request_id: requestId }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -446,6 +452,9 @@ Deno.serve(async (req) => {
       );
     }
 
+    if(order.is_deleted === true)return new Response(JSON.stringify({success:false,error:'paid_primary_order_deleted'}),
+      {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
+
     // Referral access is owned by its independent source and outbox, never by
     // paid-order fulfillment (which can create provider subscriptions).
     if (order.meta?.financial_kind === 'referral_redemption') {
@@ -471,6 +480,21 @@ Deno.serve(async (req) => {
     if (exactAccessTarget && !exactAccessOrderAllowed(order.status, (order.product as any)?.entitlement_mode)) {
       return new Response(JSON.stringify({ success: false, error: 'exact_access_order_not_eligible' }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const persistedFreeTrial = order.is_trial === true && order.meta?.source === 'trial_no_card' &&
+      Number(order.paid_amount || 0) === 0;
+    if (!adminManualAccessEdit && !persistedFreeTrial && ['paid','partial'].includes(order.status) &&
+        Number(order.final_price || 0) > 0) {
+      let earlyReceipt = await resolvePaidReceiptForOrder(supabase, orderId, _body.paymentId);
+      if (!earlyReceipt && shouldAlignPaidAddonWindow({customDays:customAccessDays,customEnd:customAccessEndAt,
+        customStart:customAccessStartAt,source:_body.source,callerType:caller.type})) {
+        const addon = await resolvePaidCourseAddonWindow(supabase,order,order.product?.code || '',new Date());
+        const refs = addon && getGroupChildReferences(order.meta);
+        if(refs)earlyReceipt=await resolvePaidReceiptForOrder(supabase,orderId,refs.paymentId,true);
+      }
+      if (!earlyReceipt) return new Response(JSON.stringify({success:false,error:'paid_primary_receipt_required'}),
+        {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
 
     // ── PATCH-GRANT-ACCESS-ELIGIBILITY-V1 / ELIG-C1-SHADOW ─────────────
@@ -707,10 +731,11 @@ Deno.serve(async (req) => {
 
     // Resolve once, before replay detection. orders_v2 has no paid_at column.
     let confirmedPaidAt: string | null = null;
-    if (!customAccessStartAt) {
+    let confirmedReceiptProvider: string | null = null;
+    {
       const { data: firstSuccessfulPayment, error: paymentWindowError } = await supabase
         .from("payments_v2")
-        .select("paid_at")
+        .select("paid_at,provider")
         .eq("order_id", orderId)
         .eq("status", "succeeded")
         .not("paid_at", "is", null)
@@ -722,8 +747,27 @@ Deno.serve(async (req) => {
           { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
       confirmedPaidAt = firstSuccessfulPayment?.paid_at ?? null;
+      confirmedReceiptProvider = firstSuccessfulPayment?.provider ?? null;
+    }
+    if (_body.paymentId) {
+      const groupedReceipt = await resolvePaidReceiptForOrder(supabase, orderId, _body.paymentId);
+      confirmedPaidAt ??= groupedReceipt?.paid_at as string | null ?? null;
+      confirmedReceiptProvider = groupedReceipt?.provider as string | null ?? null;
     }
     confirmedPaidAt ??= paidAddonWindow?.paidAt ?? null;
+    if (!isNoCardTrial && ['paid', 'partial'].includes(order.status) &&
+        Number(order.final_price || 0) > 0 && !confirmedPaidAt) {
+      return new Response(JSON.stringify({success:false,error:'paid_primary_receipt_required'}),
+        {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    }
+
+    const paidAddonRefs = paidAddonWindow ? getGroupChildReferences(order.meta) : null;
+    if(paidAddonRefs){
+      const addonReceipt = await resolvePaidReceiptForOrder(supabase,orderId,paidAddonRefs.paymentId,true);
+      if(!addonReceipt)throw new Error('paid_primary_addon_receipt_required');
+      confirmedReceiptProvider=String(addonReceipt.provider);
+    }
+    const usePaidBoundary = confirmedReceiptProvider === 'bepaid' && !isNoCardTrial;
     let paymentWindow: ReturnType<typeof resolveGrantPaymentWindow>;
     try {
       paymentWindow = resolveGrantPaymentWindow({
@@ -736,32 +780,54 @@ Deno.serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    // PATCH-ORDER-BASED-SKIP-SUB: Check entitlement_mode from products_v2.
+    // If product is order_based_only, skip subscription creation/extension entirely.
+    const { data: productEntMode, error: productEntModeError } = await supabase
+      .from('products_v2')
+      .select('entitlement_mode')
+      .eq('id', productId)
+      .maybeSingle();
+
+    const isOrderBasedOnly = productEntMode?.entitlement_mode === 'order_based_only';
+
+    if (productEntModeError || !productEntMode) return new Response(
+      JSON.stringify({ success: false, error: 'product_entitlement_mode_unavailable' }),
+      { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+
     // ── IDEMPOTENCY HARD GUARD ──────────────────────────────────────────
     // If this order already fulfilled (both entitlement AND subscription exist
     // for the CORRECT product_id), return strict no-op.
     // Covers both "created by" (order_id column) and "extended by" (meta.extended_by_orders).
-    const { data: existingEntByOrder } = await supabase
+    const { data: existingEntByOrder, error: existingEntByOrderError } = await supabase
       .from("entitlements")
       .select("id, status, expires_at, product_id")
       .eq("order_id", orderId)
       .eq("user_id", userId)
       .maybeSingle();
 
-    const { data: existingSubByOrder } = await supabase
+    const { data: existingSubByOrder, error: existingSubByOrderError } = await supabase
       .from("subscriptions_v2")
         .select("id, status, access_end_at, product_id, tariff_id")
       .eq("order_id", orderId)
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (existingEntByOrderError || existingSubByOrderError) return new Response(
+      JSON.stringify({ success: false, error: 'fulfillment_replay_lookup_failed' }),
+      { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+
     // Also check if any subscription for this user+product was EXTENDED by this orderId
     let existingSubExtendedByOrder: { id: string; status: string; access_end_at: string | null; product_id: string; tariff_id: string | null } | null = null;
-    if (!existingSubByOrder && productId) {
-      const { data: extendedSubs } = await supabase
+    if (!isOrderBasedOnly && !existingSubByOrder && productId) {
+      const { data: extendedSubs, error: extendedSubsError } = await supabase
         .from("subscriptions_v2")
         .select("id, status, access_end_at, product_id, tariff_id, meta")
         .eq("user_id", userId)
         .eq("product_id", productId);
+
+      if (extendedSubsError) return new Response(
+        JSON.stringify({ success: false, error: 'fulfillment_replay_lookup_failed' }),
+        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
       if (extendedSubs) {
         for (const sub of extendedSubs) {
@@ -791,13 +857,22 @@ Deno.serve(async (req) => {
     const entitlementDateOk = accessDateReachesWindow(existingEntByOrder?.expires_at, expectedMinEndForSkipGuard, !!customAccessEndAt);
     const subscriptionDateOk = accessDateReachesWindow(resolvedSubscription?.access_end_at, expectedMinEndForSkipGuard, !!customAccessEndAt);
 
+    const primaryReplay = classifyPaidPrimaryReplay({
+      orderBasedOnly: isOrderBasedOnly,
+      entitlementMatches: !!entitlementMatchesProduct,
+      entitlementActive: existingEntByOrder?.status === 'active',
+      entitlementWindowReached: entitlementDateOk,
+      subscriptionMatches: !!subscriptionMatchesOrder || subscriptionExtendedByOrder,
+      subscriptionWindowReached: subscriptionDateOk,
+    });
+
     const zg27DatesDiffer = !!zg27End && (Date.parse(existingEntByOrder?.expires_at || '') !== zg27End.getTime()
       || Date.parse(resolvedSubscription?.access_end_at || '') !== zg27End.getTime());
-    const datesAreStale = zg27DatesDiffer || (entitlementMatchesProduct && !entitlementDateOk)
+    const datesAreStale = primaryReplay === 'stale' || (!isOrderBasedOnly && zg27DatesDiffer) || (entitlementMatchesProduct && !entitlementDateOk)
       || ((subscriptionMatchesOrder || subscriptionExtendedByOrder) && !subscriptionDateOk)
       || (!!exactAccessTarget && (existingEntByOrder?.status !== 'active' || resolvedSubscription?.status !== 'active'));
 
-    if (entitlementMatchesProduct && (subscriptionMatchesOrder || subscriptionExtendedByOrder) && datesAreStale) {
+    if (primaryReplay !== 'missing' && datesAreStale) {
       // PATCH 12.2: do NOT skip — write audit and fall through to extend-flow.
       await supabase.from("audit_logs").insert({
         action: "grant-access-for-order.skip_blocked_stale_access",
@@ -822,10 +897,10 @@ Deno.serve(async (req) => {
       });
       console.log(`[grant-access] skip_already_fulfilled BLOCKED: access is short of the confirmed payment window.`);
       // intentional fall-through: do NOT return, continue to normal flow below.
-    } else if (entitlementMatchesProduct && (subscriptionMatchesOrder || subscriptionExtendedByOrder)) {
+    } else if (primaryReplay === 'fulfilled' && !usePaidBoundary && existingEntByOrder) {
       const exactConflict = exactTargetConflict(resolvedSubscription);
       if (exactConflict) return exactConflict;
-      const guardSource = subscriptionMatchesOrder ? "order_id" : "extended_by_orders";
+      const guardSource = isOrderBasedOnly ? "order_only_entitlement" : subscriptionMatchesOrder ? "order_id" : "extended_by_orders";
       console.log(`[grant-access] IDEMPOTENCY GUARD: order ${orderId} already fulfilled (product ${productId}, match via ${guardSource}). Running secondary product_access sync to ensure bonus grants are present.`);
 
       // Even if primary access already exists, secondary product_access bonuses
@@ -881,11 +956,11 @@ Deno.serve(async (req) => {
           order_id: orderId,
           product_id: productId,
           existing_entitlement_id: existingEntByOrder.id,
-          existing_subscription_id: resolvedSubscription!.id,
+          existing_subscription_id: resolvedSubscription?.id ?? null,
           entitlement_status: existingEntByOrder.status,
           entitlement_expires_at: existingEntByOrder.expires_at,
-          subscription_status: resolvedSubscription!.status,
-          subscription_access_end_at: resolvedSubscription!.access_end_at,
+          subscription_status: resolvedSubscription?.status ?? null,
+          subscription_access_end_at: resolvedSubscription?.access_end_at ?? null,
           guard_match_source: guardSource,
           secondary_sync_count: secondaryActions.length,
           secondary_sync_outcomes: secondaryActions.reduce((acc: any, a: any) => {
@@ -913,13 +988,13 @@ Deno.serve(async (req) => {
           already_fulfilled: true,
           // PATCH rebill-idempotency-fix-2026-05: lift IDs to top level so callers
           // (bepaid-webhook rebill path) can extend access without depending on `existing` shape.
-          subscription_id: resolvedSubscription!.id,
-          subscription_v2_id: resolvedSubscription!.id,
+          subscription_id: resolvedSubscription?.id ?? null,
+          subscription_v2_id: resolvedSubscription?.id ?? null,
           entitlement_id: existingEntByOrder.id,
           message: "Доступ по этому заказу уже был выдан ранее",
           existing: {
             entitlement_id: existingEntByOrder.id,
-            subscription_id: resolvedSubscription!.id,
+            subscription_id: resolvedSubscription?.id ?? null,
             guard_match_source: guardSource,
           },
           product_access: secondaryActions,
@@ -1317,6 +1392,71 @@ Deno.serve(async (req) => {
       getcourse: null,
     };
 
+    // 2. Find user's active payment method to enable auto-renewal
+    // Hosted finite consent binds ONLY the card returned by this receipt's widget.
+    // Canonical access delivery must not pre-bind an unrelated default card.
+    const { data: userPaymentMethod } = zg27End && order.meta?.zg27_installment
+      ? { data: null }
+      : await supabase.from("payment_methods")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .order("is_default", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const hasPaymentMethod = !!userPaymentMethod?.id;
+
+    // PATCH-PAYMENT-BUTTON-SUBSCRIPTION-SOT-FIX: Determine auto_renew from order context, NOT hardcoded
+    // payment_flow in order.meta is the SoT for whether this is a subscription checkout
+    const orderMeta = (order.meta || {}) as Record<string, any>;
+    const paymentFlow = orderMeta.payment_flow || '';
+    const isSubscriptionFlow = paymentFlow.includes('subscription') || paymentFlow === 'provider_managed_checkout';
+    // auto_renew = true ONLY if subscription flow AND user has payment method
+    const shouldAutoRenew = isSubscriptionFlow && hasPaymentMethod;
+    console.log(`User ${userId} payment method: ${userPaymentMethod?.id || 'none'}, payment_flow: ${paymentFlow}, isSubscriptionFlow: ${isSubscriptionFlow}, auto_renew: ${shouldAutoRenew}`);
+
+
+    if (usePaidBoundary) {
+      if (!['paid', 'partial'].includes(order.status)) throw new Error('paid_primary_order_not_paid');
+      const paidReceipt = await resolvePaidReceiptForOrder(supabase, orderId, paidAddonRefs?.paymentId || _body.paymentId,!!paidAddonRefs);
+      if (!paidReceipt?.id) throw new Error('paid_primary_receipt_unavailable');
+      const { data: staffProfile, error: staffProfileError } = await supabase.from('profiles')
+        .select('email').eq('user_id', userId).maybeSingle();
+      if (staffProfileError) throw new Error('paid_primary_staff_lookup_failed');
+      const staff = STAFF_EMAILS.some(email => email.toLowerCase() === staffProfile?.email?.toLowerCase());
+      const recurring = await resolveRecurringFromOrderOrTariff(supabase, order.offer_id, tariffId);
+      const stale = resolveStaleAccessPolicy({ canonicalAccessEndAt: accessEndAt,
+        fixedCourseWindow: !!fixedCourseEnd,
+        exclusiveEnd: !!fixedCourseEnd && hasFixedExclusiveCourseEnd(tariff?.meta, order.purchase_snapshot),
+        now, context: _body.context, shouldAutoRenew });
+      const commit = await prepareAndCommitPaidPrimary(supabase, {
+        orderId, productId, productCode, userId, receiptId: String(paidReceipt.id),
+        subscriptionId: existingProductSub?.id || null,
+        resolvedSubscriptionEnd: existingProductSub?.access_end_at || null,
+      }, {
+        orderId, productCode, tariffId, now, accessStart: accessStartAt, accessEnd: accessEndAt,
+        durationDays, zg27End, orderBasedOnly: isOrderBasedOnly, exactExisting: !!exactAccessTarget,
+        staff, paymentMethodId: userPaymentMethod?.id || null, shouldAutoRenew,
+        recurringSnapshot: recurring.is_recurring ? recurring.snapshot : null,
+        recurringAmount: await getRecurringAmount(order, supabase), currency: order.currency || 'BYN',
+        newSubscriptionStatus: stale.status, newSubscriptionEnd: stale.accessEndAt,
+        newSubscriptionNextCharge: stale.nextChargeAt,
+        extensionNextCharge: zg27ReadySub ? zg27ReadySub.zg27_next_charge_at : accessEndAt.toISOString(),
+        windowRule: zg27End ? 'zg27_fixed' : customAccessStartAt || customAccessEndAt ? 'persisted_recovery'
+          : paidAddonWindow ? 'paid_addon' : fixedCourseEnd ? 'fixed_course'
+          : isClubProduct && !customAccessDays ? 'calendar_month' : 'tariff_duration',
+      }, {telegram: grantTelegram, getcourse: grantGetcourse,
+        notifyCustomer: shouldNotifyTelegramCustomer(caller.type, _body.context, _body.notifyCustomer) });
+      if(commit.kind==='manual_review')return new Response(JSON.stringify({accepted:true,manual_review:true,skipped:true,reason:commit.reason,operation_id:commit.operation_id}),
+        {status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
+      const projection = await dispatchPaidFulfillment(supabase, commit.operation_id);
+      return new Response(JSON.stringify({success:true, already_fulfilled:commit.kind!=='committed',
+        subscription_id:commit.subscription_id,paid_fulfillment:{owner:'paid_primary',operation_id:commit.operation_id,kind:commit.kind,subscription_id:commit.subscription_id}, results:{paid_primary:commit,projection}}),
+        {status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    }
+
     // 1. Upsert entitlement — canonical reconcile flow:
     //    a) lookup by (user_id, product_id) — ID-first (primary)
     //    b) fallback: lookup legacy row by (user_id, product_code) WHERE product_id IS NULL
@@ -1698,40 +1838,6 @@ Deno.serve(async (req) => {
     }
     results.primary_entitlement_verified = true;
 
-    // 2. Find user's active payment method to enable auto-renewal
-    // Hosted finite consent binds ONLY the card returned by this receipt's widget.
-    // Canonical access delivery must not pre-bind an unrelated default card.
-    const { data: userPaymentMethod } = zg27End && order.meta?.zg27_installment
-      ? { data: null }
-      : await supabase.from("payment_methods")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("status", "active")
-      .order("is_default", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    const hasPaymentMethod = !!userPaymentMethod?.id;
-
-    // PATCH-PAYMENT-BUTTON-SUBSCRIPTION-SOT-FIX: Determine auto_renew from order context, NOT hardcoded
-    // payment_flow in order.meta is the SoT for whether this is a subscription checkout
-    const orderMeta = (order.meta || {}) as Record<string, any>;
-    const paymentFlow = orderMeta.payment_flow || '';
-    const isSubscriptionFlow = paymentFlow.includes('subscription') || paymentFlow === 'provider_managed_checkout';
-    // auto_renew = true ONLY if subscription flow AND user has payment method
-    const shouldAutoRenew = isSubscriptionFlow && hasPaymentMethod;
-    console.log(`User ${userId} payment method: ${userPaymentMethod?.id || 'none'}, payment_flow: ${paymentFlow}, isSubscriptionFlow: ${isSubscriptionFlow}, auto_renew: ${shouldAutoRenew}`);
-
-    // PATCH-ORDER-BASED-SKIP-SUB: Check entitlement_mode from products_v2.
-    // If product is order_based_only, skip subscription creation/extension entirely.
-    const { data: productEntMode } = await supabase
-      .from('products_v2')
-      .select('entitlement_mode')
-      .eq('id', productId)
-      .maybeSingle();
-
-    const isOrderBasedOnly = productEntMode?.entitlement_mode === 'order_based_only';
 
     if (isNoCardTrial) {
       // PATCH-NO-CARD-TRIAL-NO-SUBSCRIPTION-ROW: no-card 0 BYN demo trial must never
@@ -2722,6 +2828,10 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+}
+Deno.serve((req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+  return handleGrantAccessForOrder(req);
 });
 
 async function triggerOrderPurchasedNotification(orderId: string): Promise<void> {

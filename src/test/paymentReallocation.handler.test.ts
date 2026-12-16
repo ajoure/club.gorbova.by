@@ -18,8 +18,8 @@ async function invoke(body:Record<string,unknown>,proof=true){
     return query;
   });
   const env={env:{get:()=>''},serve:(f:typeof handler)=>{handler=f}};
-  new Function('Deno','createClient','resolveGrantAccessCaller','detectBranch','enforceBranchPolicy','parseExactAccessTarget','paymentReallocationReplay',javascript)(
-    env,()=>({from}),async()=>({ok:true,caller:{actorType:'service_role',type:'service_role'}}),()=> 'standard',()=>null,()=>undefined,paymentReallocationReplay);
+  new Function('Deno','createClient','resolveGrantAccessCaller','detectBranch','enforceBranchPolicy','parseExactAccessTarget','paymentReallocationReplay','exports',javascript)(
+    env,()=>({from}),async()=>({ok:true,caller:{actorType:'service_role',type:'service_role'}}),()=> 'standard',()=>null,()=>undefined,paymentReallocationReplay,{});
   const response=await handler(new Request('https://test.invalid',{method:'POST',body:JSON.stringify({orderId:'order',...body})}));
   return {response,json:await response.json(),tables};
 }

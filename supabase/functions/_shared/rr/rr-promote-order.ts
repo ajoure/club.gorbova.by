@@ -133,7 +133,7 @@ export async function promoteAuthorizedRRPayment(
       paymentId,
       source,
     });
-    grantOk = finalized.state !== "awaiting_full_payment";
+    grantOk = finalized.state !== "awaiting_full_payment" && finalized.state !== "manual_review";
     grantBody = { state: finalized.state, order_group_id: finalized.order_group_id, orders: finalized.items };
   } catch (error) {
     grantOk = false;
