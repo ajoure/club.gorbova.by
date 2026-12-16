@@ -33,7 +33,7 @@ export async function loadGrantReplayState(db: any, order: { id: string; user_id
   for (const row of rows) {
     const isCurrentPrimary = (row.id === entitlement?.id && entitlement.product_id === order.product_id)
       || row.id === resolvedSubscription?.id;
-    if (isCurrentPrimary && ['revoked', 'cancelled', 'suspended'].includes(row.status)) {
+    if (isCurrentPrimary && ['revoked', 'canceled', 'suspended'].includes(row.status)) {
       return { entitlement, subscription, extended, preserved: row };
     }
     const meta = row.meta || {};

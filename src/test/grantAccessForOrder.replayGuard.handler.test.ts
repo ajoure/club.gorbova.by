@@ -1,3 +1,4 @@
+import type { Database } from '../../src/integrations/supabase/types';
 import { describe, it, expect, vi } from 'vitest';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ const source = readFileSync('supabase/functions/grant-access-for-order/index.ts'
 const code = ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const O='aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', A='bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
 const END='2027-01-15T00:00:00.000Z';
+const CANCELED: Database['public']['Enums']['subscription_status'] = 'canceled';
 function fixture(options: any = {}) {
   const order={id:O,user_id:'u',profile_id:'p',product_id:'prod',tariff_id:'tar',status:'paid',paid_amount:100,meta:{},
     product:{id:'prod',code:'course',entitlement_mode:options.mode ?? 'order_based_only',meta:{}},tariff:{id:'tar',access_days:30,meta:{}}};
@@ -32,7 +34,7 @@ function fixture(options: any = {}) {
   const ent={id:'ent',user_id:'u',order_id:O,product_id:order.product_id,product_code:'course',status:'active',expires_at:END,meta:{},...options.ent};
   const sub={id:'sub',user_id:'u',order_id:O,product_id:order.product_id,tariff_id:order.tariff_id,status:'active',access_end_at:END,meta:{},...options.sub};
   const rows:any={orders_v2:[order,...(options.other ? [{id:A,user_id:'u',product_id:'prod'}]:[])],
-    entitlements:options.missingEnt?[]:[ent],subscriptions_v2:[...(options.withSub?[sub]:[]),...(options.oldCancelled?[{...sub,id:'old-sub',order_id:A,status:'cancelled',meta:{extended_by_orders:[O]}}]:[])],
+    entitlements:options.missingEnt?[]:[ent],subscriptions_v2:[...(options.withSub?[sub]:[]),...(options.oldCancelled?[{...sub,id:'old-sub',order_id:A,status:CANCELED,meta:{extended_by_orders:[O]}}]:[])],
     payments_v2:[{id:'pay',order_id:O,status:'succeeded',paid_at:'2026-12-16T00:00:00.000Z'}]};
   const mutations:any[]=[]; const reads:any[]=[];
   const db={from(table:string){let filters:any[]=[];let columns='';let kind='read';let value:any;let single=false;
@@ -107,7 +109,14 @@ describe('actual grant handler sequential replay guard',()=>{
     const f=fixture();const r=await f.run({expectedExistingSubscriptionId:A,customAccessEndAt:END,extendFromCurrent:true});
     expect(r.status).toBe(409);expect(r.body.error).toBe('exact_access_order_not_eligible');expect(primary(f)).toEqual([]);
   });
-  it('does not confuse a superseded cancelled chain with the current active subscription',async()=>{
+  for(const end of [END,'2026-12-17T00:00:00Z'])it(`preserves the current canceled subscription with end ${end}`,async()=>{
+    const f=fixture({mode:'subscription',withSub:true,sub:{status:CANCELED,access_end_at:end}});
+    const before=JSON.stringify(f.rows);const r=await f.run();
+    expect(r.status).toBe(409);expect(r.body.success).toBe(false);expect(r.body.error).toBe('manual_access_preserved');
+    expect(r.body.existing.status).toBe(CANCELED);expect(JSON.stringify(f.rows)).toBe(before);
+    expect(primary(f)).toEqual([]);expect(f.secondary).not.toHaveBeenCalled();expect(f.notify).not.toHaveBeenCalled();
+  });
+  it('does not confuse a superseded canceled chain with the current active subscription',async()=>{
     const f=fixture({mode:'subscription',withSub:true,oldCancelled:true});
     const r=await f.run();expect(r.status).toBe(200);expect(r.body.already_fulfilled).toBe(true);expect(r.body.subscription_id).toBe('sub');expect(primary(f)).toEqual([]);
   });
