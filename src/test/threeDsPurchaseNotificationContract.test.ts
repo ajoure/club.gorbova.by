@@ -9,7 +9,7 @@ describe("3DS purchase notification contract", () => {
 
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
-    expect(threeDsBranch).toContain("const outcome = await handleThreeDsFinalize(orderId, { supabase, audit });");
+    expect(threeDsBranch).toContain("const outcome = await handleThreeDsFinalize(orderId, { supabase, audit,paymentId:_body.paymentId });");
     expect(threeDsBranch).toContain("if (notifyEligible && !outcome.paid_fulfillment) await triggerOrderPurchasedNotification(orderId);");
     expect(threeDsBranch).toContain("'manual_review'");
     expect(threeDsBranch).toContain("'manual_review_multi_candidate'");

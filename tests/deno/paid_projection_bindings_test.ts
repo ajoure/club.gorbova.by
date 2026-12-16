@@ -15,7 +15,7 @@ Deno.test('bindings deny unknown source/kind before any IO',async()=>{
 });
 Deno.test('fixed downstream bodies and no primary mutations',async()=>{
  const db=dbMock(); const calls:any[]=[];
- const h=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async(url,init)=>{calls.push([String(url),JSON.parse(String(init?.body))]);return Response.json({success:true})}});
+ const h=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async(url,init)=>{calls.push([String(url),JSON.parse(String(init?.body))]);return Response.json(String(url).endsWith('/getcourse-grant-access')?{ok:true,status:'success'}:{success:true})}});
  eq(await h.notification(p('notification'),id),'completed');eq(await h.documents(p('documents'),id),'completed');eq(await h.getcourse(p('getcourse'),id),'completed');
  eq(calls.map(c=>c[0]),['notify-order-purchased','canonical-document-payment-hook','getcourse-grant-access'].map(n=>'https://synthetic.invalid/functions/v1/'+n));
  eq(calls[0][1],{order_id:id});eq(db.mutations,[]);
@@ -111,7 +111,7 @@ Deno.test('worker accepts verified existing realtime cron credential without ser
 });
 Deno.test('eligible partial order retains projections; other statuses have zero external effects',async()=>{
  for(const status of ['partial','pending','refunded','cancelled']){
-  let calls=0;const h=createPaidProjectionHandlers(dbMock({status}),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{calls++;return Response.json({success:true})}});
+  let calls=0;const h=createPaidProjectionHandlers(dbMock({status}),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async(url)=>{calls++;return Response.json(String(url).endsWith('/getcourse-grant-access')?{ok:true,status:'success'}:{success:true})}});
   for(const stage of ['notification','documents','getcourse'] as const)eq(await h[stage](p(stage),id),status==='partial'&&stage==='getcourse'?'completed':'rejected');
   eq(calls,status==='partial'?1:0);
  }
@@ -168,5 +168,29 @@ Deno.test('Telegram prior-purchase read errors quarantine instead of granting fa
   const db:any={from(table:string){let module=false;const q:any={select(){return q},eq(){return q},is(){return q},not(){return q},neq(){return q},in(){return q},contains(){module=true;return q},order(){return q},range(){return Promise.resolve({data:[],error:failure===(module?'module':'direct')?{message:'synthetic query error'}:null})},maybeSingle(){return Promise.resolve({data:table==='orders_v2'?{id,user_id:id,product_id:id,status:'paid',offer_id:id,tariff_id:null}:{id,code:'synthetic',name:'Synthetic'},error:null})},then(resolve:any){return Promise.resolve(table==='profiles'?{data:[],error:failure==='profiles'?{message:'synthetic profile error'}:null}:{data:[{id,target_ref:id,duration_days:3,conditions:{condition_type:'prior_purchase',required_product_id:id}},{id,target_ref:id,duration_days:3,conditions:null}],error:null}).then(resolve)}};return q},rpc(name:string,args:any){if(name==='paid_fulfillment_intent_is_eligible')return Promise.resolve({data:true,error:null});if(name==='claim_paid_fulfillment_intent')return Promise.resolve({data:{claimed:true,id,stage:'telegram',payload:p('telegram'),claim_token:args.p_token},error:null});finish=args;return Promise.resolve({data:true,error:null})}};
   const handlers=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{network++;return Response.json({success:true})}});
   eq(await executePaidProjection(db,id,handlers),failure?'unknown':'completed');eq(finish.p_outcome,failure?'unknown':'completed');eq(network,failure?0:1);
+ }
+});
+Deno.test('GetCourse tariff-only order uses existing handler snake_case contract without offer gate',async()=>{
+ let calls=0;
+ const db:any={rpc:async()=>({data:true,error:null}),from(table:string){return{select(){return this},eq(){return this},maybeSingle:async()=>({data:table==='orders_v2'?{id,user_id:id,product_id:id,status:'paid',tariff_id:id,offer_id:null}:{id,code:'synthetic',name:'Synthetic'},error:null})}}};
+ const h=createPaidProjectionHandlers(db,{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async(url,init)=>{
+  calls++;eq(String(url),'https://synthetic.invalid/functions/v1/getcourse-grant-access');eq(JSON.parse(String(init?.body)),{order_id:id,dry_run:false});
+  // Existing handler resolves this order's configured tariff and reports its native success response.
+  return Response.json({ok:true,status:'success',gc_order_id:'synthetic-deal'});
+ }});
+ eq(await h.getcourse({...p('getcourse'),offer_id:null,tariff_id:id},id),'completed');eq(calls,1);
+});
+Deno.test('GetCourse no-mapping is intentional no-op; errors and unproved success stay unknown',async()=>{
+ for(const [response,expected] of [
+  [{ok:true,status:'skipped',skipped_reason:'no_gc_offer',error_type:'no_gc_offer',error:'No GetCourse offer configured'},'completed'],
+  [{ok:true,status:'skipped',skipped_reason:'no_email',error_type:'no_email',error:'No customer email'},'unknown'],
+  [{ok:true,status:'failed',error:'synthetic provider failure'},'unknown'],
+  [{ok:false,error:'synthetic auth failure'},'unknown'],
+  [{success:true},'unknown'],
+  [{ok:true,status:'dry_run',dry_run:true},'unknown'],
+  [{ok:true,status:'success'},'completed'],
+ ] as const){
+  let calls=0;const h=createPaidProjectionHandlers(dbMock(),{url:'https://synthetic.invalid',serviceKey:'synthetic',fetch:async()=>{calls++;return Response.json(response)}});
+  eq(await h.getcourse(p('getcourse'),id),expected);eq(calls,1);
  }
 });

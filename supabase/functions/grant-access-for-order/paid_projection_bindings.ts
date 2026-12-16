@@ -33,6 +33,13 @@ export function createPaidProjectionHandlers(db: any, runtime: ProjectionRuntime
     if (!response.ok) return 'unknown';
     const result = await response.json();
     if (!result || typeof result !== 'object' || Array.isArray(result) || !Object.keys(result).length) return 'unknown';
+    if (name === 'getcourse-grant-access') {
+      // The handler owns offer-over-tariff mapping resolution and idempotency.
+      // Its no-mapping response intentionally includes an explanatory error.
+      if (result.ok === true && result.status === 'skipped' &&
+          result.skipped_reason === 'no_gc_offer' && result.error_type === 'no_gc_offer') return 'completed';
+      return result.ok === true && result.status === 'success' && !hasFailure(result) ? 'completed' : 'unknown';
+    }
     // HTTP 200 can prove that no delivery was attempted, rather than completion.
     // An order may also return to partial between our read and the handler.
     if (name === 'notify-order-purchased' && result?.skipped === 'not_paid') return 'rejected';
@@ -88,7 +95,7 @@ export function createPaidProjectionHandlers(db: any, runtime: ProjectionRuntime
       }
       return 'completed';
     }),
-    getcourse: bind('getcourse', async (_p, o) => o.offer_id ? await post('getcourse-grant-access', { orderId: o.id, dryRun: false }) : 'completed'),
+    getcourse: bind('getcourse', async (_p, o) => await post('getcourse-grant-access', { order_id: o.id, dry_run: false })),
     secondary: bind('secondary', async (p, o, product) => {
       const bonus = await syncConfiguredClubBonusCascade(db, { orderId: o.id, userId: o.user_id, profileId: o.profile_id || null, productId: p.product_id, tariffId: o.tariff_id || null, throwOnReadError: true, sourceEventKeyPrefix: `gafo:club_bonus_product_access:${o.id}` });
       const rules = await resolveProductAccessRules(db, p.product_id, o.tariff_id || null, { throwOnReadError: true });

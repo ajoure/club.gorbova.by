@@ -1777,7 +1777,7 @@ Deno.serve(async (req) => {
           }
 
           try {
-            const deps = buildRebillDepsAdapter(supabase);
+            const deps = buildRebillDepsAdapter(supabase,transactionUid);
             const result = await runRebillFlow(deps, {
               mode: 'on',
               accessPolicy: 'suppress_post_cancel_charge',
@@ -2289,7 +2289,7 @@ Deno.serve(async (req) => {
         // the guard is active (handled inline) or mismatch already returned 202.
         if (!finiteInternalIntentPresent && rebillMode !== 'off' && paidCycles >= 2 && transactionUid && orderV2) {
           try {
-            const deps = buildRebillDepsAdapter(supabase);
+            const deps = buildRebillDepsAdapter(supabase,transactionUid);
             const rebillResult = await runRebillFlow(deps, {
               mode: rebillMode,
               parentOrder: {
@@ -2477,7 +2477,7 @@ Deno.serve(async (req) => {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
               },
-              body: JSON.stringify({ orderId: orderV2Id, source: 'bepaid_webhook', context: 'subscription_renewal' }),
+              body: JSON.stringify({ orderId: orderV2Id,paymentId:subPayResult.id, source: 'bepaid_webhook', context: 'subscription_renewal' }),
             },
           );
           const result = await response.json().catch(() => null);
@@ -4208,7 +4208,7 @@ Deno.serve(async (req) => {
                     { method: 'POST',
                       headers: { 'Content-Type': 'application/json',
                                  'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` },
-                      body: JSON.stringify({ orderId: rebillOrderId }) });
+                      body: JSON.stringify({ orderId: rebillOrderId,paymentId:await(async()=>{const {data,error}=await supabase.from('payments_v2').select('id').eq('order_id',rebillOrderId).eq('provider','bepaid').eq('provider_payment_id',transactionUid).single();if(error||!data?.id)throw new Error('rebill_current_receipt_unproven');return data.id;})() }) });
                   const json = await resp.json().catch(() => ({}));
                   if (!resp.ok) throw new Error(`grant_http_${resp.status}: ${JSON.stringify(json)}`);
                   return json;
@@ -6005,7 +6005,7 @@ Deno.serve(async (req) => {
                       'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
                     },
                     body: JSON.stringify({
-                      orderId: orderV2.id,
+                      orderId: orderV2.id,paymentId:paymentV2.id,
                       context: '3ds_finalize',
                       source: 'bepaid_webhook',
                     }),

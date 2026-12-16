@@ -14,3 +14,6 @@ WHERE conrelid='public.payment_reconcile_queue'::regclass AND contype='c';
 SELECT proname,prosecdef,pg_get_function_identity_arguments(oid) AS arguments
 FROM pg_proc WHERE pronamespace='public'::regnamespace
 AND proname='verify_bepaid_webhook_realtime_queue_cron_secret';
+-- Must match the frozen five-state CHECK before applying the narrow extension.
+SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint
+WHERE conrelid='public.scheduled_product_access'::regclass AND contype='c';

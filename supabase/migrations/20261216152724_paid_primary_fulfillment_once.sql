@@ -1,3 +1,13 @@
+DO $scheduled_status$
+DECLARE existing_definition text;
+BEGIN
+ SELECT pg_get_constraintdef(oid) INTO STRICT existing_definition FROM pg_constraint WHERE conrelid='public.scheduled_product_access'::regclass AND conname='scheduled_product_access_status_check';
+ IF regexp_replace(replace(existing_definition,'::text',''),'[\s()]','','g') <> 'CHECKstatus=ANYARRAY[''scheduled'',''activating'',''activated'',''cancelled'',''failed'']'
+ THEN RAISE EXCEPTION 'paid_fulfillment_scheduled_constraint_drift'; END IF;
+ ALTER TABLE public.scheduled_product_access DROP CONSTRAINT scheduled_product_access_status_check;
+ ALTER TABLE public.scheduled_product_access ADD CONSTRAINT scheduled_product_access_status_check CHECK(status IN('scheduled','activating','activated','cancelled','failed','manual_review'));
+END $scheduled_status$;
+
 -- No historical backfill or external calls. Only service-role fulfillment state.
 CREATE TABLE public.paid_primary_fulfillments (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES public.orders_v2(id),
@@ -56,6 +66,7 @@ GRANT EXECUTE ON FUNCTION public.claim_paid_fulfillment_intent(uuid,uuid),public
 CREATE FUNCTION public.commit_paid_primary_fulfillment(p_order_id uuid,p_receipt_id uuid,p_product_id uuid,p_expected jsonb,p_plan jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE
+ finite_receipt_set boolean:=false;
  internal_installment boolean:=false; installment_n numeric; installment_per numeric;
  missing_stages jsonb; legacy_evidence boolean; repair_proven boolean;
  old_tar public.tariffs%ROWTYPE; remaining_days int; bonus_days int;
@@ -109,8 +120,18 @@ BEGIN
   SELECT * INTO STRICT base_ent FROM public.entitlements WHERE order_id=parent_order.id AND user_id=o.user_id AND product_id=parent_order.product_id FOR SHARE;
   IF base_ent.status<>'active' OR base_ent.expires_at IS NULL OR base_ent.expires_at<=now() THEN RAISE EXCEPTION 'paid_fulfillment_addon_base_missing'; END IF;
  END IF;
+ finite_receipt_set:=coalesce(((o.meta->>'installment_count')::numeric::text NOT IN('NaN','Infinity','-Infinity') AND (o.meta->>'installment_per_payment_amount_byn')::numeric::text NOT IN('NaN','Infinity','-Infinity') AND coalesce((o.meta->>'installment_count')::numeric,0)>=2
+   AND (o.meta->>'installment_count')::numeric=trunc((o.meta->>'installment_count')::numeric)
+   AND coalesce((o.meta->>'installment_per_payment_amount_byn')::numeric,0)>0
+   AND coalesce((o.meta#>>'{installment,interval_days}')::numeric,30)>0
+   AND coalesce((o.meta#>>'{installment,first_payment_delay_days}')::numeric,0)>=0
+   AND(SELECT count(*) FROM public.payments_v2 p WHERE p.order_id=o.id AND p.status::text IN('succeeded','partially_refunded') AND NOT coalesce(p.is_deleted,false) AND p.amount>coalesce(p.refunded_amount,0))<=(o.meta->>'installment_count')::numeric),false);
  SELECT * INTO prior FROM public.paid_primary_fulfillments WHERE order_id=o.id AND product_id=p_product_id;
  IF FOUND THEN
+  IF prior.receipt_id<>pay.id AND NOT finite_receipt_set THEN
+   UPDATE public.paid_primary_fulfillments SET result=result||jsonb_build_object('receipt_review',jsonb_build_object('reason','receipt_identity_mismatch','receipt_id',pay.id)) WHERE id=prior.id;
+   RETURN prior.result||jsonb_build_object('kind','manual_review','reason','receipt_identity_mismatch','operation_id',prior.id,'intents','[]'::jsonb);
+  END IF;
   IF prior.result->>'kind'='manual_review' THEN RETURN prior.result||jsonb_build_object('operation_id',prior.id); END IF;
   IF jsonb_typeof(p_plan->'effects') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'paid_fulfillment_plan_invalid'; END IF;
   SELECT coalesce(jsonb_agg(x->>'stage'),'[]'::jsonb) INTO missing_stages FROM jsonb_array_elements(p_plan->'effects') x
@@ -122,6 +143,11 @@ BEGIN
    RETURN prior.result||jsonb_build_object('kind','manual_review','reason','missing_projection','operation_id',prior.id,'intents','[]'::jsonb);
   END IF;
   RETURN prior.result||jsonb_build_object('kind','replay','operation_id',prior.id);
+ END IF;
+ IF NOT finite_receipt_set AND(SELECT count(*) FROM public.payments_v2 p WHERE p.order_id=o.id AND p.status::text IN('succeeded','partially_refunded') AND NOT coalesce(p.is_deleted,false) AND p.amount>coalesce(p.refunded_amount,0))>1 THEN
+  v_result:=jsonb_build_object('kind','manual_review','reason','receipt_identity_mismatch','entitlement_id',null,'subscription_id',null,'access_end_at',null,'intents','[]'::jsonb);
+  INSERT INTO public.paid_primary_fulfillments(order_id,product_id,receipt_id,user_id,result)VALUES(o.id,p_product_id,pay.id,o.user_id,v_result)RETURNING id INTO fid;
+  RETURN v_result||jsonb_build_object('operation_id',fid);
  END IF;
  PERFORM 1 FROM public.entitlements WHERE user_id=o.user_id AND (product_id=p_product_id OR order_id=o.id OR (product_id IS NULL AND product_code=prod.code)) ORDER BY id FOR UPDATE;
  PERFORM 1 FROM public.subscriptions_v2 WHERE user_id=o.user_id AND product_id=p_product_id ORDER BY id FOR UPDATE;
@@ -144,6 +170,12 @@ BEGIN
   OR (CASE WHEN sub.id IS NULL THEN 'null'::jsonb ELSE to_jsonb(sub) END) IS DISTINCT FROM p_expected->'subscription'
  THEN RAISE EXCEPTION 'paid_fulfillment_snapshot_conflict'; END IF;
  IF sub.id IS NOT NULL AND (sub.user_id<>o.user_id OR sub.product_id<>p_product_id) THEN RAISE EXCEPTION 'paid_fulfillment_target_invalid'; END IF;
+ IF (ent.meta->>'manual_access_edit_last_at' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.orders_v2 old_order WHERE old_order.id::text=ent.meta->>'manual_access_edit_last_order_id' AND old_order.id<>o.id AND old_order.user_id=o.user_id AND old_order.product_id=p_product_id))
+  OR(sub.meta->>'manual_access_edit_last_at' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.orders_v2 old_order WHERE old_order.id::text=sub.meta->>'manual_access_edit_last_order_id' AND old_order.id<>o.id AND old_order.user_id=o.user_id AND old_order.product_id=p_product_id)) THEN
+  v_result:=jsonb_build_object('kind','manual_review','reason','legacy_window_unproven','manual_override_preserved',true,'entitlement_id',ent.id,'subscription_id',sub.id,'access_end_at',ent.expires_at,'intents','[]'::jsonb);
+  INSERT INTO public.paid_primary_fulfillments(order_id,product_id,receipt_id,user_id,result)VALUES(o.id,p_product_id,pay.id,o.user_id,v_result)RETURNING id INTO fid;
+  RETURN v_result||jsonb_build_object('operation_id',fid);
+ END IF;
  FOR key IN SELECT jsonb_object_keys(p_plan) LOOP
   IF key<>ALL(ARRAY['window','entitlement','subscription','disable_auto_renew_ids','effects']) THEN RAISE EXCEPTION 'paid_fulfillment_plan_invalid'; END IF;
  END LOOP;
@@ -315,6 +347,14 @@ BEGIN
     meta=coalesce(meta,'{}'::jsonb)||jsonb_build_object('replaced_by_order',o.id,'auto_renew_disabled_reason','manual_payment_new_order'),updated_at=now()WHERE id=cleanup.id;
   END IF;
  END LOOP;
+ INSERT INTO public.access_grant_ledger(source_event_key,source_event_type,source_subject_type,source_subject_ref,source_order_id,source_offer_id,action_type,status,reason_code,target_type,target_key,target_ref,user_id,profile_id,order_id,result)
+ VALUES('gafo:webhook:'||o.id::text,'webhook','order',o.id::text,o.id,o.offer_id,CASE WHEN p_expected->'subscription'='null'::jsonb THEN 'grant' ELSE 'extend' END,CASE WHEN p_expected->'subscription'='null'::jsonb THEN 'granted' ELSE 'extended' END,'paid_order','product',o.user_id::text||':'||p_product_id::text,sub.id,o.user_id,o.profile_id,o.id,jsonb_build_object('access_start',start_at,'access_end',end_at,'window_days',extract(epoch FROM end_at-start_at)/86400,'source_window_rule',p_plan#>>'{window,rule}','previous_end',p_expected#>>'{subscription,access_end_at}')) ON CONFLICT(source_event_key) DO NOTHING;
+ PERFORM 1 FROM public.access_grant_ledger WHERE source_event_key='gafo:webhook:'||o.id::text FOR UPDATE;
+ IF NOT EXISTS(SELECT 1 FROM public.access_grant_ledger WHERE source_event_key='gafo:webhook:'||o.id::text
+  AND order_id=o.id AND user_id=o.user_id AND target_type='product' AND target_key=o.user_id::text||':'||p_product_id::text)
+ THEN RAISE EXCEPTION 'paid_fulfillment_ledger_lineage_conflict'; END IF;
+ INSERT INTO public.audit_logs(actor_type,actor_label,action,target_user_id,meta)
+ VALUES('system','grant-access-for-order','admin.grant_access',o.user_id,jsonb_build_object('order_id',o.id,'product_id',p_product_id,'tariff_id',o.tariff_id,'access_start_at',start_at,'access_end_at',end_at,'duration_days',extract(epoch FROM end_at-start_at)/86400,'extended_from',p_expected#>>'{subscription,id}'));
  v_result:=jsonb_build_object('provider',pay.provider,'provider_payment_id',pay.provider_payment_id,'receipt_id',pay.id,'kind','committed','entitlement_manual_edit_last_at',ent.meta->>'manual_access_edit_last_at','entitlement_id',ent.id,'subscription_id',sub.id,'access_start_at',start_at,'access_end_at',end_at);
  INSERT INTO public.paid_primary_fulfillments(order_id,product_id,receipt_id,user_id,result)VALUES(o.id,p_product_id,pay.id,o.user_id,v_result)RETURNING id INTO fid;
  FOR item IN SELECT value FROM jsonb_array_elements(coalesce(p_plan->'effects','[]'::jsonb)) LOOP

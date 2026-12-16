@@ -388,7 +388,9 @@ async function executePlan(db: any, plan: any) {
   const grant = async (id: string) => {
     const order = await one(db, 'orders_v2', id);
     const start = order?.provider_payment_id === plan.uid ? order?.meta?.recovery_access_start_at : null;
-    const result = await db.functions.invoke('grant-access-for-order', { body: { orderId: id,
+    const receipt=await paymentByUid(db,plan.uid);
+    if(!receipt?.id)throw new Error('recovery_current_receipt_unproven');
+    const result = await db.functions.invoke('grant-access-for-order', { body: { orderId: id,paymentId:receipt.id,
       grantTelegram: true, grantGetcourse: false, context: 'historical_payment_recovery',
       ...(plan.continuation ? { expectedExistingSubscriptionId: plan.sub.id, extendFromCurrent: true, notifyCustomer: false } : {}),
       ...(start ? { customAccessStartAt: start, customAccessEndAt: order.meta.recovery_expected_end_at } : {}) } });
@@ -555,7 +557,7 @@ export async function reconcileExactQueuePayment(db: any, options: {
   const now = options.now || new Date();
   const item = await one(db, 'payment_reconcile_queue', options.queueItemId);
   if (!item) throw new Error('recovery_queue_missing');
-  if(item.status==='manual_review'&&['legacy_window_unproven','missing_projection'].includes(item.last_error))return {accepted:true,manual_review:true,reason:item.last_error,results:{orders_reconciled:0}};
+  if(item.status==='manual_review'&&['legacy_window_unproven','missing_projection','receipt_identity_mismatch'].includes(item.last_error))return {accepted:true,manual_review:true,reason:item.last_error,results:{orders_reconciled:0}};
   if (options.expectedUpdatedAt && options.expectedUpdatedAt !== item.updated_at) throw new Error('recovery_queue_snapshot_changed');
   const stale = isStaleProcessingItem(item, staleProcessingCutoff(now));
   if (item.status === 'processing' && !stale) return { success: true, claim_conflicts: 1, results: { orders_reconciled: 0 } };

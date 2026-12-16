@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 import { chargeAttemptState, chargeRequest } from '../_shared/pending-charge.ts';
 import { resolveOrderRouting, buildNegativeSnapshot, applyCrmStageOnTerminal } from '../_shared/crm-routing.ts';
@@ -467,11 +468,12 @@ Deno.serve(async (req) => {
         try {
           const grantResult = await supabase.functions.invoke('grant-access-for-order', {
             body: {
-              orderId: order.id,
+              orderId: order.id,paymentId:payment.id,
               grantTelegram: true,
               grantGetcourse: true,
             },
           });
+          if(!grantResult.error&&isPaidFulfillmentHold(grantResult.data))return new Response(JSON.stringify({...paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantResult.data)),payment_id:payment.id,order_id:order.id,payment_status:'succeeded'}),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
           console.log('Access grant result:', grantResult.data);
           if (grantResult.error) {
             console.error('Access grant error:', grantResult.error);

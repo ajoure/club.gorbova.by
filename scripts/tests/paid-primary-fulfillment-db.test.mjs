@@ -21,6 +21,7 @@ const ids={order:'10000000-0000-0000-0000-000000000001',receipt:'20000000-0000-0
 const setup=`CREATE SCHEMA auth;CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
 CREATE FUNCTION auth.role()RETURNS text LANGUAGE sql AS $$SELECT current_setting('request.jwt.claim.role',true)$$;
 GRANT USAGE ON SCHEMA public,auth TO anon,authenticated,service_role;
+CREATE TABLE scheduled_product_access(status text CONSTRAINT scheduled_product_access_status_check CHECK(status IN('scheduled','activating','activated','cancelled','failed')),activated_at timestamptz,CONSTRAINT activated_at_valid CHECK(status<>'activated' OR activated_at IS NOT NULL));
 CREATE TABLE products_v2(id uuid PRIMARY KEY,code text,entitlement_mode text,meta jsonb);
 CREATE TABLE tariffs(id uuid PRIMARY KEY,access_days integer,meta jsonb,price_monthly numeric DEFAULT 100,product_id uuid DEFAULT '${ids.product}');
 CREATE TABLE orders_v2(id uuid PRIMARY KEY,user_id uuid,profile_id uuid,product_id uuid,tariff_id uuid,offer_id uuid,status text,currency text,final_price numeric DEFAULT 100,paid_amount numeric DEFAULT 100,is_deleted boolean DEFAULT false,is_trial boolean DEFAULT false,trial_end_at timestamptz,meta jsonb,purchase_snapshot jsonb,provider_payment_id text,transaction_type text DEFAULT 'payment',payment_classification text,provider_response jsonb,updated_at timestamptz DEFAULT now());
@@ -30,7 +31,121 @@ CREATE TABLE order_group_items(id uuid DEFAULT gen_random_uuid(),order_group_id 
 CREATE TABLE payment_refund_requests(order_group_item_id uuid,state text,access_action text);
 CREATE TABLE composable_refund_intents(order_group_item_id uuid,status text,access_action text);
 CREATE TABLE payment_methods(id uuid PRIMARY KEY,user_id uuid);
-CREATE TABLE access_grant_ledger(source_event_key text,order_id uuid,user_id uuid,target_type text,target_key text,status text);
+CREATE TABLE public.access_grant_ledger (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+  -- Event identity
+  source_event_key TEXT NOT NULL,
+  execution_key TEXT NOT NULL DEFAULT gen_random_uuid()::text,
+
+  -- Lineage
+  parent_event_key TEXT,
+  parent_execution_key TEXT,
+
+  -- Action
+  action_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason_code TEXT NOT NULL,
+
+  -- Source context
+  source_event_type TEXT NOT NULL,
+  source_subject_type TEXT NOT NULL,
+  source_subject_ref TEXT,
+
+  -- Target
+  target_type TEXT NOT NULL,
+  target_key TEXT NOT NULL,
+  target_ref UUID,
+
+  -- Actors
+  user_id UUID,
+  profile_id UUID,
+
+  -- Source references
+  order_id UUID,
+  source_order_id UUID,
+  source_subscription_id UUID,
+  source_offer_id UUID,
+
+  -- Result
+  result JSONB,
+  error_details JSONB,
+
+  -- Metadata
+  metadata JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+  -- v19: dictionary constraints
+  CONSTRAINT chk_action_type CHECK (
+    action_type IN ('grant','extend','revoke','expire','reactivate','skip','batch_start')
+  ),
+  CONSTRAINT chk_status CHECK (
+    status IN ('granted','extended','skipped','failed','revoked','expired','reactivated','completed')
+  ),
+  CONSTRAINT chk_source_event_type CHECK (
+    source_event_type IN ('webhook','cron','admin','manual','system','rule_engine')
+  ),
+  CONSTRAINT chk_source_subject_type CHECK (
+    source_subject_type IN ('order','subscription','admin_action','import_batch','cron_job','system','rule_engine_trigger')
+  ),
+
+  -- v20: expanded target_type
+  CONSTRAINT chk_target_type CHECK (
+    target_type IN ('product','club','training_module','feature','batch','domain','menu_item','training_lesson','subscription_tier')
+  ),
+
+  -- v21: reason_code dictionary
+  CONSTRAINT chk_reason_code CHECK (
+    reason_code IN (
+      'paid_order','trial_start','subscription_renew','subscription_extend',
+      'admin_grant','bulk_import','rule_engine_bonus',
+      'payment_failed','trial_expired','admin_cancel','subscription_expired',
+      'admin_revoke','cron_cleanup','violation_kick',
+      'duplicate_skip','already_active','no_matching_target',
+      'batch_orchestration'
+    )
+  ),
+
+  -- v21: action_type ↔ status cross-field guard
+  CONSTRAINT chk_action_status_compat CHECK (
+    CASE action_type
+      WHEN 'grant'       THEN status IN ('granted','failed','skipped')
+      WHEN 'extend'      THEN status IN ('extended','failed','skipped')
+      WHEN 'revoke'      THEN status IN ('revoked','failed','skipped')
+      WHEN 'expire'      THEN status IN ('expired','failed','skipped')
+      WHEN 'reactivate'  THEN status IN ('reactivated','failed','skipped')
+      WHEN 'skip'        THEN status IN ('skipped')
+      WHEN 'batch_start' THEN status IN ('completed','failed')
+      ELSE false
+    END
+  ),
+
+  -- v22: batch row ↔ batch action symmetry
+  CONSTRAINT chk_batch_row_contract CHECK (
+    (action_type = 'batch_start' AND target_type = 'batch')
+    OR
+    (action_type <> 'batch_start' AND target_type <> 'batch')
+  ),
+
+  -- v22: parent keys pair (both or neither)
+  CONSTRAINT chk_parent_keys_pair CHECK (
+    (parent_event_key IS NULL AND parent_execution_key IS NULL)
+    OR
+    (parent_event_key IS NOT NULL AND parent_execution_key IS NOT NULL)
+  ),
+
+  -- v22: at least one subject reference
+  CONSTRAINT chk_has_subject CHECK (
+    order_id IS NOT NULL
+    OR source_order_id IS NOT NULL
+    OR source_subscription_id IS NOT NULL
+    OR source_offer_id IS NOT NULL
+    OR source_subject_ref IS NOT NULL
+  )
+);
+CREATE UNIQUE INDEX uq_ledger_source_event_key ON public.access_grant_ledger(source_event_key);
+CREATE TABLE audit_logs(id uuid NOT NULL DEFAULT gen_random_uuid(),actor_user_id uuid,action text NOT NULL,target_user_id uuid,meta jsonb,created_at timestamp with time zone NOT NULL DEFAULT now(),actor_type text NOT NULL DEFAULT 'user'::text,actor_label text,entity_type text,entity_id text);
+ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_type_check CHECK(actor_type IN('user','system','service'));
 CREATE TABLE entitlements(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid,profile_id uuid,product_id uuid,product_code text,status text,expires_at timestamptz,order_id uuid,meta jsonb,updated_at timestamptz DEFAULT now());
 CREATE TABLE subscriptions_v2(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid,profile_id uuid,order_id uuid,product_id uuid,tariff_id uuid,status text,access_start_at timestamptz,access_end_at timestamptz,next_charge_at timestamptz,payment_method_id uuid,auto_renew boolean,billing_type text,meta jsonb,grace_period_started_at timestamptz,grace_period_ends_at timestamptz,grace_period_status text,updated_at timestamptz DEFAULT now());
 CREATE SCHEMA cron;CREATE TABLE cron.job(jobid bigint GENERATED ALWAYS AS IDENTITY,jobname text,schedule text,command text);
@@ -41,7 +156,7 @@ CREATE SCHEMA net;CREATE TABLE net.requests(url text,headers jsonb,body jsonb);
 CREATE FUNCTION net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer)RETURNS bigint LANGUAGE plpgsql AS $$BEGIN INSERT INTO net.requests VALUES($1,$2,$3);RETURN 1;END$$;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA public TO service_role;`;
 
-const seed=()=>sql(`TRUNCATE access_grant_ledger,payment_refund_requests,composable_refund_intents,order_group_items,order_groups,paid_fulfillment_intents,paid_primary_fulfillments,entitlements,subscriptions_v2,payments_v2,orders_v2,products_v2,tariffs CASCADE;
+const seed=()=>sql(`TRUNCATE audit_logs,access_grant_ledger,payment_refund_requests,composable_refund_intents,order_group_items,order_groups,paid_fulfillment_intents,paid_primary_fulfillments,entitlements,subscriptions_v2,payments_v2,orders_v2,products_v2,tariffs CASCADE;
 INSERT INTO products_v2 VALUES('${ids.product}','synthetic','order_based_only','{}');
 INSERT INTO tariffs(id,access_days,meta) VALUES('${ids.tariff}',30,'{}');
 INSERT INTO orders_v2(id,user_id,product_id,tariff_id,status,currency)VALUES('${ids.order}','${ids.user}','${ids.product}','${ids.tariff}','paid','BYN');
@@ -56,6 +171,8 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  command('pg_ctl',['-D',data,'-l',join(temp,'server.log'),'-o',`-h '' -k '${socket}' -p 55463`,'-w','start']);
  try{
  sql(setup);sql(migration);
+ sql("INSERT INTO scheduled_product_access(status)VALUES('manual_review')");assert.notEqual(run('psql',args,"INSERT INTO scheduled_product_access(status)VALUES('activated')").status,0);
+
  assert.equal(sql('SELECT count(*)FROM net.requests'),'0');
  assert.equal(sql("SELECT count(*)FROM cron.job WHERE jobname='paid-fulfillment-worker-tick' AND schedule='* * * * *'"),'1');
  const tick=sql('SELECT command FROM cron.job');assert.ok(tick.includes('vault.decrypted_secrets'));assert.ok(!tick.includes('synthetic-only-service-key'));sql(tick);
@@ -124,7 +241,7 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  assert.notEqual(forbidden.status,0);assert.equal(sql('SELECT count(*)FROM entitlements'),'0');
  seed();sql(invoke());
  sql(`INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('20000000-0000-0000-0000-000000000002','${ids.user}','${ids.order}','bepaid','succeeded',100,'2026-12-15Z','BYN','synthetic-second-instalment');`);
- assert.match(sql(invoke().replaceAll(ids.receipt,'20000000-0000-0000-0000-000000000002')),/replay/);
+ assert.match(sql(invoke().replaceAll(ids.receipt,'20000000-0000-0000-0000-000000000002')),/receipt_identity_mismatch/);
  assert.equal(sql('SELECT count(*)FROM entitlements'),'1');assert.equal(sql('SELECT count(*)FROM paid_fulfillment_intents'),'1');
  seed();sql(invoke());
  seed();sql(`INSERT INTO entitlements(user_id,product_id,product_code,status,expires_at,meta)VALUES('${ids.user}','${ids.product}','synthetic','active','2026-12-15Z','{"existing":true}');`);
@@ -264,5 +381,40 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  }
  assert.equal(due(),'1');assert.equal(sql(`SELECT to_jsonb(e) FROM entitlements e WHERE user_id='${ids.user}'`),partialPrimary);
  assert.equal(sql(`SELECT count(*) FROM subscriptions_v2 WHERE user_id='${ids.user}'`),'0');
+ for(const attribution of ['physical','marker','unknown','empty','whitespace','unproved']){
+ seed();sql(`UPDATE orders_v2 SET purchase_snapshot='{"course_access":{"kind":"fixed_exclusive_end","timezone":"Europe/Minsk","end_exclusive":"2026-12-31T00:00:00Z"}}';
+ INSERT INTO entitlements(user_id,product_id,product_code,status,expires_at,order_id,meta)VALUES('${ids.user}','${ids.product}','synthetic','active','2026-12-15Z','${ids.order}','{"manual_access_edit_last_at":"2026-12-10T00:00:00Z"}');
+ INSERT INTO subscriptions_v2(user_id,product_id,order_id,tariff_id,status,access_end_at,meta)VALUES('${ids.user}','${ids.product}','${ids.order}','${ids.tariff}','active','2026-12-15Z','{"manual_access_edit_last_at":"2026-12-10T00:00:00Z"}');`);
+ if(!['unknown','empty','whitespace','unproved'].includes(attribution))sql(`UPDATE entitlements SET meta=meta||jsonb_build_object('manual_access_edit_last_order_id','${ids.order}');UPDATE subscriptions_v2 SET meta=meta||jsonb_build_object('manual_access_edit_last_order_id','${ids.order}');`);
+ if(attribution!=='physical')sql(`INSERT INTO orders_v2(id,user_id,product_id,tariff_id,status,currency)VALUES('10000000-0000-0000-0000-000000000077','${ids.user}','${ids.product}','${ids.tariff}','paid','BYN');UPDATE entitlements SET order_id='10000000-0000-0000-0000-000000000077';UPDATE subscriptions_v2 SET order_id='10000000-0000-0000-0000-000000000077';`);
+ if(['empty','whitespace','unproved'].includes(attribution))sql(`UPDATE entitlements SET meta=meta||jsonb_build_object('manual_access_edit_last_order_id','${attribution==='empty'?'':attribution==='whitespace'?'   ':'not-a-uuid'}');UPDATE subscriptions_v2 SET meta=meta||jsonb_build_object('manual_access_edit_last_order_id','${attribution==='empty'?'':attribution==='whitespace'?'   ':'not-a-uuid'}');`);
+ const overrideEnt=JSON.parse(sql('SELECT to_jsonb(e) FROM entitlements e'));
+ const overrideBefore=sql('SELECT jsonb_build_object(\'e\',(SELECT to_jsonb(e) FROM entitlements e),\'s\',(SELECT to_jsonb(s) FROM subscriptions_v2 s))');
+ const overrideCall=invoke().replace("'entitlement','null'::jsonb","'entitlement',(SELECT to_jsonb(e) FROM entitlements e)").replace("'subscription','null'::jsonb","'subscription',(SELECT to_jsonb(s) FROM subscriptions_v2 s)")
+ .replace('"mode":"insert","record":{"product_code":"synthetic"','"mode":"update","record":{"id":"'+overrideEnt.id+'","product_code":"synthetic"');
+ const heldOverride=sql(overrideCall);assert.match(heldOverride,/manual_override_preserved/);assert.match(heldOverride,/manual_review/);assert.equal(sql(overrideCall),heldOverride);
+ assert.equal(sql('SELECT jsonb_build_object(\'e\',(SELECT to_jsonb(e) FROM entitlements e),\'s\',(SELECT to_jsonb(s) FROM subscriptions_v2 s))'),overrideBefore);
+ assert.equal(sql('SELECT count(*) FROM access_grant_ledger'),'0');assert.equal(sql('SELECT count(*) FROM audit_logs'),'0');
+ sql(`INSERT INTO orders_v2(id,user_id,product_id,tariff_id,status,currency,purchase_snapshot)SELECT '10000000-0000-0000-0000-000000000008',user_id,product_id,tariff_id,status,currency,purchase_snapshot FROM orders_v2 WHERE id='${ids.order}';
+ INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('20000000-0000-0000-0000-000000000008','${ids.user}','10000000-0000-0000-0000-000000000008','bepaid','succeeded',100,'2026-12-01Z','BYN','synthetic-new-order-after-manual');`);
+ const newAfterManual=overrideCall.replaceAll(ids.order,'10000000-0000-0000-0000-000000000008').replaceAll(ids.receipt,'20000000-0000-0000-0000-000000000008');
+ if(['unknown','empty','whitespace','unproved'].includes(attribution)){assert.match(sql(newAfterManual),/manual_override_preserved/);assert.equal(sql('SELECT count(*) FROM audit_logs'),'0');}
+ else{assert.match(sql(newAfterManual),/committed/);assert.match(sql(newAfterManual),/replay/);assert.equal(sql('SELECT count(*) FROM access_grant_ledger'),'1');assert.equal(sql("SELECT count(*) FROM audit_logs WHERE action='admin.grant_access' AND actor_type='system'"),'1');}
+
+ }
+ for(const foreign of [false,true]){
+  seed();sql(`UPDATE orders_v2 SET purchase_snapshot='{"course_access":{"kind":"fixed_exclusive_end","timezone":"Europe/Minsk","end_exclusive":"2026-12-31T00:00:00Z"}}';
+  INSERT INTO entitlements(user_id,product_id,product_code,status,expires_at,order_id,meta)VALUES('${ids.user}','${ids.product}','synthetic','active','2026-12-15Z','${ids.order}','{}');
+  INSERT INTO access_grant_ledger(source_event_key,action_type,status,reason_code,source_event_type,source_subject_type,order_id,user_id,target_type,target_key,result)
+  VALUES('gafo:webhook:${ids.order}','grant','granted','paid_order','webhook','order','${ids.order}','${foreign?'40000000-0000-0000-0000-000000000099':ids.user}','product','${ids.user}:${ids.product}','{"historical":true}');`);
+  const ledgerBefore=sql('SELECT to_jsonb(l) FROM access_grant_ledger l'),e=JSON.parse(sql('SELECT to_jsonb(e) FROM entitlements e'));
+  const repair=invoke().replace("'entitlement','null'::jsonb","'entitlement',(SELECT to_jsonb(e) FROM entitlements e)").replace('"mode":"insert","record":{"product_code":"synthetic"','"mode":"update","record":{"id":"'+e.id+'","product_code":"synthetic"');
+  if(foreign){assert.notEqual(run('psql',args,repair).status,0);assert.equal(sql('SELECT count(*) FROM audit_logs'),'0');assert.equal(sql('SELECT count(*) FROM paid_primary_fulfillments'),'0');assert.equal(sql("SELECT expires_at='2026-12-15Z'::timestamptz FROM entitlements"),'t');}
+  else{assert.match(sql(repair),/committed/);assert.match(sql(repair),/replay/);assert.equal(sql('SELECT count(*) FROM audit_logs'),'1');}
+  assert.equal(sql('SELECT to_jsonb(l) FROM access_grant_ledger l'),ledgerBefore);assert.equal(sql('SELECT count(*) FROM access_grant_ledger'),'1');
+ }
+ seed();sql(`INSERT INTO payments_v2(id,user_id,order_id,provider,status,amount,paid_at,currency,provider_payment_id)VALUES('20000000-0000-0000-0000-000000000009','${ids.user}','${ids.order}','bepaid','succeeded',100,'2026-12-02Z','BYN','synthetic-extra-not-installment');`);
+ assert.match(sql(invoke()),/receipt_identity_mismatch/);assert.match(sql(invoke()),/manual_review/);
+ assert.equal(sql('SELECT count(*) FROM entitlements'),'0');assert.equal(sql('SELECT count(*) FROM audit_logs'),'0');assert.equal(sql('SELECT count(*) FROM access_grant_ledger'),'0');
  }finally{command('pg_ctl',['-D',data,'-m','fast','-w','stop']);}
 });

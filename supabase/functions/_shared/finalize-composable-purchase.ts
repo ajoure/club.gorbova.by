@@ -136,13 +136,13 @@ async function grantAccessForOrder(
   admin: FunctionInvoker,
   orderId: string,
   paymentId?: string | null,
-): Promise<{state:"granted";paid_fulfillment?:AtomicPaidFulfillment;subscription_id?:string|null}|{state:"manual_review";reason:"legacy_window_unproven"|"missing_projection"}> {
+): Promise<{state:"granted";paid_fulfillment?:AtomicPaidFulfillment;subscription_id?:string|null}|{state:"manual_review";reason:"legacy_window_unproven"|"missing_projection"|"receipt_identity_mismatch"}> {
   const { data, error } = await admin.functions.invoke(
     "grant-access-for-order",
     { body: { orderId, ...(paymentId ? { paymentId } : {}) } },
   );
   const payload=asObject(data);
-  if(!error&&isPaidFulfillmentHold(payload))return {state:'manual_review',reason:payload.reason as 'legacy_window_unproven'|'missing_projection'};
+  if(!error&&isPaidFulfillmentHold(payload))return {state:'manual_review',reason:payload.reason as 'legacy_window_unproven'|'missing_projection'|'receipt_identity_mismatch'};
   if (grantFailed(data, error)) {
     const failure = await readGrantInvokeFailure(data, error);
     throw new GrantAccessInvokeError(failure.status, failure.code);
@@ -168,7 +168,7 @@ export async function finalizeComposablePurchase(
   subscription_id?:string|null;
   paid_fulfillment?:AtomicPaidFulfillment;
   state: "not_grouped" | "awaiting_full_payment" | "fulfilled" | "manual_review";
-  manual_review?:true; reason?:"legacy_window_unproven"|"missing_projection";
+  manual_review?:true; reason?:"legacy_window_unproven"|"missing_projection"|"receipt_identity_mismatch";
   order_group_id?: string;
   items: FinalizedPurchaseItem[];
 }> {
@@ -244,7 +244,7 @@ export async function finalizeComposablePurchase(
   if (itemsError) throw new Error(`order_group_items_lookup_failed:${itemsError.message}`);
 
   const results: FinalizedPurchaseItem[] = [];
-  let holdReason:"legacy_window_unproven"|"missing_projection"|undefined;
+  let holdReason:"legacy_window_unproven"|"missing_projection"|"receipt_identity_mismatch"|undefined;
   const primaryOfferId = (groupItems ?? []).find((item: any) => item.role === "primary")
     ?.offer_id ?? null;
   for (const item of groupItems ?? []) {

@@ -401,7 +401,7 @@ export async function handleGrantAccessForOrder(req: Request, clientFactory: typ
           });
         } catch (_) { /* non-fatal */ }
       };
-      const outcome = await handleThreeDsFinalize(orderId, { supabase, audit });
+      const outcome = await handleThreeDsFinalize(orderId, { supabase, audit,paymentId:_body.paymentId });
       // The 3DS writer returns before the standard post-payment notification
       // stage below. Reuse the canonical, idempotent helper for successful
       // outcomes so 3DS purchases receive the same delivery processing.
@@ -751,7 +751,7 @@ export async function handleGrantAccessForOrder(req: Request, clientFactory: typ
     }
     if (_body.paymentId) {
       const groupedReceipt = await resolvePaidReceiptForOrder(supabase, orderId, _body.paymentId);
-      confirmedPaidAt ??= groupedReceipt?.paid_at as string | null ?? null;
+      confirmedPaidAt = groupedReceipt?.paid_at as string | null ?? null;
       confirmedReceiptProvider = groupedReceipt?.provider as string | null ?? null;
     }
     confirmedPaidAt ??= paidAddonWindow?.paidAt ?? null;

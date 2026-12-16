@@ -11,3 +11,5 @@ SELECT jobname,schedule,active,
  command LIKE '%vault.decrypted_secrets%' AND command LIKE '%bepaid_webhook_realtime_queue_cron_secret%' AS vault_reference,
  command LIKE '%/functions/v1/paid-fulfillment-worker%' AS worker_route
 FROM cron.job WHERE jobname='paid-fulfillment-worker-tick';
+SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint
+WHERE conrelid='public.scheduled_product_access'::regclass AND contype='c';

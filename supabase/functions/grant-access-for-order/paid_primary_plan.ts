@@ -10,7 +10,7 @@ export interface PaidPrimaryCommitInput {
 }
 export type PaidPrimaryManualReview = {
   kind:'manual_review';operation_id:string;entitlement_id:string|null;subscription_id:string|null;
-  access_end_at:string|null;intents:unknown[];reason:'legacy_window_unproven'|'missing_projection';
+  access_end_at:string|null;intents:unknown[];reason:'legacy_window_unproven'|'missing_projection'|'receipt_identity_mismatch';
 };
 export type PaidPrimaryCommitResult = PaidPrimaryManualReview | {
   kind: 'committed' | 'replay' | 'legacy_fulfilled';
@@ -69,7 +69,7 @@ export async function commitPaidPrimaryPlan(
   if (error) throw new Error('paid_primary_commit_failed');
   const result = data as Partial<PaidPrimaryCommitResult> | null;
   if(result?.kind==='manual_review'){
-    if(!result.operation_id||!['legacy_window_unproven','missing_projection'].includes(String(result.reason))||!Array.isArray(result.intents)||result.intents.length)
+    if(!result.operation_id||!['legacy_window_unproven','missing_projection','receipt_identity_mismatch'].includes(String(result.reason))||!Array.isArray(result.intents)||result.intents.length)
       throw new Error('paid_primary_commit_result_uncertain');
     return result as PaidPrimaryManualReview;
   }

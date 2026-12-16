@@ -22,7 +22,7 @@ import { courseAccessEnd } from '../_shared/course-access-window.ts';
 //        - subscription found, but data inconsistent         → manual_review_existing_subscription_incomplete
 
 export type ThreeDsOutcome = ({paid_fulfillment?:AtomicPaidFulfillment} & (
-  | {kind:'manual_review';operation_id:string;reason:'legacy_window_unproven'|'missing_projection'}
+  | {kind:'manual_review';operation_id:string;reason:'legacy_window_unproven'|'missing_projection'|'receipt_identity_mismatch'}
   | { kind: "ok"; subscription_id: string | null; access_end_at: string; next_charge_at_suggested: string | null }
   | {
       kind: "bootstrap_created";
@@ -211,6 +211,7 @@ export function classifyBySbs(subs: SubShape[], sbs: string | null): {
 type Sb = { from: (t: string) => any; functions?: { invoke: (name: string, opts: any) => Promise<any> } };
 
 export interface ThreeDsHandlerDeps {
+  paymentId?:unknown;
   supabase: Sb;
   now?: Date;
   audit?: (action: string, meta: Record<string, unknown>) => Promise<void>;
@@ -245,7 +246,7 @@ export async function handleThreeDsFinalize(
     return { kind: "skip_inactive_offer", reason: `order_status=${order.status}` };
   }
 
-  const paidReceipt = await resolvePaidReceiptForOrder(supabase, orderId);
+  const paidReceipt = await resolvePaidReceiptForOrder(supabase, orderId,deps.paymentId);
   const persistedTrial = !!order.is_trial && !!order.trial_end_at && Number(order.paid_amount || 0) === 0;
   if (!paidReceipt && !persistedTrial) return {kind:'error',reason:'paid_primary_receipt_required'};
   const atomicPaid = paidReceipt?.provider === 'bepaid' && !persistedTrial;

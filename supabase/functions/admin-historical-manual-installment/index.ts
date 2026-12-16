@@ -1,3 +1,4 @@
+import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { getCallerUserId } from '../_shared/caller-user.ts';
@@ -30,6 +31,7 @@ Deno.serve(async req => {
       orderId:body.order_id,customAccessStartAt:claim.start_at,customAccessDays:claim.access_days,
       extendFromCurrent:false,grantTelegram:false,grantGetcourse:false,
     }}).catch(()=>({data:null,error:{message:'unknown'}}));
+    if(!result.error&&isPaidFulfillmentHold(result.data))return json({...paidFulfillmentHoldAck(paidFulfillmentHoldReason(result.data)),agreement_saved:true,access:{state:'manual_review'}},200);
     const {data:readback,error:readError}=await db.rpc('admin_claim_historical_manual_access_v1',{
       p_actor_id:actor,p_order_id:body.order_id,p_profile_id:body.profile_id,
     });

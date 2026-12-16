@@ -117,3 +117,27 @@ lineage закрывают все stages. Статус `partial` допуска�
 неподготовленные stages до LIMIT 20 distinct операций, поэтому они не вытесняют
 готовые операции. После `partial`→`paid` выполняются те же pending intents;
 completed/unknown и первичные сроки повторно не обрабатываются.
+
+Дополнение совместимости: подтверждённая ручная правка того же заказа имеет
+приоритет над frozen snapshot. `manual_access_edit_last_order_id` проверяется
+текстом по существующему заказу того же пользователя/продукта; неизвестный,
+пустой или недоказанный marker требует review. Новая покупка после явно
+отнесённой к другому заказу правки сохраняется. Новый receipt по тому же заказу
+вне доказанной конечной рассрочки возвращает `receipt_identity_mismatch`, а не
+успешный повтор. `gafo:webhook:` ledger и `admin.grant_access` audit фиксируются
+в первичной транзакции; корректный прежний ledger сохраняется, чужая lineage
+откатывает транзакцию. Для scheduled access разрешён terminal `manual_review`
+при сохранении остальных CHECK, включая activated_at.
+
+Состав deploy (21 функция): paid-fulfillment-worker, grant-access-for-order,
+bepaid-webhook, finalize-composable-purchase, payments-reconcile,
+bepaid-auto-process, admin-backfill-2026-orders, admin-backfill-order-user-link,
+admin-create-deal-from-payment, admin-create-manual-payment,
+admin-retry-manual-payment-downstream, admin-materialize-post-cancel-charge,
+rr-webhook, rr-fulfill-order, system-health-full-check,
+activate-scheduled-product-access, admin-manual-charge, erip-reconcile-pending,
+admin-reconcile-processing-payments, admin-historical-manual-installment,
+bepaid-create-token. Порядок consumer-first/activation/backfill2026/health выше
+обязателен. Применение не начинается до отдельного подтверждения координатором
+полномочий на обязательные managed bookkeeping files/commit; этот PR сам по
+себе такого разрешения не даёт.
