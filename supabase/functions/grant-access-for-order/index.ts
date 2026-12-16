@@ -1,3 +1,4 @@
+import { loadGrantReplayState } from './replay_guard.ts';
 import { requireZg27ReadySubscription } from '../_shared/zg27-subscription.ts';
 import { zg27FixedEnd, cappedZg27Merge } from '../_shared/zg27-access-policy.ts';
 import { hasHistoricalReceiptMarker } from './historical-receipt-guard.ts';
@@ -12,7 +13,7 @@ import {
   decideSbsMismatchAction,
 } from "./sbs_mismatch_guard.ts";
 import { resolveProviderLinkedSubscription } from "./provider_linked_subscription_resolver.ts";
-import { isCalendarMonthProduct, calcCalendarMonthEnd } from '../_shared/resolve-access-window.ts';
+import { calcCalendarMonthEnd } from '../_shared/resolve-access-window.ts';
 import { paymentReallocationReplay } from '../_shared/payment-reallocation-replay.ts';
 import { writeLedgerEntry, buildPostCheck } from '../_shared/fulfillment-executor.ts';
 import { checkPriorPurchase } from '../_shared/check-prior-purchase.ts';
@@ -433,7 +434,7 @@ Deno.serve(async (req) => {
       .from("orders_v2")
       .select(`
         *,
-        product:products_v2(id, name, code, entitlement_mode),
+        product:products_v2(id, name, code, entitlement_mode, meta),
         tariff:tariffs(id, name, access_days, meta)
       `)
       .eq("id", orderId)
@@ -686,7 +687,11 @@ Deno.serve(async (req) => {
     const tariff = order.tariff as any;
     const productCode = product?.code || (order.purchase_snapshot as any)?.product_code || "general";
     const now = new Date();
-    const isClubProduct = await isCalendarMonthProduct(supabase, productId);
+    if (!product || product.id !== productId) return new Response(JSON.stringify({
+      success: false, error: 'access_replay_product_lookup_failed',
+    }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const isOrderBasedOnly = product.entitlement_mode === 'order_based_only';
+    const isClubProduct = product.meta?.access_window_rule === 'calendar_month';
     const durationDays = customAccessDays ?? tariff?.access_days ?? 30;
     const zg27End = zg27FixedEnd(order, tariff?.meta);
     if (zg27End && now.getTime() >= zg27End.getTime()) return new Response(JSON.stringify({
@@ -737,50 +742,38 @@ Deno.serve(async (req) => {
     }
 
     // ── IDEMPOTENCY HARD GUARD ──────────────────────────────────────────
-    // If this order already fulfilled (both entitlement AND subscription exist
-    // for the CORRECT product_id), return strict no-op.
+    // A fulfilled order-only purchase needs its entitlement; subscription products
+    // also need the matching subscription. Keep independent downstream repair.
     // Covers both "created by" (order_id column) and "extended by" (meta.extended_by_orders).
-    const { data: existingEntByOrder } = await supabase
-      .from("entitlements")
-      .select("id, status, expires_at, product_id")
-      .eq("order_id", orderId)
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    const { data: existingSubByOrder } = await supabase
-      .from("subscriptions_v2")
-        .select("id, status, access_end_at, product_id, tariff_id")
-      .eq("order_id", orderId)
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    // Also check if any subscription for this user+product was EXTENDED by this orderId
-    let existingSubExtendedByOrder: { id: string; status: string; access_end_at: string | null; product_id: string; tariff_id: string | null } | null = null;
-    if (!existingSubByOrder && productId) {
-      const { data: extendedSubs } = await supabase
-        .from("subscriptions_v2")
-        .select("id, status, access_end_at, product_id, tariff_id, meta")
-        .eq("user_id", userId)
-        .eq("product_id", productId);
-
-      if (extendedSubs) {
-        for (const sub of extendedSubs) {
-          const meta = sub.meta as any;
-          const extendedBy: string[] = meta?.extended_by_orders || [];
-          if (extendedBy.includes(orderId)) {
-            existingSubExtendedByOrder = sub;
-            break;
-          }
-        }
-      }
+    let replay;
+    try {
+      replay = await loadGrantReplayState(supabase, order);
+    } catch (error) {
+      return new Response(JSON.stringify({ success: false,
+        error: error instanceof Error ? error.message : 'access_replay_lookup_failed' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
+    if (replay.preserved) {
+      // Preserve an administrator's correction/revocation. Secondary grants can
+      // expand the same window, so they must not run through this no-write path.
+      return new Response(JSON.stringify({ success: false, skipped: true, error: 'manual_access_preserved',
+        order_id: orderId, existing: { id: replay.preserved.id,
+          status: replay.preserved.status,
+          expires_at: replay.preserved.expires_at ?? replay.preserved.access_end_at ?? null } }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    const existingEntByOrder = replay.entitlement;
+    const existingSubByOrder = replay.subscription;
+    const existingSubExtendedByOrder = replay.extended;
 
     // Only consider fulfilled if entitlement matches the order's product_id
     const entitlementMatchesProduct = existingEntByOrder && existingEntByOrder.product_id === productId;
     const subscriptionMatchesOrder = existingSubByOrder && existingSubByOrder.product_id === productId;
     const subscriptionExtendedByOrder = !!existingSubExtendedByOrder;
 
-    const resolvedSubscription = existingSubByOrder || existingSubExtendedByOrder;
+    const resolvedSubscription = subscriptionMatchesOrder ? existingSubByOrder : existingSubExtendedByOrder;
+    const primaryExists = entitlementMatchesProduct &&
+      (isOrderBasedOnly || subscriptionMatchesOrder || subscriptionExtendedByOrder);
 
     // PATCH 12.2 (skip-stale guard):
     // Before treating order as already fulfilled, verify that the existing
@@ -792,12 +785,12 @@ Deno.serve(async (req) => {
     const subscriptionDateOk = accessDateReachesWindow(resolvedSubscription?.access_end_at, expectedMinEndForSkipGuard, !!customAccessEndAt);
 
     const zg27DatesDiffer = !!zg27End && (Date.parse(existingEntByOrder?.expires_at || '') !== zg27End.getTime()
-      || Date.parse(resolvedSubscription?.access_end_at || '') !== zg27End.getTime());
-    const datesAreStale = zg27DatesDiffer || (entitlementMatchesProduct && !entitlementDateOk)
-      || ((subscriptionMatchesOrder || subscriptionExtendedByOrder) && !subscriptionDateOk)
+      || (!isOrderBasedOnly && Date.parse(resolvedSubscription?.access_end_at || '') !== zg27End.getTime()));
+    const datesAreStale = zg27DatesDiffer || (entitlementMatchesProduct && (!entitlementDateOk || existingEntByOrder.status !== 'active'))
+      || (!isOrderBasedOnly && (subscriptionMatchesOrder || subscriptionExtendedByOrder) && !subscriptionDateOk)
       || (!!exactAccessTarget && (existingEntByOrder?.status !== 'active' || resolvedSubscription?.status !== 'active'));
 
-    if (entitlementMatchesProduct && (subscriptionMatchesOrder || subscriptionExtendedByOrder) && datesAreStale) {
+    if (primaryExists && datesAreStale) {
       // PATCH 12.2: do NOT skip — write audit and fall through to extend-flow.
       await supabase.from("audit_logs").insert({
         action: "grant-access-for-order.skip_blocked_stale_access",
@@ -822,10 +815,10 @@ Deno.serve(async (req) => {
       });
       console.log(`[grant-access] skip_already_fulfilled BLOCKED: access is short of the confirmed payment window.`);
       // intentional fall-through: do NOT return, continue to normal flow below.
-    } else if (entitlementMatchesProduct && (subscriptionMatchesOrder || subscriptionExtendedByOrder)) {
+    } else if (primaryExists) {
       const exactConflict = exactTargetConflict(resolvedSubscription);
       if (exactConflict) return exactConflict;
-      const guardSource = subscriptionMatchesOrder ? "order_id" : "extended_by_orders";
+      const guardSource = isOrderBasedOnly ? "order_entitlement" : subscriptionMatchesOrder ? "order_id" : "extended_by_orders";
       console.log(`[grant-access] IDEMPOTENCY GUARD: order ${orderId} already fulfilled (product ${productId}, match via ${guardSource}). Running secondary product_access sync to ensure bonus grants are present.`);
 
       // Even if primary access already exists, secondary product_access bonuses
@@ -845,7 +838,7 @@ Deno.serve(async (req) => {
             sourceProductId: productId,
             sourceTariffId: order.tariff_id || null,
             sourceSubscription: resolvedSubscription
-              ? { id: resolvedSubscription.id, access_end_at: resolvedSubscription.access_end_at }
+              ? { id: resolvedSubscription.id, access_end_at: resolvedSubscription.access_end_at ?? null }
               : null,
             rules,
             excludeOrderId: orderId,
@@ -881,11 +874,11 @@ Deno.serve(async (req) => {
           order_id: orderId,
           product_id: productId,
           existing_entitlement_id: existingEntByOrder.id,
-          existing_subscription_id: resolvedSubscription!.id,
+          existing_subscription_id: resolvedSubscription?.id ?? null,
           entitlement_status: existingEntByOrder.status,
           entitlement_expires_at: existingEntByOrder.expires_at,
-          subscription_status: resolvedSubscription!.status,
-          subscription_access_end_at: resolvedSubscription!.access_end_at,
+          subscription_status: resolvedSubscription?.status ?? null,
+          subscription_access_end_at: resolvedSubscription?.access_end_at ?? null,
           guard_match_source: guardSource,
           secondary_sync_count: secondaryActions.length,
           secondary_sync_outcomes: secondaryActions.reduce((acc: any, a: any) => {
@@ -913,13 +906,13 @@ Deno.serve(async (req) => {
           already_fulfilled: true,
           // PATCH rebill-idempotency-fix-2026-05: lift IDs to top level so callers
           // (bepaid-webhook rebill path) can extend access without depending on `existing` shape.
-          subscription_id: resolvedSubscription!.id,
-          subscription_v2_id: resolvedSubscription!.id,
+          subscription_id: resolvedSubscription?.id ?? null,
+          subscription_v2_id: resolvedSubscription?.id ?? null,
           entitlement_id: existingEntByOrder.id,
           message: "Доступ по этому заказу уже был выдан ранее",
           existing: {
             entitlement_id: existingEntByOrder.id,
-            subscription_id: resolvedSubscription!.id,
+            subscription_id: resolvedSubscription?.id ?? null,
             guard_match_source: guardSource,
           },
           product_access: secondaryActions,
@@ -1073,7 +1066,7 @@ Deno.serve(async (req) => {
         candidateQuery = candidateQuery.eq('status', 'active').order('access_end_at', { ascending: false }).limit(1);
       }
       const { data: activeSub, error: candidateError } = await candidateQuery.maybeSingle();
-      if (exactAccessTarget && candidateError) {
+      if (candidateError) {
         return new Response(JSON.stringify({ success: false, error: 'exact_access_subscription_lookup_failed' }),
           { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
@@ -1333,19 +1326,22 @@ Deno.serve(async (req) => {
     // Step (a): primary lookup by product_id
     let existingEntitlement: { id: string; expires_at: string | null; product_code: string | null; product_id: string | null; meta: Record<string, unknown> | null } | null = null;
     {
-      const { data } = await supabase
+      const { data, error: entitlementLookupError } = await supabase
         .from("entitlements")
         .select("id, expires_at, product_code, product_id, meta")
         .eq("user_id", userId)
         .eq("product_id", productId)
         .maybeSingle();
+      if (entitlementLookupError) return new Response(JSON.stringify({ success: false,
+        error: 'access_replay_writer_entitlement_lookup_failed' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       existingEntitlement = data as any;
     }
 
     // Step (b): legacy fallback — only if no row by product_id AND we have product_code
     let legacyBackfillNeeded = false;
     if (!existingEntitlement && productCode) {
-      const { data: legacy } = await supabase
+      const { data: legacy, error: legacyLookupError } = await supabase
         .from("entitlements")
         .select("id, expires_at, product_code, product_id, meta")
         .eq("user_id", userId)
@@ -1353,6 +1349,9 @@ Deno.serve(async (req) => {
         .is("product_id", null)
         .maybeSingle();
 
+      if (legacyLookupError) return new Response(JSON.stringify({ success: false,
+        error: 'access_replay_legacy_entitlement_lookup_failed' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       if (legacy) {
         // Safe to merge: product_id IS NULL, product_code matches expected.
         // Refuse merge if product_id is set to ANYTHING (even matching) — primary lookup
@@ -1364,12 +1363,15 @@ Deno.serve(async (req) => {
     }
 
     // Pre-INSERT: check for order_id collision (different product holding this order_id)
-    const { data: orderIdCollision } = await supabase
+    const { data: orderIdCollision, error: collisionLookupError } = await supabase
       .from("entitlements")
       .select("id, product_code, product_id, user_id")
       .eq("order_id", orderId)
       .maybeSingle();
 
+    if (collisionLookupError) return new Response(JSON.stringify({ success: false,
+      error: 'access_replay_collision_lookup_failed' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     if (orderIdCollision && orderIdCollision.product_id !== productId) {
       // STOP-guard: collision belongs to a different user → hard error
       if (orderIdCollision.user_id !== userId) {
@@ -1725,14 +1727,6 @@ Deno.serve(async (req) => {
 
     // PATCH-ORDER-BASED-SKIP-SUB: Check entitlement_mode from products_v2.
     // If product is order_based_only, skip subscription creation/extension entirely.
-    const { data: productEntMode } = await supabase
-      .from('products_v2')
-      .select('entitlement_mode')
-      .eq('id', productId)
-      .maybeSingle();
-
-    const isOrderBasedOnly = productEntMode?.entitlement_mode === 'order_based_only';
-
     if (isNoCardTrial) {
       // PATCH-NO-CARD-TRIAL-NO-SUBSCRIPTION-ROW: no-card 0 BYN demo trial must never
       // create or extend subscriptions_v2. Entitlement carries trial expiry directly.

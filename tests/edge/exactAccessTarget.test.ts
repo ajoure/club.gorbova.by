@@ -64,7 +64,8 @@ describe('exact existing paid access target', () => {
   });
   it('gates both fulfilment branches before grants and preserves billing configuration', () => {
     const source = readFileSync('supabase/functions/grant-access-for-order/index.ts', 'utf8');
-    const replay = source.slice(source.indexOf('} else if (entitlementMatchesProduct &&'), source.indexOf('// Log if entitlement exists'));
+    const replay = source.slice(source.indexOf('} else if (primaryExists)'), source.indexOf('// Log if entitlement exists'));
+    expect(replay.indexOf('exactTargetConflict(resolvedSubscription)')).toBeGreaterThanOrEqual(0);
     expect(replay.indexOf('exactTargetConflict(resolvedSubscription)')).toBeLessThan(replay.indexOf('syncSecondaryProductAccessForUser('));
     expect(source.indexOf('exactTargetConflict(existingProductSub)')).toBeLessThan(source.indexOf('// 1. Upsert entitlement'));
     expect(source.indexOf('exactTargetConflict(activeSub)')).toBeLessThan(source.indexOf('// ── TARIFF + bePaid SBS MATCH GUARD'));
