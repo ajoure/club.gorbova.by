@@ -1,6 +1,6 @@
 import { PAID_GETCOURSE_RELEASED } from './paid-fulfillment-release.ts';
-import { executePaidProjection, type ProjectionHandlers } from './paid_projection.ts';
-import { createPaidProjectionHandlers } from './paid_projection_bindings.ts';
+import { executePaidProjection, type ProjectionHandlers } from '../grant-access-for-order/paid_projection.ts';
+import { createPaidProjectionHandlers } from '../grant-access-for-order/paid_projection_bindings.ts';
 export async function dispatchPaidFulfillment(db: any, operationId: string, handlers?: ProjectionHandlers) {
   if (!/^[0-9a-f-]{36}$/i.test(operationId)) throw new Error('projection_operation_invalid');
   const { data, error } = await db.from('paid_fulfillment_intents').select('id,stage,state').eq('fulfillment_id', operationId).order('created_at', { ascending: true });
