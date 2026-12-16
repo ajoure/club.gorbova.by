@@ -203,10 +203,10 @@ verify_jwt = true
 [functions.company-sync-worker]
 verify_jwt = false
 
-# Stage 1 CRM automation worker. The function additionally compares the
-# Authorization bearer to the service-role secret before claiming jobs.
+# Internal CRM worker: exact managed service API key OR dedicated worker secret
+# is checked before client creation, scheduling and claiming. API keys are not JWTs.
 [functions.crm-pipeline-automation-worker]
-verify_jwt = true
+verify_jwt = false
 
 # Email delivery authenticates exact managed service API keys OR live verified
 # staff JWT + RBAC in the handler. Opaque sb_secret API keys are not user JWTs.
