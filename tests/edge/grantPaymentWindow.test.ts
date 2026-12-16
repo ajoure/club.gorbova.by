@@ -41,7 +41,7 @@ describe('confirmed payment window is stable across replays', () => {
   it('handler uses one payments_v2 lookup before its replay guard and reuses it for granting', () => {
     const source = readFileSync('supabase/functions/grant-access-for-order/index.ts', 'utf8');
     expect(source).not.toContain('paidAtForSkipGuard');
-    expect(source.match(/\.select\("paid_at,provider"\)/g)).toHaveLength(1);
+    expect(source.match(/\.select\("paid_at"\)/g)).toHaveLength(1);
     expect(source.indexOf('paymentWindow = resolveGrantPaymentWindow')).toBeLessThan(source.indexOf('IDEMPOTENCY HARD GUARD'));
     expect(source).toContain('const baseStartDate = paymentWindow.start;');
   });

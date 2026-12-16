@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold} from '../_shared/paid-fulfillment-hold.ts';
 // admin-create-manual-payment (Stage 3R.1)
 //
 // Canonical manual payment writer. Пишет напрямую в public.payments_v2 через
@@ -286,7 +285,6 @@ Deno.serve(async (req) => {
         downstreamRetryable = true;
       }
 
-      if(isPaidFulfillmentHold(fulfillment)){downstreamComplete=false;downstreamRetryable=false;}
       if (downstreamComplete) {
         crmStage = await applyCrmStageOnTerminal(
           admin,

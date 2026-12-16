@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,PaidFulfillmentReviewError} from '../_shared/paid-fulfillment-hold.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { reconcileExactQueuePayment } from "./historical-recovery.ts";
@@ -112,7 +111,6 @@ serve(async (req) => {
       checked: 0,
       fixed: 0,
       queue_processed: 0,
-      manual_review:0,
       stale_recovered: 0,
       stale_terminal: 0,
       claim_conflicts: 0,
@@ -210,7 +208,6 @@ serve(async (req) => {
           }
         }
       } catch (orderError) {
-        if(orderError instanceof PaidFulfillmentReviewError){results.manual_review++;results.details.push({order_number:order.order_number,action:"manual_review",reason:orderError.reason});continue;}
         console.error(`Error processing order ${order.order_number}:`, orderError);
         results.errors++;
         results.details.push({
@@ -261,7 +258,6 @@ serve(async (req) => {
             provider_payment_id: payment.provider_payment_id,
           });
         } catch (err) {
-          if(err instanceof PaidFulfillmentReviewError){results.manual_review++;results.details.push({order_number:order.order_number,action:"manual_review",reason:err.reason});continue;}
           console.error(`Error fixing orphan payment:`, err);
           results.errors++;
         }
@@ -293,7 +289,6 @@ serve(async (req) => {
           recordPreflightFailure: true,
           providerAuth: createBepaidAuthHeader(bepaidCreds),
         });
-        if("manual_review" in outcome && outcome.manual_review)results.manual_review++;
         results.queue_processed += outcome.results?.orders_reconciled || 0;
         results.stale_recovered += outcome.stale_recovered || 0;
         results.stale_terminal += outcome.stale_terminal || 0;
@@ -425,7 +420,6 @@ async function fixOrderAndCreateSubscription(
     );
   }
 
-  if(isPaidFulfillmentHold(grantResult))throw new PaidFulfillmentReviewError(paidFulfillmentHoldReason(grantResult));
   if (grantResult?.success !== true) {
     throw new Error(
       `grant-access-for-order returned an unverified result for order ${order.id}: ${JSON.stringify(grantResult)}`,

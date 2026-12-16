@@ -21,7 +21,7 @@ import type { RebillFlowDeps } from './rebill_flow.ts';
 
 const GRANT_FN_PATH = '/functions/v1/grant-access-for-order';
 
-export function buildRebillDepsAdapter(supabase: SupabaseClient, currentReceiptUid?:string): RebillFlowDeps {
+export function buildRebillDepsAdapter(supabase: SupabaseClient): RebillFlowDeps {
   return {
     findRebillOrderByOrderNumber: async (orderNumber) => {
       const { data, error } = await supabase
@@ -170,10 +170,6 @@ export function buildRebillDepsAdapter(supabase: SupabaseClient, currentReceiptU
     },
 
     invokeGrantAccess: async (rebillOrderId) => {
-      let receiptQuery=supabase.from('payments_v2').select('id').eq('order_id',rebillOrderId).eq('provider','bepaid').eq('status','succeeded');
-      if(currentReceiptUid)receiptQuery=receiptQuery.eq('provider_payment_id',currentReceiptUid);
-      const {data:receipt,error:receiptError}=await receiptQuery.single();
-      if(receiptError||!receipt?.id)throw new Error('rebill_current_receipt_unproven');
       const url = `${Deno.env.get('SUPABASE_URL')}${GRANT_FN_PATH}`;
       const resp = await fetch(url, {
         method: 'POST',
@@ -182,7 +178,7 @@ export function buildRebillDepsAdapter(supabase: SupabaseClient, currentReceiptU
           'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
         },
         body: JSON.stringify({
-          orderId: rebillOrderId,paymentId:receipt.id,
+          orderId: rebillOrderId,
           source: 'bepaid_webhook',
           context: 'rebill_materialized',
         }),

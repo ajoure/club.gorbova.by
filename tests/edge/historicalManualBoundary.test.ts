@@ -1,4 +1,3 @@
-import * as paidFulfillmentHold from '../../supabase/functions/_shared/paid-fulfillment-hold';
 import { describe,it,expect,vi } from 'vitest';
 import { load } from './zg27-ingress-harness';
 import { loadInstallmentRepaymentContext,quoteInstallmentRepayment } from '../../supabase/functions/_shared/installment-repayment-context';
@@ -71,7 +70,6 @@ describe('historical manual repayment boundaries',()=>{
   it('actual staff endpoint rejects an unauthenticated caller before any RPC or grant',async()=>{
     const effect=vi.fn();const h=load('supabase/functions/admin-historical-manual-installment/index.ts',{
       'npm:@supabase/supabase-js@2':{createClient:()=>({rpc:effect})},'npm:@supabase/supabase-js@2/cors':{corsHeaders:{}},
-      '../_shared/paid-fulfillment-hold.ts':paidFulfillmentHold,
       '../_shared/caller-user.ts':{getCallerUserId:async()=>null}});
     expect((await h.handler(new Request('https://synthetic.invalid',{method:'POST',body:'{}'}))).status).toBe(401);
     expect(effect).not.toHaveBeenCalled();expect(h.effects).not.toHaveBeenCalled();
@@ -83,7 +81,6 @@ describe('historical manual repayment boundaries',()=>{
       : {success:true,confirmed:false,fingerprint:'checked'},error:null}));
     const h=load('supabase/functions/admin-historical-manual-installment/index.ts',{
       'npm:@supabase/supabase-js@2':{createClient:()=>({rpc,functions:{invoke:grant}})},'npm:@supabase/supabase-js@2/cors':{corsHeaders:{}},
-      '../_shared/paid-fulfillment-hold.ts':paidFulfillmentHold,
       '../_shared/caller-user.ts':{getCallerUserId:async()=> 'staff'}});
     const request=(action:string)=>new Request('https://synthetic.invalid',{method:'POST',body:JSON.stringify({action,order_id:id,profile_id:'profile'})});
     expect((await h.handler(request('preview'))).status).toBe(200);expect(grant).not.toHaveBeenCalled();

@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getBepaidCredsStrict, createBepaidAuthHeader, isBepaidCredsError } from '../_shared/bepaid-credentials.ts';
@@ -250,10 +249,9 @@ serve(async (req) => {
 
             // Grant access via standard path (same as webhook success-path)
             try {
-              const grant=await supabase.functions.invoke('grant-access-for-order', {
-                body: { orderId: payment.order_id,paymentId:payment.id },
+              await supabase.functions.invoke('grant-access-for-order', {
+                body: { orderId: payment.order_id },
               });
-              if(!grant.error&&isPaidFulfillmentHold(grant.data)){await supabase.from('payment_reconcile_queue').update({status:'manual_review',last_error:paidFulfillmentHoldReason(grant.data),next_retry_at:null}).eq('bepaid_uid',uid);continue;}
               console.log(`[${BUILD_ID}] grant-access invoked for order ${payment.order_id}`);
             } catch (grantErr) {
               console.error(`[${BUILD_ID}] grant-access error (non-fatal):`, grantErr);

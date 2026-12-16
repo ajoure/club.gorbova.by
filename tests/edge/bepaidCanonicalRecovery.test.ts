@@ -734,19 +734,3 @@ describe('canonical provider-verified queue recovery', () => {
     expect(source).toContain('reconcileExactQueuePayment');
   });
 });
-
-for(const reason of ['legacy_window_unproven','missing_projection'])it('durable paid hold '+reason+' is manual review without automatic retry or success',async()=>{
- const h=fixture();
- Object.assign(h.rows.payment_reconcile_queue[0],{status:'pending',attempts:0});
- Object.assign(h.rows.payments_v2[0],{provider_payment_id:h.tx.uid,paid_at:h.tx.paid_at});
- h.db.functions.invoke.mockResolvedValue({data:{accepted:true,manual_review:true,skipped:true,reason},error:null});
- const first=await h.run({recordPreflightFailure:true,expectedUpdatedAt:h.rows.payment_reconcile_queue[0].updated_at});
- expect(first).toMatchObject({accepted:true,manual_review:true,reason,results:{orders_reconciled:0}});
- expect(first).not.toHaveProperty('success',true);
- expect(h.rows.payment_reconcile_queue[0]).toMatchObject({status:'manual_review',last_error:reason,next_retry_at:null});
- expect(h.rows.subscriptions_v2[0].status).toBe('expired');
- const attempts=h.rows.payment_reconcile_queue[0].attempts, providerCalls=h.fetcher.mock.calls.length;
- expect(await h.run()).toMatchObject({accepted:true,manual_review:true,reason});
- expect(h.db.functions.invoke).toHaveBeenCalledTimes(1);expect(h.fetcher).toHaveBeenCalledTimes(providerCalls);
- expect(h.rows.payment_reconcile_queue[0].attempts).toBe(attempts);
-});

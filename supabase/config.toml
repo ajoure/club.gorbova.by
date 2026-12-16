@@ -325,7 +325,3 @@ verify_jwt = false
 # Internal CRON_SECRET/service key or verified staff role is required by the handler.
 [functions.system-health-full-check]
 verify_jwt = false
-
-# Authenticated by exact service key before any fulfillment intent is claimed.
-[functions.paid-fulfillment-worker]
-verify_jwt = false

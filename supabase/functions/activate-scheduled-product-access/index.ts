@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 
@@ -112,7 +111,6 @@ Deno.serve(async (req) => {
       "grant-access-for-order",
       { body: grantBody },
     );
-    if(!grantError&&isPaidFulfillmentHold(grantData)){const reason=paidFulfillmentHoldReason(grantData);await admin.from('scheduled_product_access').update({status:'manual_review',last_error:reason,grant_result:grantData,updated_at:new Date().toISOString()}).eq('id',candidate.id);results.push({id:candidate.id,state:'manual_review',reason});continue;}
     const noUser = grantData?.warning === "no_user_id";
     const failed = !!grantError || grantData?.success === false ||
       !!grantData?.error || noUser;

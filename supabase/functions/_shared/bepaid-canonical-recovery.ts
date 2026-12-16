@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,PaidFulfillmentReviewError} from './paid-fulfillment-hold.ts';
 import { courseAccessEnd } from './course-access-window.ts';
 // Exact, provider-verified queue recovery. No legacy writes, fuzzy identity
 // matching, user creation or provider mutations. Only this module owns leases.
@@ -388,13 +387,10 @@ async function executePlan(db: any, plan: any) {
   const grant = async (id: string) => {
     const order = await one(db, 'orders_v2', id);
     const start = order?.provider_payment_id === plan.uid ? order?.meta?.recovery_access_start_at : null;
-    const receipt=await paymentByUid(db,plan.uid);
-    if(!receipt?.id)throw new Error('recovery_current_receipt_unproven');
-    const result = await db.functions.invoke('grant-access-for-order', { body: { orderId: id,paymentId:receipt.id,
+    const result = await db.functions.invoke('grant-access-for-order', { body: { orderId: id,
       grantTelegram: true, grantGetcourse: false, context: 'historical_payment_recovery',
       ...(plan.continuation ? { expectedExistingSubscriptionId: plan.sub.id, extendFromCurrent: true, notifyCustomer: false } : {}),
       ...(start ? { customAccessStartAt: start, customAccessEndAt: order.meta.recovery_expected_end_at } : {}) } });
-    if(!result.error&&isPaidFulfillmentHold(result.data))throw new PaidFulfillmentReviewError(paidFulfillmentHoldReason(result.data));
     if (result.error || result.data?.success !== true) throw new Error('recovery_canonical_grant_failed');
     return result.data;
   };
@@ -440,7 +436,6 @@ async function executePlan(db: any, plan: any) {
     };
     const result = await runRebillFlow(deps, { mode: 'on', parentOrder: plan.parent,
       payment: plan.payment, subscriptionId: plan.sbs });
-    if(isPaidFulfillmentHold(result))throw new PaidFulfillmentReviewError(paidFulfillmentHoldReason(result));
     if (classifyRebillAccessOutcome(result.decision) !== 'ok' || !result.rebill_order_id) {
       throw new Error(`recovery_${result.decision}`);
     }
@@ -557,7 +552,6 @@ export async function reconcileExactQueuePayment(db: any, options: {
   const now = options.now || new Date();
   const item = await one(db, 'payment_reconcile_queue', options.queueItemId);
   if (!item) throw new Error('recovery_queue_missing');
-  if(item.status==='manual_review'&&['legacy_window_unproven','missing_projection','receipt_identity_mismatch'].includes(item.last_error))return {accepted:true,manual_review:true,reason:item.last_error,results:{orders_reconciled:0}};
   if (options.expectedUpdatedAt && options.expectedUpdatedAt !== item.updated_at) throw new Error('recovery_queue_snapshot_changed');
   const stale = isStaleProcessingItem(item, staleProcessingCutoff(now));
   if (item.status === 'processing' && !stale) return { success: true, claim_conflicts: 1, results: { orders_reconciled: 0 } };
@@ -631,12 +625,6 @@ export async function reconcileExactQueuePayment(db: any, options: {
       results: { orders_reconciled: 1, orders_created: plan.isRebill && !plan.existingRebill ? 1 : 0,
         already_materialized: plan.alreadyFulfilled ? 1 : 0, errors: [] } };
   } catch (error) {
-    if(error instanceof PaidFulfillmentReviewError){
-      const held=await checked(db.from('payment_reconcile_queue').update({status:'manual_review',last_error:error.reason,next_retry_at:null})
-        .eq('id',item.id).eq('status','processing').eq('updated_at',claimed.updated_at).select('id').maybeSingle(),'queue_manual_review');
-      if(!held)return {accepted:true,claim_conflicts:1,results:{orders_reconciled:0}};
-      return {accepted:true,manual_review:true,reason:error.reason,results:{orders_reconciled:0}};
-    }
     const message = safeRecoveryError(error, 'recovery_execution_failed');
     const recorded = await checked(db.from('payment_reconcile_queue').update({ status: 'error', last_error: message,
       next_retry_at: (item.attempts || 0) + 1 < 5 ? new Date(now.getTime() + 3_600_000).toISOString() : null })

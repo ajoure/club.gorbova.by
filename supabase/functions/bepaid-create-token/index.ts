@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { assertZg27Checkout, Zg27CheckoutError, requireZg27Recipient } from '../_shared/zg27-checkout-guard.ts';
 import { requireZg27InstallmentExecution } from '../_shared/zg27-installments.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -514,7 +513,6 @@ Deno.serve(async (req) => {
               supabaseServiceKey,
               priorTrial.id,
             );
-        if(!repairGrant.error&&isPaidFulfillmentHold(repairGrant.data))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(repairGrant.data))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
             const repairSucceeded = !repairGrant.error && repairGrant.data?.success === true;
 
             if (repairSucceeded) {
@@ -683,7 +681,6 @@ Deno.serve(async (req) => {
           supabaseServiceKey,
           ncOrder.id,
         );
-        if(!grantRes.error&&isPaidFulfillmentHold(grantRes.data))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantRes.data))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
         const grantSucceeded = !grantRes.error && grantRes.data?.success === true;
         if (!grantSucceeded) {
           console.error('[bepaid-create-token] DEMO-TRIAL-NO-CARD: grant-access failed', grantRes.error);
