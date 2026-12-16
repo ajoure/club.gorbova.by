@@ -148,7 +148,20 @@ test('native paid primary: concurrent callbacks, rollback, replay, unknown and l
  const adopted=invoke().replace("'entitlement','null'::jsonb","'entitlement',(SELECT to_jsonb(e)FROM entitlements e)")
   .replace('"mode":"insert","record":{"product_code":"synthetic"','"mode":"update","record":{"id":"'+entId+'","product_code":"synthetic"')
   .replace('"expires_at":"2026-12-31T00:00:00Z"','"expires_at":"2027-04-30T00:00:00Z"');
- assert.match(sql(adopted),/legacy_fulfilled/);assert.equal(sql('SELECT to_jsonb(e)FROM entitlements e'),before);assert.equal(sql('SELECT count(*)FROM paid_fulfillment_intents'),'0');
+ const legacyHeld=sql(adopted);assert.match(legacyHeld,/manual_review/);assert.match(legacyHeld,/missing_projection/);
+ assert.equal(sql(adopted),legacyHeld);assert.equal(sql('SELECT to_jsonb(e)FROM entitlements e'),before);assert.equal(sql('SELECT count(*)FROM paid_fulfillment_intents'),'0');
+ seed();sql(`INSERT INTO entitlements SELECT * FROM jsonb_populate_record(NULL::entitlements,'${before}'::jsonb)`);
+ assert.match(sql(adopted.replace('"effects":[{"stage":"telegram"}]','"effects":[]')),/legacy_fulfilled/);
+ assert.equal(sql('SELECT to_jsonb(e)FROM entitlements e'),before);assert.equal(sql('SELECT count(*)FROM paid_fulfillment_intents'),'0');
+ seed();sql(`INSERT INTO entitlements SELECT * FROM jsonb_populate_record(NULL::entitlements,'${before}'::jsonb);
+ UPDATE products_v2 SET entitlement_mode='subscription_based';
+ INSERT INTO subscriptions_v2(id,user_id,product_id,order_id,tariff_id,status,access_start_at,access_end_at,auto_renew,meta)VALUES('60000000-0000-0000-0000-000000000009','${ids.user}','${ids.product}','${ids.order}','${ids.tariff}','active','2026-12-01Z','2027-04-30Z',false,'{"legacy":true}');`);
+ const legacySubBefore=sql('SELECT to_jsonb(s) FROM subscriptions_v2 s');
+ const subAdopt=adopted.replace("'subscription','null'::jsonb","'subscription',(SELECT to_jsonb(s)FROM subscriptions_v2 s)")
+  .replace('"mode":"none","record":{}','"mode":"update","record":'+JSON.stringify({id:'60000000-0000-0000-0000-000000000009',status:'active',tariff_id:ids.tariff,access_end_at:'2026-12-31T00:00:00Z'}))
+  .replace('"effects":[{"stage":"telegram"}]','"effects":[{"stage":"telegram"},{"stage":"getcourse"},{"stage":"documents"}]');
+ const subHeld=sql(subAdopt);assert.match(subHeld,/missing_projection/);assert.match(subHeld,/manual_review/);assert.equal(sql(subAdopt),subHeld);
+ assert.equal(sql('SELECT to_jsonb(e)FROM entitlements e'),before);assert.equal(sql('SELECT to_jsonb(s)FROM subscriptions_v2 s'),legacySubBefore);assert.equal(sql('SELECT count(*)FROM paid_fulfillment_intents'),'0');
  seed();sql(invoke([{stage:'telegram',payload:{notify_customer:false}}]));
  const silentBefore=sql('SELECT to_jsonb(e) FROM entitlements e');
  const upgrade=sql(invoke([{stage:'telegram',payload:{notify_customer:true}},{stage:'getcourse'}]));

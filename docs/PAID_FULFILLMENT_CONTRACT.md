@@ -29,7 +29,9 @@ RPC блокирует receipt/order, user+product (включая отсутс�
 
 Результат `committed`, `replay` или `legacy_fulfilled` содержит operation_id и
 сохранённые идентификаторы/даты. Подтверждённая старая выдача принимается без
-UPDATE сроков. При противоречивом незамороженном старом окне создаётся только
+UPDATE сроков. Если старые внешние действия не имеют durable proof, любой
+непустой requested effects создаёт manual_review/missing_projection; пустой
+список допускает legacy_fulfilled только первичной выдачи. При противоречивом незамороженном старом окне создаётся только
 `manual_review / legacy_window_unproven`. Это HTTP 200 ACK обработанного
 события, без `success/granted/fulfilled`. Доказанный замороженный repair сохраняется.
 Если replay требует отсутствующую проекцию или повышения notify false→true,
@@ -65,9 +67,17 @@ intents. Missing/false/error закрывают доступ. `verify_jwt=false`
    `20261216152724_paid_primary_fulfillment_once.sql`. Очередь после неё пуста;
    читать counts/ACL/functions/job command без расшифровки Vault. Обязательные
    generated files платформы проверить отдельным diff/новым SHA/CI.
-4. Deploy `grant-access-for-order`, `bepaid-webhook`, `system-health-full-check`
-   и другие entrypoints, перечисленные итоговым import/deploy manifest.
-   Старые активные writers не считать защищёнными до завершения этого шага.
+4. Сначала deploy совместимых consumers: webhook/finalizer/recovery/admin
+   entrypoints итогового import/deploy manifest, **кроме**
+   `admin-backfill-2026-orders`. Затем активировать новый
+   `grant-access-for-order`; после него deploy `admin-backfill-2026-orders` и
+   последним `system-health-full-check`. Новый primary со старым webhook мог бы
+   повторить inline GetCourse; новый backfill со старым grant также мог бы
+   повторить GetCourse из-за нового grantGetcourse=true. Plan-only обязан
+   проверить совместимость этого порядка и безопасную границу уже выполняемых
+   старых callbacks/requests (включая drain, если он необходим). При отсутствии
+   подтверждённой границы выпуск не продолжать. Старые активные writers не
+   считать защищёнными до завершения всего шага.
 5. Safe OPTIONS/auth-negative worker smoke; штатный health только с допустимыми
    preflight. Read-only наблюдение новых операций/intent states/cron responses.
    Нет реальных callback replay, платежей, уведомлений или корректировки старых

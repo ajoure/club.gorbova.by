@@ -244,7 +244,8 @@ BEGIN
   AND ent.status='active' AND ent.expires_at IS NOT NULL AND ent.expires_at>=policy_end AND
   (prod.entitlement_mode='order_based_only' OR EXISTS(SELECT 1 FROM public.subscriptions_v2 x WHERE x.user_id=o.user_id AND x.product_id=p_product_id
    AND x.access_end_at>=policy_end AND (x.order_id=o.id OR coalesce(x.meta->'extended_by_orders','[]'::jsonb) ? o.id::text))) THEN
-  v_result:=jsonb_build_object('provider',pay.provider,'provider_payment_id',pay.provider_payment_id,'receipt_id',pay.id,'kind','legacy_fulfilled','entitlement_id',ent.id,'subscription_id',sub.id,'access_end_at',ent.expires_at,'intents','[]'::jsonb);
+  v_result:=jsonb_build_object('provider',pay.provider,'provider_payment_id',pay.provider_payment_id,'receipt_id',pay.id,'kind',CASE WHEN jsonb_array_length(p_plan->'effects')>0 THEN 'manual_review' ELSE 'legacy_fulfilled' END,'entitlement_id',ent.id,'subscription_id',sub.id,'access_end_at',ent.expires_at,'intents','[]'::jsonb);
+  IF jsonb_array_length(p_plan->'effects')>0 THEN v_result:=v_result||jsonb_build_object('reason','missing_projection','primary_verified',true); END IF;
   INSERT INTO public.paid_primary_fulfillments(order_id,product_id,receipt_id,user_id,result)VALUES(o.id,p_product_id,pay.id,o.user_id,v_result) RETURNING id INTO fid;
   RETURN v_result||jsonb_build_object('operation_id',fid);
  END IF;
