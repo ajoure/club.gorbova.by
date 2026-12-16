@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason} from '../_shared/paid-fulfillment-hold.ts';
 // admin-retry-manual-payment-downstream
 //
 // Continues fulfilment for an existing succeeded manual payment. This endpoint
@@ -164,7 +163,6 @@ Deno.serve(async (req) => {
     });
   }
 
-  if(isPaidFulfillmentHold(fulfillment))return json(200,{accepted:true,manual_review:true,reason:paidFulfillmentHoldReason(fulfillment),payment_written:false,payment_id:payment.id,fulfillment,downstream_complete:false,downstream_retryable:false});
   const crmStage = await applyCrmStageOnTerminal(
     admin,
     order.id,

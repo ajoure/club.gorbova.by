@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     services:
       referral-postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: referral-test-only
           POSTGRES_DB: referral_redemption_test
@@ -273,7 +273,7 @@ jobs:
     # referral/sales fixtures instead of depending on their execution order.
     services:
       funnel-postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: funnel-test-only
           POSTGRES_DB: telegram_funnel_native_test
@@ -302,7 +302,7 @@ jobs:
     # Keep synthetic roles and scale fixtures in a separate PostgreSQL cluster.
     services:
       audience-postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: audience-test-only
           POSTGRES_DB: telegram_funnel_audience_native_test
@@ -330,7 +330,7 @@ jobs:
     timeout-minutes: 10
     services:
       sms-postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: sms-test-only
           POSTGRES_DB: sms_broadcast_native_test
@@ -368,7 +368,7 @@ jobs:
     timeout-minutes: 10
     services:
       images-postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: images-test-only
           POSTGRES_DB: broadcast_images_native_test

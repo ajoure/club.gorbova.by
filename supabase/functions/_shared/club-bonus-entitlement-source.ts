@@ -177,7 +177,6 @@ export async function syncConfiguredClubBonusCascade(
     productId: string;
     tariffId: string | null;
     sourceEventKeyPrefix: string;
-    throwOnReadError?: boolean;
   },
 ): Promise<ClubBonusCascadeSyncResult> {
   const source = await syncConfiguredClubBonusSource(supabase, params);
@@ -195,7 +194,6 @@ export async function syncConfiguredClubBonusCascade(
     supabase,
     source.product_id,
     source.tariff_id,
-    { throwOnReadError: params.throwOnReadError },
   );
   if (rules.length === 0) return { ...source, product_access: [] };
 

@@ -1,5 +1,3 @@
-import {atomicPaidFulfillment} from '../_shared/paid-fulfillment-owner.ts';
-import {isPaidFulfillmentHold,paidFulfillmentHoldAck,paidFulfillmentHoldReason} from '../_shared/paid-fulfillment-hold.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
 import { isIsolatedZg27SandboxNotification } from './zg27-sandbox-notification.ts';
 import { requireZg27ActivatedSubscription } from '../_shared/zg27-subscription.ts';
@@ -1777,7 +1775,7 @@ Deno.serve(async (req) => {
           }
 
           try {
-            const deps = buildRebillDepsAdapter(supabase,transactionUid);
+            const deps = buildRebillDepsAdapter(supabase);
             const result = await runRebillFlow(deps, {
               mode: 'on',
               accessPolicy: 'suppress_post_cancel_charge',
@@ -2283,13 +2281,12 @@ Deno.serve(async (req) => {
         let rebillHandled = false;
         let rebillOrderIdFromFlow: string | null = null;
         let rebillAccessOutcome: RebillAccessOutcome | null = null;
-        let rebillAtomicPaidOwned=false;
         // Stage 2 corrective: gate REBILL on INTENT, not just the FULL marker.
         // Any hint of an internal installment must skip generic REBILL — either
         // the guard is active (handled inline) or mismatch already returned 202.
         if (!finiteInternalIntentPresent && rebillMode !== 'off' && paidCycles >= 2 && transactionUid && orderV2) {
           try {
-            const deps = buildRebillDepsAdapter(supabase,transactionUid);
+            const deps = buildRebillDepsAdapter(supabase);
             const rebillResult = await runRebillFlow(deps, {
               mode: rebillMode,
               parentOrder: {
@@ -2323,8 +2320,6 @@ Deno.serve(async (req) => {
               rebillOrderIdFromFlow = rebillResult.rebill_order_id
                 ?? rebillResult.existing_rebill_order_id
                 ?? null;
-              if(isPaidFulfillmentHold(rebillResult))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(rebillResult))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
-              rebillAtomicPaidOwned=!!atomicPaidFulfillment(rebillResult.grant_result);
               rebillAccessOutcome = classifyRebillAccessOutcome(rebillResult.decision);
               // REBILL handled access. Skip legacy parent-order paid-update + STEP A grant.
               // Receipt payments_v2 upsert MUST route to the REBILL order, NOT parent
@@ -2477,15 +2472,13 @@ Deno.serve(async (req) => {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
               },
-              body: JSON.stringify({ orderId: orderV2Id,paymentId:subPayResult.id, source: 'bepaid_webhook', context: 'subscription_renewal' }),
+              body: JSON.stringify({ orderId: orderV2Id, source: 'bepaid_webhook', context: 'subscription_renewal' }),
             },
           );
           const result = await response.json().catch(() => null);
           return classifySubscriptionGrant(response.ok, response.status, result);
         });
         const { outcome: grantOutcome, status: grantStatus, result: grantResult } = grantAttempt;
-        if(isPaidFulfillmentHold(grantResult))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantResult))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
-        const atomicPrimaryOwned=rebillAtomicPaidOwned||!!atomicPaidFulfillment(grantResult);
         console.log('[WEBHOOK-SUBSCRIPTION] grant-access outcome:', grantOutcome, grantStatus);
 
         // STEP B: skip/error → audit + NO fallback access write. Provider-sync continues.
@@ -2852,7 +2845,7 @@ Deno.serve(async (req) => {
        const paymentEmail = transaction?.customer?.email || body.customer?.email;
        const tariffCode = subV2.tariffs?.code || subV2.tariffs?.name || 'subscription';
        
-       if (!atomicPrimaryOwned && getcourseOfferId && orderV2) {
+       if (getcourseOfferId && orderV2) {
          console.log('[WEBHOOK-SUBSCRIPTION] Starting GetCourse sync: offer_id=' + getcourseOfferId);
          
          // Get profile data for GetCourse
@@ -4099,8 +4092,6 @@ Deno.serve(async (req) => {
       // ===================================================================
       let rebillShortCircuit = false;
       let rebillResultDecision: string | null = null;
-      let rebillAtomicOwned=false;
-      let rebillCanonicalSubscriptionId:string|null=null;
       try {
         const { resolveKillSwitchMode } = await import('./rebill_builders.ts');
         const rebillMode = resolveKillSwitchMode(Deno.env.get('BEPAID_REBILL_MATERIALIZATION'));
@@ -4208,7 +4199,7 @@ Deno.serve(async (req) => {
                     { method: 'POST',
                       headers: { 'Content-Type': 'application/json',
                                  'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` },
-                      body: JSON.stringify({ orderId: rebillOrderId,paymentId:await(async()=>{const {data,error}=await supabase.from('payments_v2').select('id').eq('order_id',rebillOrderId).eq('provider','bepaid').eq('provider_payment_id',transactionUid).single();if(error||!data?.id)throw new Error('rebill_current_receipt_unproven');return data.id;})() }) });
+                      body: JSON.stringify({ orderId: rebillOrderId }) });
                   const json = await resp.json().catch(() => ({}));
                   if (!resp.ok) throw new Error(`grant_http_${resp.status}: ${JSON.stringify(json)}`);
                   return json;
@@ -4239,9 +4230,6 @@ Deno.serve(async (req) => {
                        currency: transaction?.currency || 'BYN' },
             subscriptionId: incomingSbs,
           });
-          if(isPaidFulfillmentHold(rebillResult))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(rebillResult))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
-          rebillAtomicOwned=!!atomicPaidFulfillment(rebillResult.grant_result);
-          rebillCanonicalSubscriptionId=atomicPaidFulfillment(rebillResult.grant_result)?.subscription_id??null;
           rebillResultDecision = rebillResult.decision;
 
           // PATCH H3.x-a (B-3): unconditional audit coverage for every rebill decision.
@@ -4309,8 +4297,7 @@ Deno.serve(async (req) => {
       // own access lifecycle even though CRM shows one primary deal.
       // §A.2 short-circuit: if REBILL flow handled (mode=on terminal), skip legacy grant
       // to prevent double-grant. Downstream subscription resolution + date sync still run.
-      let grantedSubscriptionV2Id: string | null = rebillCanonicalSubscriptionId;
-      let atomicPrimaryOwned=rebillAtomicOwned;
+      let grantedSubscriptionV2Id: string | null = null;
       // PATCH H2: track canonical writer outcome so INLINE block can refuse
       // to fallback-write access dates if writer skipped / failed.
       let grantOutcome: 'ok' | 'skip' | 'error' | 'short_circuit' = 'ok';
@@ -4338,9 +4325,7 @@ Deno.serve(async (req) => {
           }
         );
         const grantResult = await grantResp.json();
-        if(isPaidFulfillmentHold(grantResult))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantResult))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
         console.log('[WEBHOOK-LINK-ORDER] finalize-composable-purchase result:', grantResp.status, grantResult);
-        atomicPrimaryOwned=!!atomicPaidFulfillment(grantResult);
         
         // PATCH P2.1: If grant-access failed — log CRITICAL audit + webhook_event
         if (!grantResp.ok) {
@@ -4407,7 +4392,7 @@ Deno.serve(async (req) => {
       // PATCH rebill-idempotency-fix-2026-05: robust fallback by order_id (no entitlement.status filter).
       // Required so rebill flow extends access even when entitlement is currently `expired`
       // (rebill arrives at/after access_end_at).
-      if (!atomicPrimaryOwned && !grantedSubscriptionV2Id && linkOrder?.id) {
+      if (!grantedSubscriptionV2Id && linkOrder?.id) {
         try {
           // 1) sub directly bound to this order
           const { data: subByOrder } = await supabase
@@ -4556,7 +4541,7 @@ Deno.serve(async (req) => {
           //    допускает только 'mit'|'provider_managed'; 'internal_installment' как значение колонки запрещено).
           let installmentSubV2Id: string | null = grantedSubscriptionV2Id;
 
-          if (!atomicPrimaryOwned && !installmentSubV2Id) {
+          if (!installmentSubV2Id) {
             // Доказанное отсутствие — создаём fallback subscription.
             const { data: createdSub, error: createSubErr } = await supabase
               .from('subscriptions_v2')
@@ -4589,10 +4574,6 @@ Deno.serve(async (req) => {
               installmentSubV2Id = createdSub.id;
               console.log('[WEBHOOK-LINK-ORDER][INSTALLMENT] fallback subscription created:', installmentSubV2Id);
             }
-          }
-
-          if(atomicPrimaryOwned&&!installmentSubV2Id){
-            await supabase.from('audit_logs').insert({actor_type:'system',actor_label:'bepaid-webhook',action:'bepaid.installment.canonical_subscription_missing',meta:{order_id:linkOrder.id,manual_review:true}});
           }
 
           // 2) Материализуем график через canonical helper (scheduleSource='order_meta').
@@ -4881,7 +4862,7 @@ Deno.serve(async (req) => {
             // не является access-grant, остаётся в webhook.
             const getcourseOfferId = (linkSubV2.tariffs as any)?.getcourse_offer_id;
             const tariffCode = (linkSubV2.tariffs as any)?.code || (linkSubV2.tariffs as any)?.name || 'subscription';
-            if (!atomicPrimaryOwned && getcourseOfferId && grantOutcome === 'ok') {
+            if (getcourseOfferId && grantOutcome === 'ok') {
               try {
                 const { data: profileForGC } = await supabase
                   .from('profiles')
@@ -5491,7 +5472,6 @@ Deno.serve(async (req) => {
           }
         );
         const grantResult = await grantResp.json();
-        if(isPaidFulfillmentHold(grantResult))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantResult))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
         console.log('[WEBHOOK-LINK] checkout finalization result:', grantResp.status, grantResult);
 
         if (!grantResp.ok) {
@@ -5992,7 +5972,6 @@ Deno.serve(async (req) => {
             let grantNextChargeAt: string | null = null;
             let grantOutcomeKind = 'not_called';
             let grantOutcomeFull: any = null;
-            let atomicPrimaryOwned=false;
 
             if (orderV2.status === 'paid' && orderV2.id) {
               try {
@@ -6005,15 +5984,13 @@ Deno.serve(async (req) => {
                       'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
                     },
                     body: JSON.stringify({
-                      orderId: orderV2.id,paymentId:paymentV2.id,
+                      orderId: orderV2.id,
                       context: '3ds_finalize',
                       source: 'bepaid_webhook',
                     }),
                   },
                 );
                 const grantBody = await grantResp.json().catch(() => ({}));
-                if(isPaidFulfillmentHold(grantBody))return new Response(JSON.stringify(paidFulfillmentHoldAck(paidFulfillmentHoldReason(grantBody))),{status:200,headers:{...corsHeaders,'Content-Type':'application/json'}});
-                atomicPrimaryOwned=!!atomicPaidFulfillment(grantBody);
                 grantOutcomeFull = grantBody?.outcome || null;
                 grantOutcomeKind = String(grantOutcomeFull?.kind || 'unknown');
                 const successKinds = [
@@ -6104,7 +6081,7 @@ Deno.serve(async (req) => {
             const getcourseOfferId = offer?.getcourse_offer_id || tariff.getcourse_offer_id;
             const customerEmail = orderV2.customer_email || userProfile?.email;
             
-            if (!atomicPrimaryOwned && getcourseOfferId && customerEmail) {
+            if (getcourseOfferId && customerEmail) {
               console.log(`[GC-SYNC] Starting: offer_id=${getcourseOfferId}, email=${customerEmail}`);
               
               const gcResult = await sendToGetCourse(
@@ -6166,7 +6143,7 @@ Deno.serve(async (req) => {
               });
               
               console.log('[GC-SYNC] Result:', gcResult);
-            } else if(!atomicPrimaryOwned) {
+            } else {
               // Mark as skipped with reason
               const skipReason = !customerEmail ? 'no_email' : 'no_gc_offer';
               await supabase.from('orders_v2').update({

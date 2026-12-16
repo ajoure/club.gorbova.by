@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { authorizeQueueCronRequest } from "../../supabase/functions/bepaid-queue-cron/auth";
-import * as paidFulfillmentHold from "../../supabase/functions/_shared/paid-fulfillment-hold";
 import * as policy from "../../supabase/functions/_shared/bepaid-queue-policy";
 import { authorizePaymentsReconcile } from "../../supabase/functions/_shared/payments-reconcile-auth";
 import { requireExactGrantCapability } from "../../supabase/functions/payments-reconcile/grant-capability";
@@ -85,7 +84,6 @@ function harness(overrides: Record<string, unknown> = {}, claim: "win" | "lose" 
       if (path === "./historical-recovery.ts") return { reconcileExactQueuePayment: recover };
       if (path.endsWith("/bepaid-canonical-recovery.ts")) return { reconcileExactQueuePayment: recover };
       if (path.endsWith("/bepaid-queue-policy.ts")) return policy;
-      if (path.endsWith("/paid-fulfillment-hold.ts")) return paidFulfillmentHold;
       if (path.includes("bepaid-credentials")) return {
         getBepaidCredsStrict: async () => ({ shop_id: "test-shop", secret_key: "test-key" }),
         isBepaidCredsError: () => false, createBepaidAuthHeader: () => "Basic test",

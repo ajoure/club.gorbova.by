@@ -117,12 +117,11 @@ export async function resolveProductAccessRules(
   supabase: SupabaseClient,
   sourceProductId: string,
   sourceTariffId: string | null,
-  options: { throwOnReadError?: boolean } = {},
 ): Promise<InternalRule[]> {
   let rules: InternalRule[] = [];
 
   if (sourceTariffId) {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('access_rules')
       .select('id, product_id, tariff_id, duration_days, conditions, priority')
       .eq('tariff_id', sourceTariffId)
@@ -130,7 +129,6 @@ export async function resolveProductAccessRules(
       .eq('is_active', true)
       .order('priority', { ascending: false });
 
-    if (error && options.throwOnReadError) throw new Error('product_access_rules_read_failed');
     if (data?.length) {
       rules = data.map((r: any) => ({
         id: r.id,
@@ -144,7 +142,7 @@ export async function resolveProductAccessRules(
   }
 
   if (rules.length === 0 && sourceProductId) {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('access_rules')
       .select('id, product_id, tariff_id, duration_days, conditions, priority')
       .eq('product_id', sourceProductId)
@@ -153,7 +151,6 @@ export async function resolveProductAccessRules(
       .eq('is_active', true)
       .order('priority', { ascending: false });
 
-    if (error && options.throwOnReadError) throw new Error('product_access_rules_read_failed');
     if (data?.length) {
       rules = data.map((r: any) => ({
         id: r.id,

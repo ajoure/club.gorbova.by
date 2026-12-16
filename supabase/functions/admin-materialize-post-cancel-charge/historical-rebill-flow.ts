@@ -7,8 +7,8 @@ import { inspectHistoricalReceipt, type HistoricalReceiptDecision } from './hist
 
 type HistoricalDeps = RebillFlowDeps & { inspectHistoricalReceipt?: (uid: string) => Promise<HistoricalReceiptDecision> };
 
-export function buildRebillDepsAdapter(db: Parameters<typeof canonicalDeps>[0],currentReceiptUid?:string): HistoricalDeps {
-  return { ...canonicalDeps(db,currentReceiptUid), inspectHistoricalReceipt: uid => inspectHistoricalReceipt(db, uid) };
+export function buildRebillDepsAdapter(db: Parameters<typeof canonicalDeps>[0]): HistoricalDeps {
+  return { ...canonicalDeps(db), inspectHistoricalReceipt: uid => inspectHistoricalReceipt(db, uid) };
 }
 
 export async function runRebillFlow(deps: HistoricalDeps, input: RebillFlowInput): Promise<RebillFlowResult> {

@@ -1,4 +1,3 @@
-import {isPaidFulfillmentHold,paidFulfillmentHoldReason,paidFulfillmentHoldAck} from '../_shared/paid-fulfillment-hold.ts';
 import { queueProviderSubscriptionId } from "../_shared/bepaid-canonical-recovery.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { buildAdminNotifyMessage } from '../_shared/admin-notify-message.ts';
@@ -151,10 +150,9 @@ async function grantCanonicalAccess(
   supabase: any,
   orderId: string,
   customAccessDays?: number,
-  paymentId?:string,
 ) {
   const body: Record<string, unknown> = {
-    orderId,...(paymentId?{paymentId}:{}),
+    orderId,
     grantTelegram: true,
     grantGetcourse: false,
   };
@@ -169,7 +167,6 @@ async function grantCanonicalAccess(
   if (error) {
     throw new Error(`grant-access-for-order failed for order ${orderId}: ${error.message}`);
   }
-  if(isPaidFulfillmentHold(data))return data;
   if (!data || data.success !== true) {
     throw new Error(
       `grant-access-for-order failed for order ${orderId}: ${data?.error || "invalid response"}`,
@@ -1062,8 +1059,7 @@ Deno.serve(async (req) => {
           // 2. Direct entitlement INSERT/UPDATE by product_code (was for ALL cases)
           // 3. Direct entitlement_orders INSERT (now handled by canonical flow)
           // Post-grant direct writes are PROHIBITED — they overwrite canonical access_rule_id
-          const grantResult = await grantCanonicalAccess(supabase, newOrder.id, accessDays,persistedPayment.id);
-          if(isPaidFulfillmentHold(grantResult)){await supabase.from('payment_reconcile_queue').update({status:'manual_review',last_error:paidFulfillmentHoldReason(grantResult),next_retry_at:null}).eq('id',item.id);continue;}
+          const grantResult = await grantCanonicalAccess(supabase, newOrder.id, accessDays);
           results.access_granted++;
           console.log(`[BEPAID-AUTO-PROCESS] grant-access-for-order success for order ${newOrder.id}:`, grantResult);
 
