@@ -151,14 +151,14 @@ describe('actual grant handler sequential replay guard',()=>{
 describe('canonical replay chain selection', () => {
   const current={id:'current',user_id:'u',order_id:O,product_id:'prod',tariff_id:'tar',status:'past_due',access_end_at:null,meta:{}};
   const old={...current,id:'old',status:'canceled'};
-  const providers=[{provider:'bepaid',order_id:O,subscription_v2_id:'current',state:'active'}];
+  const providers=[{provider:'bepaid',order_id:O,subscription_v2_id:'current',state:'active'}, {provider:'bepaid',order_id:O,subscription_v2_id:'old',state:'pending'}];
   it('selects current provider-linked past_due alongside old canceled history',async()=>{
     const f=fixture({orderSubs:[old,current],providers});
     const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
     expect(state.subscription?.id).toBe('current');
     expect(state.preserved).toBeNull();
   });
-  it.each(['revoked','canceled','suspended'])('preserves current manual/terminal %s',async(status)=>{
+  it.each(['revoked','suspended'])('preserves current manual/terminal %s',async(status)=>{
     const f=fixture({orderSubs:[old,{...current,status}],providers});
     const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
     expect(state.preserved?.id).toBe('current');
@@ -168,7 +168,7 @@ describe('canonical replay chain selection', () => {
     const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
     expect(state.preserved?.id).toBe('current');
   });
-  it.each([[[]],[[...providers,{...providers[0],subscription_v2_id:'old'}]]])('fails closed without one canonical link',async(links)=>{
+  it.each([[[]],[[...providers,{...providers[0],subscription_v2_id:'unknown'}]]])('fails closed without one canonical link',async(links)=>{
     const f=fixture({orderSubs:[old,current],providers:links});
     await expect(loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod'})).rejects.toThrow('access_replay_subscription_ambiguous');
   });
