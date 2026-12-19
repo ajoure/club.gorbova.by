@@ -5,7 +5,7 @@ export type ReplayAccessRow = {
   meta?: Record<string, unknown> | null;
 };
 
-export async function loadGrantReplayState(db: any, order: { id: string; user_id: string; product_id: string; product?: { code?: string } | null }) {
+export async function loadGrantReplayState(db: any, order: { id: string; user_id: string; product_id: string; tariff_id?: string | null; bepaid_subscription_id?: string | null; product?: { code?: string } | null }) {
   const checked = async (query: any, stage: string) => {
     const result = await query;
     if (result.error) throw new Error(`access_replay_${stage}_lookup_failed`);
@@ -14,8 +14,29 @@ export async function loadGrantReplayState(db: any, order: { id: string; user_id
   const fields = 'id,product_id,order_id,status,meta';
   const entitlement = await checked(db.from('entitlements').select(`${fields},expires_at`)
     .eq('order_id', order.id).eq('user_id', order.user_id).maybeSingle(), 'entitlement') as ReplayAccessRow | null;
-  const subscription = await checked(db.from('subscriptions_v2').select(`${fields},access_end_at,tariff_id`)
-    .eq('order_id', order.id).eq('user_id', order.user_id).maybeSingle(), 'subscription') as ReplayAccessRow | null;
+  const orderSubscriptions = (await checked(db.from('subscriptions_v2').select(`${fields},access_end_at,tariff_id`)
+    .eq('order_id', order.id).eq('user_id', order.user_id), 'subscription') || []) as ReplayAccessRow[];
+  let subscription: ReplayAccessRow | null = orderSubscriptions[0] || null;
+  if (orderSubscriptions.length > 1) {
+    // Never choose by recency/status alone. Only canonical bePaid linkage can
+    // disambiguate a current chain from canceled historical chains.
+    let query = db.from('provider_subscriptions')
+      .select('subscription_v2_id,state').eq('provider', 'bepaid');
+    query = order.bepaid_subscription_id
+      ? query.eq('provider_subscription_id', order.bepaid_subscription_id)
+      : query.eq('order_id', order.id);
+    const links = (await checked(query, 'provider_subscription') || []) as { subscription_v2_id: string; state: string }[];
+    const liveLinks = links.filter(p => ['active', 'pending'].includes(p.state));
+    const linkedIds = new Set(liveLinks.map(p => p.subscription_v2_id));
+    const selected = orderSubscriptions.filter(s => linkedIds.has(s.id));
+    if (linkedIds.size !== 1 || selected.length !== 1
+      || selected[0].product_id !== order.product_id
+      || (order.tariff_id && selected[0].tariff_id !== order.tariff_id)
+      || orderSubscriptions.some(s => s.id !== selected[0].id && s.status !== 'canceled')) {
+      throw new Error('access_replay_subscription_ambiguous');
+    }
+    subscription = selected[0];
+  }
   // Manual edits preserve physical order_id; their marker may refer to a later order.
   let productEntitlement = await checked(db.from('entitlements').select(`${fields},expires_at`)
     .eq('user_id', order.user_id).eq('product_id', order.product_id).maybeSingle(), 'product_entitlement') as ReplayAccessRow | null;
