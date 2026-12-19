@@ -35,7 +35,9 @@ function fixture(options: any = {}) {
   const sub={id:'sub',user_id:'u',order_id:O,product_id:order.product_id,tariff_id:order.tariff_id,status:'active',access_end_at:END,meta:{},...options.sub};
   const rows:any={orders_v2:[order,...(options.other ? [{id:A,user_id:'u',product_id:'prod'}]:[])],
     entitlements:options.missingEnt?[]:[ent],subscriptions_v2:[...(options.withSub?[sub]:[]),...(options.oldCancelled?[{...sub,id:'old-sub',order_id:A,status:CANCELED,meta:{extended_by_orders:[O]}}]:[])],
+    provider_subscriptions:options.providers || [],
     payments_v2:[{id:'pay',order_id:O,status:'succeeded',paid_at:'2026-12-16T00:00:00.000Z'}]};
+  if(options.orderSubs) rows.subscriptions_v2=options.orderSubs;
   const mutations:any[]=[]; const reads:any[]=[];
   const db={from(table:string){let filters:any[]=[];let columns='';let kind='read';let value:any;let single=false;
     const q:any=new Proxy({}, {get(_t,k){
@@ -77,7 +79,7 @@ function fixture(options: any = {}) {
     Deno:{serve:(fn:any)=>handler=fn,env:{get:(k:string)=>k==='SUPABASE_URL'?'https://example.invalid':'test-only'}},
     Request,Response,Date,JSON,crypto:globalThis.crypto,console:{log(){},warn(){},error(){}},
     fetch:notify,AbortController,setTimeout,clearTimeout});
-  return {run:async(body={})=>{const r=await handler(new Request('https://example.invalid',{method:'POST',body:JSON.stringify({orderId:O,...body})}));return {status:r.status,body:await r.json()};},mutations,secondary,notify,reads,rows};
+  return {run:async(body={})=>{const r=await handler(new Request('https://example.invalid',{method:'POST',body:JSON.stringify({orderId:O,...body})}));return {status:r.status,body:await r.json()};},db,mutations,secondary,notify,reads,rows};
 }
 const primary=(f:ReturnType<typeof fixture>)=>f.mutations.filter(x=>['entitlements','subscriptions_v2'].includes(x.table));
 describe('actual grant handler sequential replay guard',()=>{
@@ -143,4 +145,35 @@ describe('actual grant handler sequential replay guard',()=>{
   });
   it('cannot prove an unrelated manual marker if order lookup fails',async()=>{const f=fixture({fail:'manual_order',ent:{order_id:A,meta:{manual_access_edit_last_at:'2026-12-18',manual_access_edit_last_order_id:A}}});expect((await f.run()).status).toBe(500);expect(primary(f)).toEqual([]);});
   for(const options of [{missingEnt:true},{ent:{expires_at:'2026-12-17T00:00:00Z'}},{mode:'subscription'},{other:true,ent:{order_id:A,meta:{manual_access_edit_last_at:'2026-12-18',manual_access_edit_last_order_id:A}}}])it(`retains actual writer boundary for missing/stale/legal new purchase ${JSON.stringify(options)}`,async()=>{const f=fixture(options);const r=await f.run();expect(r.body.already_fulfilled).not.toBe(true);expect(primary(f),JSON.stringify(r.body)).toHaveLength(1);});
+});
+
+
+describe('canonical replay chain selection', () => {
+  const current={id:'current',user_id:'u',order_id:O,product_id:'prod',tariff_id:'tar',status:'past_due',access_end_at:null,meta:{}};
+  const old={...current,id:'old',status:'canceled'};
+  const providers=[{provider:'bepaid',order_id:O,subscription_v2_id:'current',state:'active'}, {provider:'bepaid',order_id:O,subscription_v2_id:'old',state:'pending'}];
+  it('selects current provider-linked past_due alongside old canceled history',async()=>{
+    const f=fixture({orderSubs:[old,current],providers});
+    const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
+    expect(state.subscription?.id).toBe('current');
+    expect(state.preserved).toBeNull();
+  });
+  it.each(['revoked','suspended'])('preserves current manual/terminal %s',async(status)=>{
+    const f=fixture({orderSubs:[old,{...current,status}],providers});
+    const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
+    expect(state.preserved?.id).toBe('current');
+  });
+  it('preserves a manually shortened current window',async()=>{
+    const f=fixture({orderSubs:[old,{...current,meta:{manual_access_edit_last_order_id:O}}],providers});
+    const state=await loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod',tariff_id:'tar'});
+    expect(state.preserved?.id).toBe('current');
+  });
+  it.each([[[]],[[...providers,{...providers[0],subscription_v2_id:'unknown'}]]])('fails closed without one canonical link',async(links)=>{
+    const f=fixture({orderSubs:[old,current],providers:links});
+    await expect(loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod'})).rejects.toThrow('access_replay_subscription_ambiguous');
+  });
+  it('fails closed with another non-canceled chain',async()=>{
+    const f=fixture({orderSubs:[{...old,status:'active'},current],providers});
+    await expect(loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod'})).rejects.toThrow('access_replay_subscription_ambiguous');
+  });
 });
