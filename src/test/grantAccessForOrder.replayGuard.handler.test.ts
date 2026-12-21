@@ -8,6 +8,7 @@ import { zg27FixedEnd, cappedZg27Merge } from '../../supabase/functions/_shared/
 import { ZG27_PRODUCT_ID, ZG27_TIERS, ZG27_ACCESS_END_EXCLUSIVE } from '../../supabase/functions/_shared/zg27-policy';
 import { courseAccessEndForPurchase } from '../../supabase/functions/_shared/course-access-window';
 import { parseExactAccessTarget, exactAccessOrderAllowed, exactAccessTargetError } from '../../supabase/functions/grant-access-for-order/exact_access_target';
+import { resolveStaleAccessPolicy } from '../../supabase/functions/grant-access-for-order/stale_access_policy';
 import { loadGrantReplayState } from '../../supabase/functions/grant-access-for-order/replay_guard';
 // Evaluate the actual Deno modules without pulling their npm: type specifier
 // into the browser application's TypeScript module graph.
@@ -64,7 +65,15 @@ function fixture(options: any = {}) {
       if(k==='maybeSingle'||k==='single')return ()=>{single=true;return q};
       if(['insert','update','upsert','delete'].includes(String(k)))return (v:any)=>{kind=String(k);value=v;return q};
       return ()=>q;
-    }});return q;},rpc:vi.fn(async()=>({data:null,error:null}))};
+    }});return q;},rpc:vi.fn(async(name:string,args:any)=>{
+      if(name==='create_or_reuse_order_subscription' && options.rpcResult){
+        if(options.rpcResult==='error')return {data:null,error:{code:'P0001'}};
+        const candidate={id:'rpc-sub',...args._candidate};rows.subscriptions_v2.push(candidate);
+        if(options.rpcNoEnt)rows.entitlements=[];
+        return {data:{id:candidate.id,reused:options.rpcResult==='reused'},error:null};
+      }
+      return {data:null,error:null};
+    })};
   const secondary=vi.fn(async()=>[{outcome:'existing'}]);const notify=vi.fn(async()=>new Response('{}',{status:200}));
   const registry:any={createClient:()=>db,loadGrantReplayState,resolveGrantPaymentWindow,accessDateReachesWindow,laterAccessEnd,
     resolveGrantAccessCaller:async()=>({ok:true,caller:{type:'service_role',actorType:'system',actorUserId:null,actorLabel:'service_role'}}),
@@ -73,7 +82,7 @@ function fixture(options: any = {}) {
     zg27FixedEnd,courseAccessEndForPurchase,shouldAlignPaidAddonWindow:()=>false,
     evaluateGrantEligibility:()=>({reason:'would_allow',evidence:{}}),resolveProductAccessRules:async()=>[{}],
     syncSecondaryProductAccessForUser:secondary,syncConfiguredClubBonusCascade:async()=>({status:'existing',product_access:[]}),
-    resolveProviderLinkedSubscription:async()=>({outcome:'no_provider_linked'}),resolveStaleAccessPolicy:()=>({}),
+    resolveProviderLinkedSubscription:async()=>({outcome:'no_provider_linked'}),resolveStaleAccessPolicy,
     cappedZg27Merge};
   let handler:any;
   runInNewContext(code,{exports:{},require:()=>new Proxy(registry,{get:(t,k)=>t[k]??(()=>null)}),
@@ -191,4 +200,18 @@ describe('one-time duplicate handler no-write replay',()=>{
     const f=fixture({...option,mode:'subscription',orderMeta:{payment_flow:'admin_one_time'},orderSubs:[twin,{...twin,id:'b'}]});
     expect((await f.run()).status).not.toBe(200);expect(primary(f)).toEqual([]);
   });
+});
+
+
+describe('actual grant handler create/reuse RPC',()=>{
+ for(const outcome of ['created','reused'])it(`handles ${outcome} subscription`,async()=>{
+   const f=fixture({mode:'subscription',completePrimary:true,rpcResult:outcome});
+   const r=await f.run({grantTelegram:false,grantGetcourse:false});
+   expect(r.status,JSON.stringify(r.body)).toBe(200);expect(r.body.success).toBe(true);
+   expect(f.db.rpc).toHaveBeenCalledWith('create_or_reuse_order_subscription',expect.objectContaining({_candidate:expect.objectContaining({order_id:O,user_id:'u',product_id:'prod',tariff_id:'tar'})}));
+   expect(f.mutations.filter(x=>x.table==='subscriptions_v2')).toEqual([]);
+   if(outcome==='reused'){expect(r.body.already_fulfilled).toBe(true);expect(f.notify).not.toHaveBeenCalled();}
+ });
+ it('RPC failure cannot fall back to direct INSERT',async()=>{const f=fixture({mode:'subscription',completePrimary:true,rpcResult:'error'});const r=await f.run();expect(r.status).toBe(500);expect(r.body.error).toBe('subscription_create_failed');expect(f.mutations.filter(x=>x.table==='subscriptions_v2')).toEqual([]);});
+ it('losing call refuses success without a completed entitlement',async()=>{const f=fixture({mode:'subscription',completePrimary:true,rpcResult:'reused',rpcNoEnt:true});const r=await f.run();expect(r.status,JSON.stringify(r.body)).toBe(500);expect(r.body.error).toBe('concurrent_access_not_complete');expect(f.notify).not.toHaveBeenCalled();});
 });

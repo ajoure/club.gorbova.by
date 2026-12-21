@@ -750,7 +750,8 @@ Deno.serve(async (req) => {
       replay = await loadGrantReplayState(supabase, order);
     } catch (error) {
       await supabase.from('audit_logs').insert({ action: 'grant-access-for-order.replay_failed', ...auditActor,
-        meta: { order_id: orderId, stage: 'replay_lookup', code: 'access_replay_lookup_failed' } });
+        meta: { order_id: orderId, stage: 'replay_lookup', code: error instanceof Error && /^access_replay_[a-z_]+$/.test(error.message)
+          ? error.message : 'access_replay_lookup_failed' } });
       return new Response(JSON.stringify({ success: false,
         error: error instanceof Error ? error.message : 'access_replay_lookup_failed' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });

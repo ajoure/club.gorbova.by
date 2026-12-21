@@ -24,11 +24,17 @@ export async function loadGrantReplayState(db: any, order: { id: string; user_id
   if (orderSubscriptions.length > 1) {
     // Never choose by recency/status alone. Only canonical bePaid linkage can
     // disambiguate a current chain from canceled historical chains.
-    const links = (await checked(db.from('provider_subscriptions')
-      .select('subscription_v2_id,state,order_id,meta')
-      .or(`order_id.eq.${order.id},subscription_v2_id.in.(${orderSubscriptions.map(s => s.id).join(',')})`),
-      'provider_subscription') || []) as { subscription_v2_id: string; state: string; order_id: string | null; meta?: { tracking_id?: string } }[];
-    const twin = proveOneTimeDuplicate(order, orderSubscriptions, links);
+    let query = db.from('provider_subscriptions')
+      .select('subscription_v2_id,state,order_id,meta').eq('provider', 'bepaid');
+    query = order.bepaid_subscription_id
+      ? query.eq('provider_subscription_id', order.bepaid_subscription_id)
+      : query.eq('order_id', order.id);
+    const links = (await checked(query, 'provider_subscription') || []) as { subscription_v2_id: string; state: string; order_id: string | null; meta?: { tracking_id?: string } }[];
+    const allLinks = !order.bepaid_subscription_id && ['admin_one_time','renewal_one_time','public_one_time'].includes(String(order.meta?.payment_flow))
+      ? (await checked(db.from('provider_subscriptions').select('subscription_v2_id')
+        .or(`order_id.eq.${order.id},subscription_v2_id.in.(${orderSubscriptions.map(s => s.id).join(',')})`), 'duplicate_provider') || [])
+      : [{}];
+    const twin = proveOneTimeDuplicate(order, orderSubscriptions, allLinks);
     if (twin) {
       subscription = twin;
       equivalentDuplicates = true;
@@ -94,7 +100,7 @@ export async function loadGrantReplayState(db: any, order: { id: string; user_id
 
 
 export function proveOneTimeDuplicate(order: any, rows: ReplayAccessRow[], links: unknown[]): ReplayAccessRow | null {
-  if (order.status !== 'paid' || order.bepaid_subscription_id || links.length || !['admin_one_time','renewal_one_time','one_time'].includes(order.meta?.payment_flow)) return null;
+  if (order.status !== 'paid' || order.bepaid_subscription_id || links.length || !['admin_one_time','renewal_one_time','public_one_time'].includes(order.meta?.payment_flow)) return null;
   if (rows.length < 2) return null;
   const active = rows.filter(s => s.status === 'active');
   if (!active.length) return null;

@@ -1,4 +1,4 @@
-import { deletionKeepsTelegramAccess } from './delete-access-policy.ts';
+import { loadDeletionRemainingAccess } from './delete-access-policy.ts';
 import { readRefundProviderProof } from '../_shared/refund-provider-preflight.ts';
 import { readRefundSubscriptionScope } from '../_shared/refund-subscription-scope.ts';
 import { selectRefundPayment, assertRefundAmount, isRefundablePayment } from '../_shared/refund-payment-selection.ts';
@@ -1786,8 +1786,9 @@ Deno.serve(async (req) => {
       case 'delete': {
         // PATCH: порядок операций — сначала UPDATE статуса, потом audit+ledger, потом revoke, потом DELETE.
 
-        const keepTelegramAccess = await deletionKeepsTelegramAccess(supabase, subscription);
-        if (keepTelegramAccess) {
+        let remainingAccess = await loadDeletionRemainingAccess(supabase, subscription);
+        let keepTelegramAccess = remainingAccess.telegram;
+        if (keepTelegramAccess || remainingAccess.getcourse) {
           const { data: providerLinks, error: providerError } = await supabase.from('provider_subscriptions')
             .select('id').eq('subscription_v2_id', subscription_id).limit(1);
           const { data: credentials, error: credentialsError } = await supabase.from('subscription_payment_credentials')
@@ -1799,7 +1800,7 @@ Deno.serve(async (req) => {
         result.telegram_access_preserved = keepTelegramAccess;
 
         // 1. Обновляем статус до revoke (чтобы guard в telegram-revoke-access не видел active)
-        await supabase
+        const { error: cancelDeleteError } = await supabase
           .from('subscriptions_v2')
           .update({
             status: 'canceled',
@@ -1809,6 +1810,13 @@ Deno.serve(async (req) => {
             updated_at: new Date().toISOString(),
           })
           .eq('id', subscription_id);
+
+        if (cancelDeleteError) throw new Error('delete_subscription_cancel_failed');
+        // Re-read after our cancellation. Concurrent deletes must leave the last
+        // disappearing source responsible for revoke, not skip one another.
+        remainingAccess = await loadDeletionRemainingAccess(supabase, subscription);
+        keepTelegramAccess = remainingAccess.telegram;
+        result.telegram_access_preserved = keepTelegramAccess;
 
         // 2. Branch-specific audit for ledger discriminator (BEFORE physical delete)
         const { data: deleteAudit } = await supabase.from('audit_logs').insert({
@@ -1847,7 +1855,7 @@ Deno.serve(async (req) => {
               result: { skip_reason: keepTelegramAccess ? 'other_active_subscription' : 'already_canceled', branch_decision_source: 'before_after_projection_diff', audit_discriminator_source: 'branch_audit_id', before_status: beforeSnapshot.status, reconcile_basis: 'admin_delete' },
             });
             deleteExecutionKey = skipResult.execution_key;
-            console.log(`[subscription-admin-actions] Ledger delete: skipped (already_canceled)`);
+            console.log('[subscription-admin-actions] Ledger delete: skipped', keepTelegramAccess ? 'other_active_subscription' : 'already_canceled');
           } else {
             const dr = await executeRevoke(supabase, {
               userId: subscription.user_id, orderId: subscription.order_id || null,
@@ -1892,7 +1900,7 @@ Deno.serve(async (req) => {
         const gcOfferIdDelete = tariffForDelete?.getcourse_offer_id || tariffForDelete?.getcourse_offer_code;
         const orderForDelete = subscription.orders_v2 as any;
         const gcDealNumberDelete = orderForDelete?.meta?.gc_deal_number || orderForDelete?.meta?.gc_order_id;
-        if (gcOfferIdDelete && orderForDelete?.customer_email && !keepTelegramAccess) {
+        if (gcOfferIdDelete && orderForDelete?.customer_email && !remainingAccess.getcourse) {
           const gcResult = await cancelGetCourseOrder(
             orderForDelete.customer_email,
             gcOfferIdDelete,
