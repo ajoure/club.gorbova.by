@@ -358,6 +358,13 @@
       "when": 1797004146798,
       "tag": "0050_scheduled_email_queue_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797859605141,
+      "tag": "0051_atomic_order_subscription",
+      "breakpoints": true
     }
   ]
 }

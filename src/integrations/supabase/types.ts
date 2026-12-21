@@ -27304,6 +27304,10 @@ export type Database = {
         Args: { _description?: string; _is_active?: boolean; _name: string }
         Returns: Json
       }
+      create_or_reuse_order_subscription: {
+        Args: { _candidate: Json }
+        Returns: Json
+      }
       create_position_catalog_entry: {
         Args: { p_label: string }
         Returns: string
