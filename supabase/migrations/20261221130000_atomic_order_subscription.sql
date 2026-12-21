@@ -28,7 +28,8 @@ BEGIN
       RAISE EXCEPTION 'order_subscription_ambiguous';
     END IF;
     SELECT * INTO existing FROM public.subscriptions_v2 WHERE order_id=o.id;
-    IF existing.user_id IS DISTINCT FROM o.user_id
+    IF existing.profile_id IS DISTINCT FROM o.profile_id
+      OR existing.user_id IS DISTINCT FROM o.user_id
       OR existing.product_id IS DISTINCT FROM o.product_id
       OR existing.tariff_id IS DISTINCT FROM o.tariff_id
       OR existing.status::text <> 'active'

@@ -1835,7 +1835,7 @@ Deno.serve(async (req) => {
           deleteSourceEventKey = `admin-delete:${subscription_id}:${deleteDiscriminator}`;
           const deleteAlreadyCanceled = beforeSnapshot.status === 'canceled' || beforeSnapshot.status === 'expired';
 
-          if (deleteAlreadyCanceled) {
+          if (deleteAlreadyCanceled || keepTelegramAccess) {
             const skipResult = await writeLedgerEntry(supabase, {
               source_event_type: 'admin', source_event_key: deleteSourceEventKey,
               source_subject_type: 'admin_action', source_subject_ref: adminUserId,
@@ -1844,7 +1844,7 @@ Deno.serve(async (req) => {
               target_key: `${subscription.user_id}:${subscription.tariff_id || subscription.product_id || 'unknown'}`,
               target_ref: subscription.product_id || null, user_id: subscription.user_id,
               order_id: subscription.order_id || null, status: 'skipped',
-              result: { skip_reason: 'already_canceled', branch_decision_source: 'before_after_projection_diff', audit_discriminator_source: 'branch_audit_id', before_status: beforeSnapshot.status, reconcile_basis: 'admin_delete' },
+              result: { skip_reason: keepTelegramAccess ? 'other_active_subscription' : 'already_canceled', branch_decision_source: 'before_after_projection_diff', audit_discriminator_source: 'branch_audit_id', before_status: beforeSnapshot.status, reconcile_basis: 'admin_delete' },
             });
             deleteExecutionKey = skipResult.execution_key;
             console.log(`[subscription-admin-actions] Ledger delete: skipped (already_canceled)`);
