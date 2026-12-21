@@ -31,20 +31,23 @@ export async function callback(req:Request):Promise<Response>{
  if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json'))return reply(415,'json_required');
  let body;try{body=await boundedBody(req);}catch{return reply(400,'bounded_json_required');}
  if(!body||typeof body!=='object'||Array.isArray(body)||!Number.isSafeInteger(body.update_id))return reply(422,'telegram_update_required');
+ const nonce=Deno.env.get('COPY_TELEGRAM_TEST_START_NONCE')||'';
+ const start=Number(Deno.env.get('COPY_TELEGRAM_TEST_WINDOW_START'));
+ const end=Number(Deno.env.get('COPY_TELEGRAM_TEST_WINDOW_END'));
+ const now=Math.floor(Date.now()/1000);
+ if(!/^[a-f0-9]{32}$/.test(nonce)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end-start!==900||now<start||now>=end)return reply(410,'copy_window_closed');
  let kind='ignored';let chatId:number|null=null;
  if(body.copy_qa_probe===true){if(body.update_id>=0||body.update_id< -2147483648||Object.keys(body).sort().join(',')!=='copy_qa_probe,update_id')return reply(422,'negative_probe_id_required');kind='probe';}
  else{
   if(body.update_id<0||body.update_id>Number.MAX_SAFE_INTEGER)return reply(422,'telegram_update_id_required');
-  const nonce=Deno.env.get('COPY_TELEGRAM_TEST_START_NONCE')||'';
-  if(!/^[a-f0-9]{32}$/.test(nonce))return reply(503,'copy_start_nonce_required');
   const m=body.message;
-  if(m?.chat?.type==='private'&&m?.from?.is_bot===false&&m.from.id===m.chat.id&&Number.isSafeInteger(m.chat.id)&&m.chat.id>0&&m.text==='/start copyqa_'+nonce){kind='private_start';chatId=m.chat.id;}
+  if(m?.chat?.type==='private'&&m?.from?.is_bot!==true&&m?.from?.id===m.chat.id&&Number.isSafeInteger(m.chat.id)&&m.chat.id>0&&typeof m.text==='string'&&new RegExp('^/start(?:@ajoureDOC_bot)?\\s+copyqa_'+nonce+'$','i').test(m.text.trim())){kind='private_start';chatId=m.chat.id;}
  }
  try{
-  // Record only update identity/kind and a start candidate for this private nonce.
-  // No raw messages, contacts, attachments, application profiles, orders or sends.
-  const payloadHash=await hash(JSON.stringify({bot:BOT_ID,id:body.update_id,kind,chat:chatId}));
-  const r=await fetch(TARGET_URL+'/rest/v1/rpc/copy_telegram_test_accept',{method:'POST',headers:serviceHeaders(),body:JSON.stringify({p_bot_id:BOT_ID,p_update_id:body.update_id,p_kind:kind,p_chat_id:chatId,p_payload_sha256:payloadHash}),redirect:'error',signal:AbortSignal.timeout(7000)});
+  // Non-exposed service-only ledger; raw payload never enters logs/responses.
+  // Retain every authenticated update for the explicitly approved 15-minute window.
+  const payloadHash=await hash(JSON.stringify(body));
+  const r=await fetch(TARGET_URL+'/rest/v1/rpc/copy_telegram_window_accept',{method:'POST',headers:serviceHeaders(),body:JSON.stringify({p_window_id:nonce,p_bot_id:BOT_ID,p_update_id:body.update_id,p_kind:kind,p_chat_id:chatId,p_payload_sha256:payloadHash,p_payload:body,p_window_start:start,p_window_end:end}),redirect:'error',signal:AbortSignal.timeout(7000)});
   if(!r.ok)return reply(503,'copy_ledger_unavailable');
   const result=await r.json();if(result?.accepted!==true)return reply(409,'update_identity_conflict');
   return Response.json({ok:true,accepted:true,test:true,duplicate:result.duplicate===true});

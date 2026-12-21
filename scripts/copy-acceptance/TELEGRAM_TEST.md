@@ -1,3 +1,7 @@
+> Historical receipt procedure, superseded 07 December by `TELEGRAM_WINDOW.md`.
+> The old unbounded webhook phase is disabled. `ajoureDOC_bot` is a working amoCRM bot;
+> only the separately launched q3a8557 window is permitted.
+
 # Own-copy Telegram transport acceptance
 
 Decisions qc66e15/q116851 explicitly designate @ajoureDOC_bot as the test bot
