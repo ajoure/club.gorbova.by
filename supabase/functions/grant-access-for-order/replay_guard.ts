@@ -112,7 +112,7 @@ export function proveOneTimeDuplicate(order: any, rows: ReplayAccessRow[], links
     && ['active','canceled'].includes(s.status) && !!s.access_start_at && s.access_start_at === first.access_start_at
     && (s.status === 'canceled' || s.access_end_at === first.access_end_at)
     && s.meta?.granted_by === 'grant-access-for-order' && s.meta?.initial_order_id === order.id
-    && !Object.hasOwn(s.meta || {}, 'manual_access_edit_last_at')
-    && !Object.hasOwn(s.meta || {}, 'manual_access_edit_last_order_id'))) return null;
+    && !Object.prototype.hasOwnProperty.call(s.meta || {}, 'manual_access_edit_last_at')
+    && !Object.prototype.hasOwnProperty.call(s.meta || {}, 'manual_access_edit_last_order_id'))) return null;
   return [...active].sort((a,b) => Date.parse(a.created_at!)-Date.parse(b.created_at!))[0];
 }
