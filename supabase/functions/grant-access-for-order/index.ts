@@ -749,6 +749,9 @@ Deno.serve(async (req) => {
     try {
       replay = await loadGrantReplayState(supabase, order);
     } catch (error) {
+      await supabase.from('audit_logs').insert({ action: 'grant-access-for-order.replay_failed', ...auditActor,
+        meta: { order_id: orderId, stage: 'replay_lookup', code: error instanceof Error && /^access_replay_[a-z_]+$/.test(error.message)
+          ? error.message : 'access_replay_lookup_failed' } });
       return new Response(JSON.stringify({ success: false,
         error: error instanceof Error ? error.message : 'access_replay_lookup_failed' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -790,6 +793,9 @@ Deno.serve(async (req) => {
       || (!isOrderBasedOnly && (subscriptionMatchesOrder || subscriptionExtendedByOrder) && !subscriptionDateOk)
       || (!!exactAccessTarget && (existingEntByOrder?.status !== 'active' || resolvedSubscription?.status !== 'active'));
 
+    if (replay.equivalentDuplicates && (!primaryExists || datesAreStale)) return new Response(
+      JSON.stringify({ success: false, error: 'access_replay_subscription_ambiguous' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     if (primaryExists && datesAreStale) {
       // PATCH 12.2: do NOT skip — write audit and fall through to extend-flow.
       await supabase.from("audit_logs").insert({
@@ -816,6 +822,9 @@ Deno.serve(async (req) => {
       console.log(`[grant-access] skip_already_fulfilled BLOCKED: access is short of the confirmed payment window.`);
       // intentional fall-through: do NOT return, continue to normal flow below.
     } else if (primaryExists) {
+      if (replay.equivalentDuplicates) return new Response(JSON.stringify({ success: true, already_fulfilled: true,
+        order_id: orderId, subscription_id: resolvedSubscription?.id, subscription_v2_id: resolvedSubscription?.id }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       const exactConflict = exactTargetConflict(resolvedSubscription);
       if (exactConflict) return exactConflict;
       const guardSource = isOrderBasedOnly ? "order_entitlement" : subscriptionMatchesOrder ? "order_id" : "extended_by_orders";
@@ -2025,6 +2034,7 @@ Deno.serve(async (req) => {
           .eq('product_id', productId)
           .eq('tariff_id', tariffId)
           .eq('status', 'active')
+          .or(`order_id.is.null,order_id.neq.${orderId}`)
           .gt('access_end_at', now.toISOString())
           .limit(5);
 
@@ -2093,9 +2103,8 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { data: newSub, error: createSubError } = await supabase
-        .from("subscriptions_v2")
-        .insert({
+      const { data: created, error: createSubError } = await supabase.rpc('create_or_reuse_order_subscription', {
+        _candidate: {
           user_id: userId,
           profile_id: profileId,
           order_id: orderId,
@@ -2115,16 +2124,28 @@ Deno.serve(async (req) => {
             recurring_currency: order.currency || 'BYN',
             recurring_snapshot: recurringSnapshot,
           },
-        })
-        .select("id")
-        .single();
-
-      if (createSubError) {
-        console.error("Error creating subscription:", createSubError);
-      } else {
-        console.log(`Created new subscription ${newSub?.id} for user ${userId}, product ${productId}`);
-        results.subscription = { action: "created", id: newSub?.id, auto_renew: shouldAutoRenew, payment_flow: paymentFlow };
+        },
+      });
+      if (createSubError || !created?.id) {
+        await supabase.from('audit_logs').insert({ action: 'grant-access-for-order.subscription_create_failed',
+          ...auditActor, meta: { order_id: orderId, stage: 'subscription_create', code: 'create_or_reuse_failed' } });
+        return new Response(JSON.stringify({ success: false, error: 'subscription_create_failed' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
+      if (created.reused) {
+        const winner = await loadGrantReplayState(supabase, order);
+        if (winner.preserved || winner.entitlement?.status !== 'active'
+          || !accessDateReachesWindow(winner.entitlement?.expires_at, expectedMinEndForSkipGuard, !!customAccessEndAt)
+          || !accessDateReachesWindow(winner.subscription?.access_end_at, expectedMinEndForSkipGuard, !!customAccessEndAt)) {
+          return new Response(JSON.stringify({ success: false, error: 'concurrent_access_not_complete' }),
+            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ success: true, already_fulfilled: true,
+          subscription_id: created.id, subscription_v2_id: created.id }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      results.subscription = { action: created.reused ? 'reused' : 'created', id: created.id,
+        auto_renew: shouldAutoRenew, payment_flow: paymentFlow };
     }
 
     // PATCH: Disable auto_renew on OLD subscriptions for same product (manual payment cleans up grace)
