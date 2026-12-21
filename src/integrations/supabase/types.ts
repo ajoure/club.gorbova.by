@@ -25950,6 +25950,10 @@ export type Database = {
       }
     }
     Functions: {
+      create_or_reuse_order_subscription: {
+        Args: { _candidate: Json }
+        Returns: Json
+      }
       _autoweb_scenario_require_admin: {
         Args: Record<PropertyKey, never>
         Returns: undefined

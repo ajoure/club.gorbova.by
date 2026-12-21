@@ -163,6 +163,8 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: One-time duplicate and delete access guards
+        run: deno test --no-lock --allow-read supabase/functions/grant-access-for-order/duplicate_equivalence_test.ts supabase/functions/grant-access-for-order/duplicate_replay_diagnosis_test.ts supabase/functions/subscription-admin-actions/delete-access-policy_test.ts
       - name: Copy AI streaming and provider isolation
         run: deno test --no-lock --allow-env supabase/functions/_shared/ai-gateway_test.ts supabase/functions/_shared/ai-gateway-stream_test.ts
       - name: Verify service-only referral date repair
@@ -423,3 +425,33 @@ jobs:
           done
       - name: Safe test-only order and access proof
         run: npx playwright test e2e/release-safety-gate.spec.ts --project=chromium
+
+  atomic-order-subscription-native:
+    name: Atomic order subscription PostgreSQL concurrency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Database roles are cluster-wide. Isolate this fixture from the existing
+    # referral/sales fixtures instead of depending on their execution order.
+    services:
+      atomic-postgres:
+        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_PASSWORD: funnel-test-only
+          POSTGRES_DB: atomic_order_native_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ATOMIC_ORDER_NATIVE_TEST: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: funnel-test-only
+      PGDATABASE: atomic_order_native_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/tests/atomic-order-subscription-postgres.test.mjs

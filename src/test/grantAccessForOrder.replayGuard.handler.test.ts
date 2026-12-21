@@ -30,6 +30,7 @@ const CANCELED: Database['public']['Enums']['subscription_status'] = 'canceled';
 function fixture(options: any = {}) {
   const order={id:O,user_id:'u',profile_id:'p',product_id:'prod',tariff_id:'tar',status:'paid',paid_amount:100,meta:{},
     product:{id:'prod',code:'course',entitlement_mode:options.mode ?? 'order_based_only',meta:{}},tariff:{id:'tar',access_days:30,meta:{}}};
+  Object.assign(order.meta, options.orderMeta || {});
   if(options.zg) {order.product_id=ZG27_PRODUCT_ID;order.product.id=ZG27_PRODUCT_ID;order.tariff_id=ZG27_TIERS.first.tariffId;order.tariff.meta={course_access:{kind:'fixed_exclusive_end',timezone:'Europe/Minsk',end_exclusive:ZG27_ACCESS_END_EXCLUSIVE}};}
   const ent={id:'ent',user_id:'u',order_id:O,product_id:order.product_id,product_code:'course',status:'active',expires_at:END,meta:{},...options.ent};
   const sub={id:'sub',user_id:'u',order_id:O,product_id:order.product_id,tariff_id:order.tariff_id,status:'active',access_end_at:END,meta:{},...options.sub};
@@ -175,5 +176,19 @@ describe('canonical replay chain selection', () => {
   it('fails closed with another non-canceled chain',async()=>{
     const f=fixture({orderSubs:[{...old,status:'active'},current],providers});
     await expect(loadGrantReplayState(f.db,{id:O,user_id:'u',product_id:'prod'})).rejects.toThrow('access_replay_subscription_ambiguous');
+  });
+});
+
+
+describe('one-time duplicate handler no-write replay',()=>{
+  const twin={id:'a',user_id:'u',order_id:O,product_id:'prod',tariff_id:'tar',status:'active',access_start_at:'2026-12-16T00:00:00Z',access_end_at:END,created_at:'2026-12-16T00:00:00Z',meta:{granted_by:'grant-access-for-order',initial_order_id:O}};
+  for(const status of ['active','canceled'])it(`already granted with ${status} twin`,async()=>{
+    const f=fixture({mode:'subscription',orderMeta:{payment_flow:'admin_one_time'},orderSubs:[twin,{...twin,id:'b',status,created_at:'2026-12-16T00:00:00.177Z'}]});
+    const r=await f.run();expect(r.status).toBe(200);expect(r.body.already_fulfilled).toBe(true);
+    expect(f.mutations).toEqual([]);expect(f.notify).not.toHaveBeenCalled();expect(f.secondary).not.toHaveBeenCalled();
+  });
+  for(const option of [{missingEnt:true},{ent:{status:'revoked'}},{ent:{expires_at:'2026-12-17'}}])it(`does not repair duplicate access ${JSON.stringify(option)}`,async()=>{
+    const f=fixture({...option,mode:'subscription',orderMeta:{payment_flow:'admin_one_time'},orderSubs:[twin,{...twin,id:'b'}]});
+    expect((await f.run()).status).not.toBe(200);expect(primary(f)).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { finalizeComposablePurchase } from "../_shared/finalize-composable-purchase.ts";
+import { GrantAccessInvokeError, finalizeComposablePurchase } from "../_shared/finalize-composable-purchase.ts";
 import { requestHasServiceRoleKey } from "../_shared/service-request-auth.ts";
 
 const UUID_RE =
@@ -49,10 +49,13 @@ Deno.serve(async (req) => {
     });
     return respond(200, result);
   } catch (error) {
-    console.error("[finalize-composable-purchase]", error);
+    const code = error instanceof GrantAccessInvokeError ? error.code : 'finalization_failed';
+    await admin.from('audit_logs').insert({ action: 'composable.finalization_failed', actor_type: 'system',
+      actor_label: 'finalize-composable-purchase', meta: { order_id: primaryOrderId, stage: 'finalize',
+        code, upstream_status: error instanceof GrantAccessInvokeError ? error.status : null } });
     return respond(500, {
       error: "finalization_failed",
-      detail: error instanceof Error ? error.message : String(error),
+      code,
     });
   }
 });

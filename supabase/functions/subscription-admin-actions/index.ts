@@ -1,3 +1,4 @@
+import { deletionKeepsTelegramAccess } from './delete-access-policy.ts';
 import { readRefundProviderProof } from '../_shared/refund-provider-preflight.ts';
 import { readRefundSubscriptionScope } from '../_shared/refund-subscription-scope.ts';
 import { selectRefundPayment, assertRefundAmount, isRefundablePayment } from '../_shared/refund-payment-selection.ts';
@@ -1785,6 +1786,18 @@ Deno.serve(async (req) => {
       case 'delete': {
         // PATCH: порядок операций — сначала UPDATE статуса, потом audit+ledger, потом revoke, потом DELETE.
 
+        const keepTelegramAccess = await deletionKeepsTelegramAccess(supabase, subscription);
+        if (keepTelegramAccess) {
+          const { data: providerLinks, error: providerError } = await supabase.from('provider_subscriptions')
+            .select('id').eq('subscription_v2_id', subscription_id).limit(1);
+          const { data: credentials, error: credentialsError } = await supabase.from('subscription_payment_credentials')
+            .select('id').eq('subscription_id', subscription_id).limit(1);
+          if (providerError || credentialsError || subscription.auto_renew || providerLinks?.length || credentials?.length) {
+            throw new Error('delete_remaining_access_payment_link_requires_review');
+          }
+        }
+        result.telegram_access_preserved = keepTelegramAccess;
+
         // 1. Обновляем статус до revoke (чтобы guard в telegram-revoke-access не видел active)
         await supabase
           .from('subscriptions_v2')
@@ -1853,11 +1866,11 @@ Deno.serve(async (req) => {
         }
 
         // 3. Send Telegram notification
-        await sendTelegramNotification(supabase, subscription.user_id, 'access_revoked');
+        if (!keepTelegramAccess) await sendTelegramNotification(supabase, subscription.user_id, 'access_revoked');
 
         // 4. Revoke Telegram access with parent keys
         const productForDelete = subscription.products_v2 as any;
-        if (productForDelete?.telegram_club_id) {
+        if (productForDelete?.telegram_club_id && !keepTelegramAccess) {
           const revokeResult = await supabase.functions.invoke('telegram-revoke-access', {
             body: {
               user_id: subscription.user_id,
@@ -1879,7 +1892,7 @@ Deno.serve(async (req) => {
         const gcOfferIdDelete = tariffForDelete?.getcourse_offer_id || tariffForDelete?.getcourse_offer_code;
         const orderForDelete = subscription.orders_v2 as any;
         const gcDealNumberDelete = orderForDelete?.meta?.gc_deal_number || orderForDelete?.meta?.gc_order_id;
-        if (gcOfferIdDelete && orderForDelete?.customer_email) {
+        if (gcOfferIdDelete && orderForDelete?.customer_email && !keepTelegramAccess) {
           const gcResult = await cancelGetCourseOrder(
             orderForDelete.customer_email,
             gcOfferIdDelete,
