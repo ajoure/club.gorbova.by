@@ -167,9 +167,10 @@ describe("AdminPaymentLinkDialog product selection", () => {
       selectProductByName("Gorbova Club");
       selectNativeByValue("Тариф", String(tariff.id));
       await waitFor(() => expect(screen.getByLabelText("Сумма (BYN)")).toBeInTheDocument());
-      fireEvent.change(screen.getByLabelText("Сумма (BYN)"), { target: { value: "593.33" } });
       fireEvent.click(screen.getByText("Выберите количество…"));
       fireEvent.click(screen.getByRole("option", { name: "2 платежа", exact: true }));
+      await waitFor(() => expect(screen.getByLabelText("Сумма (BYN)")).toHaveValue(150));
+      fireEvent.change(screen.getByLabelText("Сумма (BYN)"), { target: { value: "593.33" } });
       await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(zg27 ? "Остаток ZG27" : "594.00 BYN"));
       fireEvent.click(screen.getByRole("button", { name: "Создать ссылку", exact: true }));
       await new Promise(resolve => setTimeout(resolve, 0));
