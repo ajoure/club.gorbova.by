@@ -1,0 +1,28 @@
+import { ZG27_PRODUCT_ID } from './zg27-policy.ts';
+import { resolveZg27DebtToken } from './zg27-debt-proof.ts';
+export async function zg27ChargeGate(db:any,row:any,run:string,source:'cron'|'manual',dry=false) {
+  const o=await db.from('orders_v2').select('product_id').eq('id',row.order_id).single();
+  if(o.error||!o.data)throw Error('charge_order_unavailable');
+  if(o.data.product_id!==ZG27_PRODUCT_ID)return {applicable:false,allowed:true};
+  if(!await resolveZg27DebtToken(db,row.subscription_id,row.id))return {applicable:true,allowed:false,reason:'debt_proof'};
+  const result=await db.rpc('claim_zg27_charge_v1',{p_id:row.id,p_run:run,p_source:source,p_dry_run:dry});
+  if(result.error||!result.data)return {applicable:true,allowed:false,reason:'gate_unavailable'};
+  return {applicable:true,...result.data};
+}
+
+/** Admin-only caller performs auth before invoking this read-only report. */
+export async function previewZg27Charges(db:any) {
+ const run=crypto.randomUUID(), rows:any[]=[];
+ for(let offset=0;;offset+=200){
+  const page=await db.from('installment_payments').select('*').eq('status','pending').lte('due_date',new Date().toISOString()).order('due_date').order('id').range(offset,offset+199);
+  if(page.error||!page.data)throw Error('preview_unavailable');
+  for(const row of page.data){const decision=await zg27ChargeGate(db,row,run,'cron',true);if(decision.applicable)rows.push({installment_id:row.id,order_id:row.order_id,amount_minor:Math.round(Number(row.amount)*100),due_date:row.due_date,...decision});}
+  if(page.data.length<200)break;
+ }
+ return {dry_run:true,dispatch:false,rows};
+}
+
+export async function authorizeZg27Dispatch(db:any,claim:string,payment:string) {
+ const r=await db.rpc('authorize_zg27_dispatch_v1',{p_claim:claim,p_payment:payment});
+ if(r.error||r.data!==true)throw Error('zg27_dispatch_closed');
+}

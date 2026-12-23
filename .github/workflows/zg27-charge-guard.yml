@@ -1,0 +1,15 @@
+name: ZG27 charge guard
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/**'
+      - 'supabase/migrations/20261223120000_zg27_charge_guard.sql'
+      - 'tests/sql/zg27-charge-concurrency.py'
+      - '.github/workflows/zg27-charge-guard.yml'
+jobs:
+  postgres-concurrency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y postgresql
+      - run: PG_BIN="$(pg_config --bindir)" python3 tests/sql/zg27-charge-concurrency.py

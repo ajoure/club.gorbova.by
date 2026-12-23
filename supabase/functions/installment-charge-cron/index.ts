@@ -1,3 +1,4 @@
+import { authorizeZg27Dispatch, zg27ChargeGate } from '../_shared/zg27-charge-gate.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { settleZg27InstallmentReceipt } from '../_shared/zg27-installment-receipt.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -193,6 +194,7 @@ Deno.serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    const chargeRunId = crypto.randomUUID();
     console.log('Starting installment charge cron job...');
 
     // PATCH-P0.9.1: Strict creds
@@ -264,6 +266,8 @@ Deno.serve(async (req) => {
     };
 
     for (const installment of filteredInstallments) {
+      const gate = await zg27ChargeGate(supabase, installment, chargeRunId, 'cron');
+      if (!gate.allowed) { results.skipped++; continue; }
       results.processed++;
       const subscription = installment.subscriptions_v2;
 
@@ -302,7 +306,7 @@ Deno.serve(async (req) => {
       }
 
       // Stage 3: атомарный lock pending → processing (защита от параллельных cron)
-      const { data: lockedRows, error: lockError } = await supabase
+      const { data: lockedRows, error: lockError } = gate.applicable ? { data: [{ id: installment.id }], error: null } : await supabase
         .from('installment_payments')
         .update({
           status: 'processing',
@@ -432,6 +436,7 @@ Deno.serve(async (req) => {
           }
         });
 
+        if(gate.applicable)await authorizeZg27Dispatch(supabase,gate.claim_id,payment.id);
         providerRequestStarted = true;
         const chargeResponse = await fetch('https://gateway.bepaid.by/transactions/payments', {
           method: 'POST',

@@ -1,3 +1,4 @@
+import { sameZg27UtcSecond } from './zg27-schedule-time.ts';
 import { validateZg27HostedMeta } from './zg27-hosted-installments.ts';
 /** A pending finite subscription owns the initial CIT, without granting any access. */
 export async function ensureZg27PendingSubscription(db:any,order:any,profileId:string|null) {
@@ -34,7 +35,7 @@ export async function requireZg27ReadySubscription(db:any,order:any) {
     const found=rows.filter((r:any)=>r.payment_number===i+1);
     return found.length===1&&found[0].subscription_id===sub.id&&found[0].user_id===order.user_id
       &&Math.round(Number(found[0].amount)*100)===minor&&found[0].currency==='BYN'
-      &&Date.parse(found[0].due_date)===Date.parse(pay.paid_at)+i*30*86400000;
+      &&sameZg27UtcSecond(found[0].due_date,new Date(Date.parse(pay.paid_at)+i*30*86400000).toISOString());
   }))throw Error('zg27_subscription_schedule_incomplete');
   const next=rows.filter((r:any)=>['pending','processing'].includes(r.status)).sort((a:any,b:any)=>Date.parse(a.due_date)-Date.parse(b.due_date))[0];
   return {...sub,zg27_next_charge_at:next?.due_date||null};
