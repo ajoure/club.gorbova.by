@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { adminInstallmentLinkError as check } from '../../supabase/functions/_shared/admin-installment-link-validation';
+import { adminInstallmentLinkError as check } from '../../supabase/functions/admin-create-public-link/installment-validation';
 import { ZG27_PRODUCT_ID, ZG27_TIERS } from '../../supabase/functions/_shared/zg27-policy';
 const base = {productId:'other',tariffId:'other',installment:true,totalMinor:59333,offerTotalMinor:89000,cycles:2};
 describe('creation-only manual installment guard',()=>{

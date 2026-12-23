@@ -1,4 +1,4 @@
-import { adminInstallmentLinkError } from '../_shared/admin-installment-link-validation.ts';
+import { adminInstallmentLinkError } from './installment-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
 /**
  * admin-create-public-link

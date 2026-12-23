@@ -1,4 +1,4 @@
-import { ZG27_PRODUCT_ID, ZG27_TIERS } from './zg27-policy.ts';
+import { ZG27_PRODUCT_ID, ZG27_TIERS } from '../_shared/zg27-policy.ts';
 
 /** Creation-only guard. Existing repayment links use their separate owned-debt resolver. */
 export function adminInstallmentLinkError(input: {

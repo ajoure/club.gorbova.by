@@ -1,4 +1,4 @@
-import { adminInstallmentLinkError } from "../../../supabase/functions/_shared/admin-installment-link-validation";
+import { adminInstallmentLinkError } from "../../../supabase/functions/admin-create-public-link/installment-validation";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
