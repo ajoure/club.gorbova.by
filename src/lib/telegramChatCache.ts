@@ -28,6 +28,7 @@ export function latestObservedSupportIncoming(messages: unknown, botId: string):
     message.business_account_id == null && message.business_connection_id == null &&
     typeof message.id === "string");
   const boundary = latestObservedIncomingBoundary(incoming);
+  if (!boundary) return null;
   return incoming.filter(message => message.created_at === boundary)
     .sort((a, b) => b.id.localeCompare(a.id))[0] ?? null;
 }
