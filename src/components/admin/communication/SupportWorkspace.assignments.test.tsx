@@ -26,7 +26,8 @@ vi.mock('@/components/admin/ContactTelegramChat', async () => {
     const cache = useQueryClient();
     React.useEffect(() => {
       cache.setQueryData(telegramMessageCacheKey(f.client, `support-bot:${f.bot}`), [
-        { id: f.incoming, direction: 'incoming', created_at: '2026-10-23T06:00:00.123456Z' },
+        { id: f.incoming, bot_id: f.bot, transport: 'bot', business_account_id: null, business_connection_id: null, direction: 'incoming', created_at: '2026-10-23T06:00:00.123456Z' },
+        { id: 'newer-business', bot_id: f.bot, transport: 'business', business_account_id: 'account', business_connection_id: 'connection', direction: 'incoming', created_at: '2026-10-23T07:00:00Z' },
       ]);
       onHistoryReadyChange(true);
     }, [cache, onHistoryReadyChange]);

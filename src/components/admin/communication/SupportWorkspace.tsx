@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
 import { Input } from '@/components/ui/input';
 import { useAdminAccess } from '@/hooks/useAdminAccess';
 import { useAuth } from '@/contexts/AuthContext';
-import { latestObservedIncomingBoundary, telegramMessageCacheKey } from '@/lib/telegramChatCache';
+import { latestObservedSupportIncoming, telegramMessageCacheKey } from '@/lib/telegramChatCache';
 import { SourceBadge } from './unified/SourceBadge';
 
 type Bot = { id: string; label: string; username: string | null };
@@ -95,8 +95,7 @@ function SupportBotWorkspace() {
     const previous = assignmentRequests.current.get(scope);
     if (previous) { setAssignmentToConfirm(previous); return; }
     const rows = cache.getQueryData<Array<{ id: string; created_at: string; direction: string }>>(telegramMessageCacheKey(dialog.user_id, `support-bot:${bot.id}`)) || [];
-    const boundary = latestObservedIncomingBoundary(rows);
-    const observed = rows.filter(r => r.direction === 'incoming' && r.created_at === boundary).sort((a,b) => b.id.localeCompare(a.id))[0];
+    const observed = latestObservedSupportIncoming(rows, bot.id);
     if (!observed || observed.id !== dialog.latest_incoming_id) { toast.error('Обновите историю вопроса перед назначением'); return; }
     if (!dialog.assignment_version) { toast.error('Обновите страницу для проверки текущего назначения'); return; }
     const request: AssignmentRequest = { scope, previousName: dialog.assignee_name || 'Не назначен',
@@ -149,8 +148,7 @@ function SupportBotWorkspace() {
     if (!bot || !dialog || busy || blocked) return;
     const key = telegramMessageCacheKey(dialog.user_id, `support-bot:${bot.id}`);
     const rows = cache.getQueryData<Array<{ id: string; created_at: string; direction: string }>>(key) || [];
-    const boundary = latestObservedIncomingBoundary(rows);
-    const observed = rows.filter(r => r.direction === 'incoming' && r.created_at === boundary).sort((a,b) => b.id.localeCompare(a.id))[0];
+    const observed = latestObservedSupportIncoming(rows, bot.id);
     if (!observed) { toast.error('Сначала дождитесь загрузки истории вопроса'); return; }
     setBusy(true);
     try {
