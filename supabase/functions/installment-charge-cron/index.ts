@@ -266,7 +266,7 @@ Deno.serve(async (req) => {
     };
 
     for (const installment of filteredInstallments) {
-      const gate = await zg27ChargeGate(supabase, installment, chargeRunId, 'cron');
+      const gate = await zg27ChargeGate(supabase, installment, chargeRunId, 'cron', false, req.headers.get('Authorization') === `Bearer ${supabaseServiceKey}`);
       if (!gate.allowed) { results.skipped++; continue; }
       results.processed++;
       const subscription = installment.subscriptions_v2;

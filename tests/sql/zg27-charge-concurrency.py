@@ -25,6 +25,7 @@ try:
  INSERT INTO orders_v2 VALUES('{o}','{u}','{{"zg27_installment":{{}}}}',false,'partial');
  INSERT INTO installment_payments VALUES('{i}','{o}','{u}',296.67,'BYN','pending',now()-interval '2 days',2,0,NULL),('{j}','{o}','{u}',296.66,'BYN','pending',now()-interval '1 day',3,0,NULL);
  """)
+ sql("ALTER TABLE orders_v2 ADD COLUMN product_id uuid DEFAULT 'e71c0dbb-baf2-4b6c-a950-bf0f728708af';")
  sql('ALTER TABLE installment_payments ADD COLUMN payment_id uuid;ALTER TABLE payments_v2 ADD COLUMN id uuid,ADD COLUMN user_id uuid,ADD COLUMN currency text,ADD COLUMN amount numeric;')
  sql((ROOT/'supabase/migrations/20261223120000_zg27_charge_guard.sql').read_text())
  assert 'gate_closed' in sql(claim()).stdout
@@ -54,7 +55,7 @@ try:
  assert 'day_limit' in sql(claim(row=j,run=ids[5])).stdout
  sql('UPDATE zg27_charge_release SET max_day_count=5,max_day_minor=29667;')
  assert 'day_limit' in sql(claim(row=j,run=ids[5])).stdout
- sql(f"INSERT INTO orders_v2 SELECT '{ids[7]}'::uuid,user_id,meta,is_deleted,status FROM orders_v2 WHERE id='{o}';UPDATE installment_payments SET order_id='{ids[7]}' WHERE id='{j}';")
+ sql(f"INSERT INTO orders_v2(id,user_id,meta,is_deleted,status) SELECT '{ids[7]}'::uuid,user_id,meta,is_deleted,status FROM orders_v2 WHERE id='{o}';UPDATE installment_payments SET order_id='{ids[7]}' WHERE id='{j}';")
  sql('UPDATE zg27_charge_release SET max_day_minor=1000000,max_day_count=50;')
  result=sql(claim(source=sql('SELECT source FROM zg27_charge_runs LIMIT 1;').stdout.strip(),row=j)).stdout
  assert 'run_limit' in result,result

@@ -43,8 +43,7 @@ BEGIN
  IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false,'reason','missing'); END IF;
  SELECT * INTO o FROM public.orders_v2 WHERE id=i.order_id FOR UPDATE;
  -- Identity is derived from the order, never from browser parameters or subscription metadata.
- IF o.meta->'installment'->>'model' IS DISTINCT FROM 'zg27_application_managed_v1'
-   AND NOT (o.meta ? 'zg27_installment') THEN RETURN jsonb_build_object('allowed',false,'reason','not_zg27'); END IF;
+ IF o.product_id IS DISTINCT FROM 'e71c0dbb-baf2-4b6c-a950-bf0f728708af'::uuid OR NOT coalesce(o.meta ? 'zg27_installment',false) THEN RETURN jsonb_build_object('allowed',false,'reason','not_zg27'); END IF;
  SELECT * INTO i FROM public.installment_payments WHERE id=p_id FOR UPDATE;
  minor:=round(i.amount*100);
  IF i.status::text<>'pending' OR i.payment_number<=1 OR i.user_id IS DISTINCT FROM o.user_id
@@ -131,3 +130,32 @@ FOR EACH ROW EXECUTE FUNCTION public.zg27_repayment_link_hold_v1();
 CREATE POLICY zg27_release_service ON public.zg27_charge_release FOR ALL TO service_role USING(true) WITH CHECK(true);
 CREATE POLICY zg27_claims_service ON public.zg27_charge_claims FOR ALL TO service_role USING(true) WITH CHECK(true);
 CREATE POLICY zg27_runs_service ON public.zg27_charge_runs FOR ALL TO service_role USING(true) WITH CHECK(true);
+
+CREATE FUNCTION public.zg27_charge_receipt_state_v1() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+BEGIN
+ IF NEW.payment_id IS NULL THEN RETURN NEW; END IF;
+ IF NEW.status::text='succeeded' AND EXISTS(SELECT 1 FROM public.payments_v2 p WHERE p.id=NEW.payment_id
+ AND p.order_id=NEW.order_id AND p.user_id=NEW.user_id AND p.status::text='succeeded'
+ AND p.currency=NEW.currency AND p.amount=NEW.amount AND NOT coalesce(p.is_deleted,false) AND coalesce(p.refunded_amount,0)=0) THEN
+ UPDATE public.zg27_charge_claims SET state='settled' WHERE installment_id=NEW.id AND state IN ('reserved','dispatched','unknown');
+ ELSIF NEW.status::text IN ('pending','failed') AND EXISTS(SELECT 1 FROM public.payments_v2 p WHERE p.id=NEW.payment_id
+ AND p.order_id=NEW.order_id AND p.user_id=NEW.user_id AND p.status::text='failed') THEN
+ UPDATE public.zg27_charge_claims SET state='failed' WHERE installment_id=NEW.id AND state IN ('reserved','dispatched','unknown');
+ END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.zg27_charge_receipt_state_v1() FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER zg27_charge_receipt_state AFTER UPDATE OF status ON public.installment_payments
+FOR EACH ROW EXECUTE FUNCTION public.zg27_charge_receipt_state_v1();
+
+CREATE FUNCTION public.zg27_release_audit_v1() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+BEGIN
+ NEW.version:=gen_random_uuid();
+ INSERT INTO public.audit_logs(actor_type,action,meta) VALUES('system','zg27.release_changed',jsonb_build_object('version',NEW.version,'enabled',NEW.enabled));
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.zg27_release_audit_v1() FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER zg27_release_audit BEFORE INSERT OR UPDATE ON public.zg27_charge_release
+FOR EACH ROW EXECUTE FUNCTION public.zg27_release_audit_v1();
