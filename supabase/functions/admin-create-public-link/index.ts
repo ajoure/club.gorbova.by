@@ -1,3 +1,4 @@
+import { adminInstallmentLinkError } from '../_shared/admin-installment-link-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
 /**
  * admin-create-public-link
@@ -298,6 +299,14 @@ Deno.serve(async (req) => {
     //   (валюта по resolver, account_code, capability snapshot, installment guard,
     //   Stripe price provisioning) выполняются в Step 1 / Step 2 ниже.
 
+
+    const installmentCreationError = adminInstallmentLinkError({
+      productId: product_id, tariffId: tariff_id,
+      installment: installment_offer || offerPaymentMethod === 'internal_installment',
+      totalMinor: amount, offerTotalMinor: Math.round(Number(resolvedOffer?.amount) * 100),
+      cycles: Number(selected_installment_months),
+    });
+    if (installmentCreationError) return errorResponse(installmentCreationError, 422);
 
     // ── Stage L: installment validation + расчёт сумм ──
     // Контракт:
