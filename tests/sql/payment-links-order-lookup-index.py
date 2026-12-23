@@ -2,11 +2,14 @@
 from pathlib import Path
 import json, os, shutil, socket, subprocess, tempfile
 ROOT=Path(__file__).resolve().parents[2]
-candidates=[Path(os.environ['PG_BIN'])] if os.environ.get('PG_BIN') else [Path(subprocess.check_output(['pg_config','--bindir'],text=True).strip()),Path('/opt/homebrew/opt/postgresql@17/bin'),*sorted(Path('/usr/lib/postgresql').glob('*/bin'),reverse=True)]
-BIN=next((p for p in candidates if (p/'postgres').exists()),None)
 SERVICE=os.environ.get('INDEX_TEST_PG_SERVICE')=='1'
 if SERVICE and (os.environ.get('PGHOST')!='127.0.0.1' or os.environ.get('PGDATABASE')!='payment_links_index_test'):raise RuntimeError('Service fixture requires isolated loopback test database')
-if BIN is None and not SERVICE:raise RuntimeError('PG_BIN must point to PostgreSQL server tools')
+BIN=None
+if not SERVICE:
+ candidates=[Path(os.environ['PG_BIN'])] if os.environ.get('PG_BIN') else [Path('/opt/homebrew/opt/postgresql@17/bin'),*sorted(Path('/usr/lib/postgresql').glob('*/bin'),reverse=True)]
+ if not os.environ.get('PG_BIN') and shutil.which('pg_config'):candidates.append(Path(subprocess.check_output(['pg_config','--bindir'],text=True).strip()))
+ BIN=next((p for p in candidates if (p/'postgres').exists()),None)
+ if BIN is None:raise RuntimeError('PG_BIN must point to PostgreSQL server tools')
 WORK=Path(tempfile.mkdtemp(prefix='payment-links-index-pg-'))
 sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];sock.close()
 def run(args,**kw):return subprocess.run([str(x) for x in args],capture_output=True,text=True,**kw)
