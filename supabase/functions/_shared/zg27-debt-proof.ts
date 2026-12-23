@@ -1,3 +1,4 @@
+import { sameZg27UtcSecond } from './zg27-schedule-time.ts';
 import { ZG27_PRODUCT_ID } from './zg27-policy.ts';
 import { validateZg27HostedMeta } from './zg27-hosted-installments.ts';
 import { zg27SubscriptionProvenance } from './zg27-access-policy.ts';
@@ -27,7 +28,7 @@ export async function resolveZg27DebtToken(db: any, subscriptionId: string, inst
     if (first.order_id !== order.id || first.user_id !== order.user_id || first.status !== 'succeeded' || first.provider !== 'bepaid'
       || first.currency !== 'BYN' || first.is_deleted || Number(first.refunded_amount || 0) !== 0
       || Math.round(Number(first.amount) * 100) !== plan.amounts_minor[0] || !Number.isFinite(Date.parse(first.paid_at))
-      || Date.parse(row.due_date) !== Date.parse(first.paid_at) + (row.payment_number - 1) * 30 * 86400000) return null;
+      || !sameZg27UtcSecond(row.due_date, new Date(Date.parse(first.paid_at) + (row.payment_number - 1) * 30 * 86400000).toISOString())) return null;
     const { data: payments, error } = await db.from('payments_v2').select('status,refunded_amount,is_deleted').eq('order_id', order.id);
     if (error || !payments || payments.some((p: any) => !p.is_deleted && (Number(p.refunded_amount || 0) > 0 || ['refunded','partially_refunded'].includes(p.status)))) return null;
     const card = await get('payment_methods', binding.payment_method_id);

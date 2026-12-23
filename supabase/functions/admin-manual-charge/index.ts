@@ -1,3 +1,6 @@
+import { authorizeZg27Dispatch, previewZg27Charges, zg27ChargeGate } from '../_shared/zg27-charge-gate.ts';
+import { resolveZg27DebtToken } from '../_shared/zg27-debt-proof.ts';
+import { settleZg27InstallmentReceipt } from '../_shared/zg27-installment-receipt.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 import { chargeAttemptState, chargeRequest } from '../_shared/pending-charge.ts';
 import { resolveOrderRouting, buildNegativeSnapshot, applyCrmStageOnTerminal } from '../_shared/crm-routing.ts';
@@ -18,7 +21,7 @@ const corsHeaders = {
 };
 
 interface ManualChargeRequest {
-  action: 'manual_charge' | 'charge_installment';
+  action: 'manual_charge' | 'charge_installment' | 'preview_zg27';
   user_id?: string;
   payment_method_id?: string;
   amount?: number; // in kopecks
@@ -72,6 +75,7 @@ Deno.serve(async (req) => {
 
     const body: ManualChargeRequest = await req.json();
     const { action } = body;
+    if(action==='preview_zg27')return new Response(JSON.stringify(await previewZg27Charges(supabase)),{headers:{...corsHeaders,'Content-Type':'application/json'}});
 
     // PATCH-D: Get bePaid credentials STRICTLY from integration_instances (NO env fallback)
     const credsResult = await getBepaidCredsStrict(supabase);
@@ -111,7 +115,7 @@ Deno.serve(async (req) => {
       currency: string,
       description: string,
       trackingId: string,
-      meta?: { order_id?: string; payment_id?: string; checkout_attempt_id?: string },
+      meta?: { order_id?: string; payment_id?: string; checkout_attempt_id?: string; zg27_claim?: string },
     ): Promise<ChargeCardResult> {
       // Canonical origin — ВСЕГДА https://gorbova.by (admin может быть в Lovable preview).
       const origin = 'https://gorbova.by';
@@ -130,17 +134,14 @@ Deno.serve(async (req) => {
           return_url: returnUrl,
           notification_url: notificationUrl,
           // Try to bypass 3DS for saved-token charges (same as direct-charge)
-          skip_three_d_secure_verification: true,
+          ...(meta?.zg27_claim ? {} : {skip_three_d_secure_verification:true}),
           credit_card: {
             token: paymentToken,
           },
           additional_data: {
-            contract: ['recurring', 'unscheduled'],
+            contract: meta?.zg27_claim ? ['recurring'] : ['recurring', 'unscheduled'],
             // Indicate this is a merchant-initiated transaction (for cards tokenized with recurring)
-            card_on_file: {
-              initiator: 'merchant',
-              type: 'delayed_charge',
-            },
+            ...(meta?.zg27_claim ? {} : {card_on_file:{initiator:'merchant',type:'delayed_charge'}}),
             order_id: meta?.order_id,
             payment_id: meta?.payment_id ?? trackingId,
           },
@@ -161,7 +162,7 @@ Deno.serve(async (req) => {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'X-API-Version': '2',
-          ...(meta?.checkout_attempt_id ? {'RequestID':meta.checkout_attempt_id} : {}),
+          ...(meta?.checkout_attempt_id ? {'RequestID':meta.checkout_attempt_id} : meta?.zg27_claim ? {'RequestID':trackingId} : {}),
         },
         body: JSON.stringify(chargePayload),
       });
@@ -312,7 +313,7 @@ Deno.serve(async (req) => {
 
       const { data: tariff } = await supabase
         .from('tariffs')
-        .select('name, duration_days, access_duration_days, access_days, code, public_id')
+        .select('name, duration_days, access_duration_days, access_days, code, public_id, meta')
         .eq('id', tariff_id)
         .single();
 
@@ -699,7 +700,14 @@ Deno.serve(async (req) => {
         });
       }
 
+      const gate = await zg27ChargeGate(supabase, installment, crypto.randomUUID(), 'manual');
+      if (!gate.allowed) return new Response(JSON.stringify({success:false,error:gate.reason}),{status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
       const subscription = installment.subscriptions_v2;
+      if (gate.applicable) {
+        const proof = await resolveZg27DebtToken(supabase,installment.subscription_id,installment.id);
+        if (!proof) throw Error('zg27_debt_changed_after_claim');
+        subscription.payment_token = proof.token;
+      }
       if (!subscription?.payment_token) {
         return new Response(JSON.stringify({ success: false, error: 'No payment token for subscription' }), {
           status: 400,
@@ -707,8 +715,8 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Update installment status to processing
-      await supabase
+      // ZG27 is already atomically claimed by the common gate.
+      if (!gate.applicable) await supabase
         .from('installment_payments')
         .update({ 
           status: 'processing',
@@ -731,7 +739,7 @@ Deno.serve(async (req) => {
           is_recurring: true,
           installment_number: installment.payment_number,
           meta: {
-            type: 'installment_charge',
+            type: gate.applicable ? 'installment_auto_charge' : 'installment_charge',
             installment_id: installment.id,
             subscription_id: subscription.id,
             charged_by: user.id,
@@ -752,18 +760,29 @@ Deno.serve(async (req) => {
         });
       }
 
+      if (gate.applicable) {
+        const linked=await supabase.from('installment_payments').update({payment_id:payment.id}).eq('id',installment.id).eq('status','processing').select('id');
+        if(linked.error||linked.data?.length!==1)throw Error('zg27_attempt_link_failed');
+      }
       // Charge the card
       const currency = subscription.products_v2?.currency || 'BYN';
       const productName = subscription.products_v2?.name || 'Продукт';
+      if(gate.applicable)await authorizeZg27Dispatch(supabase,gate.claim_id,payment.id);
       const chargeResult = await chargeCard(
         subscription.payment_token,
         Math.round(Number(installment.amount) * 100),
         currency,
         `Рассрочка ${installment.payment_number}/${installment.total_payments}: ${productName}`,
         payment.id,
-        { order_id: installment.order_id, payment_id: payment.id },
+        { order_id: installment.order_id, payment_id: payment.id, zg27_claim: gate.applicable ? gate.claim_id : undefined },
       );
 
+      if (gate.applicable) {
+        const tx=chargeResult.response?.transaction;
+        if (!tx) return new Response(JSON.stringify({success:false,status:'processing',outcome_unknown:true,payment_id:payment.id}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
+        const settled=await settleZg27InstallmentReceipt(supabase,payment.id,tx);
+        return new Response(JSON.stringify({success:settled.status==='succeeded',status:settled.status,payment_id:payment.id}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
+      }
       if (chargeResult.success) {
         // Update payment
         await supabase

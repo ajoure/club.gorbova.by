@@ -1,3 +1,4 @@
+import { sameZg27UtcSecond } from './zg27-schedule-time.ts';
 import { zg27SubscriptionProvenance } from './zg27-access-policy.ts';
 import { ZG27_PRODUCT_ID, ZG27_TIERS, zg27InstallmentAmounts } from './zg27-policy.ts';
 
@@ -97,7 +98,7 @@ export async function generateZg27InstallmentSchedule(params: any): Promise<
       return found.length === 1 && ['pending', 'processing', 'succeeded', 'failed'].includes(found[0].status)
         && (['subscription_id', 'order_id', 'user_id', 'total_payments', 'currency'] as const).every(k => found[0][k] === expected[k])
         && Math.abs(Number(found[0].amount) * 100 - Math.round(expected.amount * 100)) < 0.000001
-        && Date.parse(found[0].due_date) === Date.parse(expected.due_date)
+        && sameZg27UtcSecond(found[0].due_date, expected.due_date)
         && (expected.payment_number !== 1 || (found[0].status === 'succeeded' && found[0].payment_id === pay.id));
     });
     const existing = await read();
