@@ -49,6 +49,17 @@ jobs:
         run: npx eslint e2e/release-safety-gate.spec.ts
       - name: Verify Edge Function references
         run: npm run verify:edge-functions
+      - name: Payment link expression index plan and result equivalence
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: referral-test-only
+          PGDATABASE: payment_links_index_test
+          INDEX_TEST_PG_SERVICE: '1'
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE payment_links_index_test'
+          python3 tests/sql/payment-links-order-lookup-index.py
       - name: Unit and integration contracts
         run: npx vitest run
       - name: Funnel timed-step and CRM cohort SQL contracts
