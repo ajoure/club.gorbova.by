@@ -994,7 +994,7 @@ ${amountLine}
   const amount = parseFloat(customAmount) || 0;
   const installmentCreationError = adminInstallmentLinkError({
     productId: selectedProductId, tariffId: selectedTariffId, installment: isInstallmentOffer,
-    totalMinor: Math.round(amount * 100), offerTotalMinor: Math.round(Number(effectiveOffer?.amount) * 100),
+    totalMinor: Math.round(amount * 100), offerTotalMinor: Math.round(Number(composableQuote?.subtotal ?? effectiveOffer?.amount) * 100),
     cycles: Number(selectedInstallmentMonths),
   });
   const composableSubtotal = Number(composableQuote?.subtotal ?? 0);
@@ -1505,6 +1505,7 @@ ${amountLine}
     stripeCurrencyUnsupported;
 
   const isCreateDisabled =
+    Boolean(installmentCreationError) ||
     createLinkMutation.isPending ||
     createPublicLinkMutation.isPending ||
     !selectedProductId ||

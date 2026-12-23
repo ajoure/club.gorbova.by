@@ -151,6 +151,36 @@ describe("AdminPaymentLinkDialog product selection", () => {
     invoke.mockClear();
   });
 
+  it.each([false, true])("shows creation guard before public-link calls (ZG27=%s)", async (zg27) => {
+    const offer = fixture.offersByTariff["tariff-club"][0];
+    const previous = { ...offer };
+    const tariff = fixture.tariffsByProduct["product-club"][0];
+    const previousTariff = { ...tariff };
+    try {
+      Object.assign(offer, { payment_method: "internal_installment", installment_count: 2, amount: 890 });
+      if (zg27) {
+        tariff.id = "08059eb1-748a-4ad6-8283-e6f1efa2f40f";
+        fixture.offersByTariff[String(tariff.id)] = [offer];
+        offer.tariff_id = tariff.id;
+      }
+      renderDialog();
+      selectProductByName("Gorbova Club");
+      selectNativeByValue("Тариф", String(tariff.id));
+      await waitFor(() => expect(screen.getByLabelText("Сумма (BYN)")).toBeInTheDocument());
+      fireEvent.change(screen.getByLabelText("Сумма (BYN)"), { target: { value: "593.33" } });
+      fireEvent.click(screen.getByText("Выберите количество…"));
+      fireEvent.click(screen.getByRole("option", { name: "2 платежа", exact: true }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(zg27 ? "Остаток ZG27" : "594.00 BYN"));
+      fireEvent.click(screen.getByRole("button", { name: "Создать ссылку", exact: true }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(invoke.mock.calls.some(([name]) => name === "admin-create-public-link")).toBe(false);
+    } finally {
+      delete fixture.offersByTariff["08059eb1-748a-4ad6-8283-e6f1efa2f40f"];
+      Object.keys(offer).forEach(key => delete offer[key]); Object.assign(offer, previous);
+      Object.assign(tariff, previousTariff);
+    }
+  });
+
   it("pauses quote reads while closed and preserves the normal new-link flow when reopened", async () => {
     const view = renderDialog();
     selectProductByName("Gorbova Club");
