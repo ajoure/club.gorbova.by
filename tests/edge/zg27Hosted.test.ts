@@ -212,6 +212,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
       expect(request.headers.RequestID).toBe(scoped?'owned-payment':undefined);return new Response('{}');
     });
     const h=loadText(`Deno.serve(async()=>{let providerRequestStarted=false;${source.slice(start,end)};return new Response('ok')})`,{}, {
+      gate:{applicable:scoped,claim_id:'synthetic-claim'},authorizeZg27Dispatch:vi.fn(async()=>{}),
       ZG27_PRODUCT_ID,subscription:{product_id:scoped?ZG27_PRODUCT_ID:'legacy'},installment:{id:'row',amount:296.66,payment_number:3,total_payments:3},
       payment:{id:'owned-payment'},currency:'BYN',productName:'Synthetic',testMode:true,effectiveToken:'synthetic-token',bepaidAuth:'synthetic',shopId:'synthetic',
       supabase:{from:()=>({insert:async()=>({error:null})})},fetch:sent,

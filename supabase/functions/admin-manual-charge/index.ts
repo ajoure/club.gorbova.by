@@ -139,7 +139,7 @@ Deno.serve(async (req) => {
             token: paymentToken,
           },
           additional_data: {
-            contract: ['recurring', 'unscheduled'],
+            contract: meta?.zg27_claim ? ['recurring'] : ['recurring', 'unscheduled'],
             // Indicate this is a merchant-initiated transaction (for cards tokenized with recurring)
             card_on_file: {
               initiator: 'merchant',

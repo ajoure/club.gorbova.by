@@ -73,7 +73,9 @@ BEGIN
  SELECT count(*),coalesce(sum(amount_minor),0) INTO n,a FROM public.zg27_charge_claims
  WHERE created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
  IF n>=g.max_day_count OR a+minor>g.max_day_minor THEN RETURN jsonb_build_object('allowed',false,'reason','day_limit'); END IF;
- IF p_dry_run THEN RETURN jsonb_build_object('allowed',true,'candidate',true,'amount_minor',minor); END IF;
+ IF p_dry_run THEN RETURN jsonb_build_object('allowed',true,'candidate',true,'amount_minor',minor,
+ 'available_count',least(g.max_run_count-(SELECT count(*) FROM public.zg27_charge_claims WHERE run_id=p_run),g.max_day_count-n),
+ 'available_minor',least(g.max_run_minor-(SELECT coalesce(sum(amount_minor),0) FROM public.zg27_charge_claims WHERE run_id=p_run),g.max_day_minor-a)); END IF;
  INSERT INTO public.zg27_charge_runs(id,source) VALUES(p_run,p_source) ON CONFLICT DO NOTHING;
  INSERT INTO public.zg27_charge_claims(run_id,release_version,source,installment_id,order_id,amount_minor)
  VALUES(p_run,g.version,p_source,p_id,o.id,minor) RETURNING id INTO c;
@@ -126,3 +128,6 @@ END $$;
 REVOKE ALL ON FUNCTION public.zg27_repayment_link_hold_v1() FROM PUBLIC,anon,authenticated;
 CREATE TRIGGER zg27_repayment_link_hold BEFORE INSERT OR UPDATE ON public.payment_links
 FOR EACH ROW EXECUTE FUNCTION public.zg27_repayment_link_hold_v1();
+CREATE POLICY zg27_release_service ON public.zg27_charge_release FOR ALL TO service_role USING(true) WITH CHECK(true);
+CREATE POLICY zg27_claims_service ON public.zg27_charge_claims FOR ALL TO service_role USING(true) WITH CHECK(true);
+CREATE POLICY zg27_runs_service ON public.zg27_charge_runs FOR ALL TO service_role USING(true) WITH CHECK(true);

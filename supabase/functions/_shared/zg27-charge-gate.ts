@@ -12,14 +12,20 @@ export async function zg27ChargeGate(db:any,row:any,run:string,source:'cron'|'ma
 
 /** Admin-only caller performs auth before invoking this read-only report. */
 export async function previewZg27Charges(db:any) {
- const run=crypto.randomUUID(), rows:any[]=[];
+ const run=crypto.randomUUID(), rows:any[]=[], selected=new Set<string>(); let count=0,minor=0;
  for(let offset=0;;offset+=200){
   const page=await db.from('installment_payments').select('*').eq('status','pending').lte('due_date',new Date().toISOString()).order('due_date').order('id').range(offset,offset+199);
   if(page.error||!page.data)throw Error('preview_unavailable');
-  for(const row of page.data){const decision=await zg27ChargeGate(db,row,run,'cron',true);if(decision.applicable)rows.push({installment_id:row.id,order_id:row.order_id,amount_minor:Math.round(Number(row.amount)*100),due_date:row.due_date,...decision});}
+  for(const row of page.data){const decision=await zg27ChargeGate(db,row,run,'cron',true);if(decision.applicable){
+    if(decision.allowed){
+      if(selected.has(row.order_id)){decision.allowed=false;decision.reason='one_per_order';}
+      else if(count>=decision.available_count||minor+decision.amount_minor>decision.available_minor){decision.allowed=false;decision.reason='simulated_limit';}
+      else {selected.add(row.order_id);count++;minor+=decision.amount_minor;}
+    }
+    rows.push({installment_id:row.id,order_id:row.order_id,amount_minor:Math.round(Number(row.amount)*100),due_date:row.due_date,...decision});}}
   if(page.data.length<200)break;
  }
- return {dry_run:true,dispatch:false,rows};
+ return {dry_run:true,dispatch:false,proposed_count:count,proposed_minor:minor,rows};
 }
 
 export async function authorizeZg27Dispatch(db:any,claim:string,payment:string) {

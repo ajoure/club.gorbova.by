@@ -25,6 +25,7 @@ try:
  INSERT INTO orders_v2 VALUES('{o}','{u}','{{"zg27_installment":{{}}}}',false,'partial');
  INSERT INTO installment_payments VALUES('{i}','{o}','{u}',296.67,'BYN','pending',now()-interval '2 days',2,0,NULL),('{j}','{o}','{u}',296.66,'BYN','pending',now()-interval '1 day',3,0,NULL);
  """)
+ sql('ALTER TABLE installment_payments ADD COLUMN payment_id uuid;ALTER TABLE payments_v2 ADD COLUMN id uuid,ADD COLUMN user_id uuid,ADD COLUMN currency text,ADD COLUMN amount numeric;')
  sql((ROOT/'supabase/migrations/20261223120000_zg27_charge_guard.sql').read_text())
  assert 'gate_closed' in sql(claim()).stdout
  assert sql('SELECT count(*) FROM zg27_charge_claims;').stdout.strip()=='0'
@@ -41,12 +42,28 @@ try:
  assert sql('SELECT count(*) FROM zg27_charge_claims;').stdout.strip()=='1'
  assert sql(f"INSERT INTO payment_links VALUES('active',NULL,'{{\"debt_transfer\":{{\"source_order_id\":\"{o}\"}}}}');",False).returncode
 
- sql("UPDATE installment_payments SET status='pending';UPDATE zg27_charge_claims SET state='unknown';")
+ sql(f"INSERT INTO payments_v2(id,order_id,user_id,currency,amount,status,is_deleted,refunded_amount) VALUES('{ids[8]}','{o}','{u}','BYN',296.67,'processing',false,0);UPDATE installment_payments SET payment_id='{ids[8]}' WHERE id='{i}';")
+ claim_id=sql("SELECT id FROM zg27_charge_claims LIMIT 1;").stdout.strip()
+ auth=f"SET request.jwt.claim.role='service_role';SET ROLE service_role;SELECT authorize_zg27_dispatch_v1('{claim_id}','{ids[8]}');"
+ result=sql(auth).stdout
+ assert result.strip().endswith('t'),result+sql('SELECT row_to_json(i) FROM installment_payments i;SELECT row_to_json(p) FROM payments_v2 p;SELECT row_to_json(c) FROM zg27_charge_claims c;').stdout
+ assert sql(auth).stdout.strip().endswith('f')
+ sql("TRUNCATE payments_v2;UPDATE installment_payments SET status='pending';UPDATE zg27_charge_claims SET state='unknown';")
  assert 'order_hold' in sql(claim(run=ids[5])).stdout
  sql("UPDATE zg27_charge_claims SET state='failed';UPDATE installment_payments SET status='succeeded' WHERE payment_number=2;")
  assert 'day_limit' in sql(claim(row=j,run=ids[5])).stdout
  sql('UPDATE zg27_charge_release SET max_day_count=5,max_day_minor=29667;')
  assert 'day_limit' in sql(claim(row=j,run=ids[5])).stdout
+ sql(f"INSERT INTO orders_v2 SELECT '{ids[7]}'::uuid,user_id,meta,is_deleted,status FROM orders_v2 WHERE id='{o}';UPDATE installment_payments SET order_id='{ids[7]}' WHERE id='{j}';")
+ sql('UPDATE zg27_charge_release SET max_day_minor=1000000,max_day_count=50;')
+ result=sql(claim(row=j)).stdout
+ assert 'run_limit' in result,result
+ sql('UPDATE zg27_charge_release SET max_run_count=5;')
+ result=sql(claim(row=j)).stdout
+ assert 'run_limit' in result,result
+ sql(f"INSERT INTO payment_links VALUES('active',NULL,'{{\"debt_transfer\":{{\"source_order_id\":\"{o}\"}}}}');")
+ sql(f"UPDATE payment_links SET meta=jsonb_build_object('debt_transfer',jsonb_build_object('source_order_id','{ids[7]}'));")
+ assert 'active_repayment_link' in sql(claim(row=j,run=ids[6])).stdout
  print('PASS closed default, ACL, dry-run no writes, oldest debt, concurrent manual/cron, unknown hold, failed reserve, daily count/amount')
 finally:
  run([BIN/'pg_ctl','-D',W/'db','-m','fast','-w','stop']);shutil.rmtree(W)
