@@ -56,10 +56,10 @@ try:
  assert 'day_limit' in sql(claim(row=j,run=ids[5])).stdout
  sql(f"INSERT INTO orders_v2 SELECT '{ids[7]}'::uuid,user_id,meta,is_deleted,status FROM orders_v2 WHERE id='{o}';UPDATE installment_payments SET order_id='{ids[7]}' WHERE id='{j}';")
  sql('UPDATE zg27_charge_release SET max_day_minor=1000000,max_day_count=50;')
- result=sql(claim(row=j)).stdout
+ result=sql(claim(source=sql('SELECT source FROM zg27_charge_runs LIMIT 1;').stdout.strip(),row=j)).stdout
  assert 'run_limit' in result,result
  sql('UPDATE zg27_charge_release SET max_run_count=5;')
- result=sql(claim(row=j)).stdout
+ result=sql(claim(source=sql('SELECT source FROM zg27_charge_runs LIMIT 1;').stdout.strip(),row=j)).stdout
  assert 'run_limit' in result,result
  sql(f"INSERT INTO payment_links VALUES('active',NULL,'{{\"debt_transfer\":{{\"source_order_id\":\"{o}\"}}}}');")
  sql(f"UPDATE payment_links SET meta=jsonb_build_object('debt_transfer',jsonb_build_object('source_order_id','{ids[7]}'));")
