@@ -1,3 +1,4 @@
+import { isRetryExhausted, resolveEffectiveRetryPolicy } from './renewal-retry-policy.ts';
 import { ZG27_PRODUCT_ID } from './zg27-policy.ts';
 import { resolveZg27DebtToken } from './zg27-debt-proof.ts';
 export async function zg27ChargeGate(db:any,row:any,run:string,source:'cron'|'manual',dry=false,authorized=false) {
@@ -15,9 +16,12 @@ export async function zg27ChargeGate(db:any,row:any,run:string,source:'cron'|'ma
 export async function previewZg27Charges(db:any) {
  const run=crypto.randomUUID(), rows:any[]=[], selected=new Set<string>(); let count=0,minor=0;
  for(let offset=0;;offset+=200){
-  const page=await db.from('installment_payments').select('*').eq('status','pending').lte('due_date',new Date().toISOString()).order('due_date').order('id').range(offset,offset+199);
+  const page=await db.from('installment_payments').select('*,subscriptions_v2(meta)').eq('status','pending').lte('due_date',new Date().toISOString()).order('due_date').order('id').range(offset,offset+199);
   if(page.error||!page.data)throw Error('preview_unavailable');
   for(const row of page.data){const decision=await zg27ChargeGate(db,row,run,'cron',true);if(decision.applicable){
+    const attempts=row.charge_attempts||0, wait=[0,1,4,24,72][Math.min(attempts,4)]*3600000;
+    if(offset+page.data.indexOf(row)>=50){decision.allowed=false;decision.reason='outside_cron_window';}
+    else if(isRetryExhausted(attempts,resolveEffectiveRetryPolicy(row.subscriptions_v2?.meta))||(attempts>0&&row.last_attempt_at&&Date.parse(row.last_attempt_at)+wait>Date.now())){decision.allowed=false;decision.reason='retry_policy';}
     if(decision.allowed){
       if(selected.has(row.order_id)){decision.allowed=false;decision.reason='one_per_order';}
       else if(count>=decision.available_count||minor+decision.amount_minor>decision.available_minor){decision.allowed=false;decision.reason='simulated_limit';}

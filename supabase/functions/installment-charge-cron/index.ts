@@ -228,7 +228,7 @@ Deno.serve(async (req) => {
       .eq('status', 'pending')
       .not('status', 'in', '("cancelled","forgiven")')
       .lte('due_date', now.toISOString())
-      .order('due_date', { ascending: true })
+      .order('due_date', { ascending: true }).order('id', { ascending: true })
       .limit(50); // Process in batches
     
     // Filter by exponential backoff: wait 1h, 4h, 24h, 72h before retries

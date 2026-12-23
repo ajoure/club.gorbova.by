@@ -62,6 +62,8 @@ BEGIN
  IF EXISTS(SELECT 1 FROM public.payments_v2 p WHERE p.order_id=o.id AND NOT coalesce(p.is_deleted,false)
    AND (p.status::text IN ('pending','processing','refunded','partially_refunded') OR coalesce(p.refunded_amount,0)>0)) THEN
    RETURN jsonb_build_object('allowed',false,'reason','money_hold'); END IF;
+ IF minor>(SELECT round((o.final_price-coalesce(sum(p.amount),0))*100) FROM public.payments_v2 p WHERE p.order_id=o.id AND p.status::text='succeeded' AND NOT coalesce(p.is_deleted,false)) THEN
+ RETURN jsonb_build_object('allowed',false,'reason','balance_changed'); END IF;
  IF g.id IS NULL OR NOT g.enabled OR g.expires_at<=now() THEN
    RETURN jsonb_build_object('allowed',false,'reason','gate_closed','candidate',true,'amount_minor',minor); END IF;
  IF NOT (p_id=ANY(g.allowed_ids)) THEN RETURN jsonb_build_object('allowed',false,'reason','not_allowlisted'); END IF;
@@ -104,6 +106,8 @@ BEGIN
  WHERE i.id=c.installment_id AND i.payment_id=p.id AND i.status::text='processing' AND p.status::text='processing'
  AND p.order_id=c.order_id AND p.user_id=i.user_id AND p.currency='BYN' AND round(p.amount*100)=c.amount_minor
  AND round(i.amount*100)=c.amount_minor AND NOT coalesce(p.is_deleted,false) AND coalesce(p.refunded_amount,0)=0) THEN RETURN false; END IF;
+ IF c.amount_minor>(SELECT round((o.final_price-coalesce((SELECT sum(p.amount) FROM public.payments_v2 p WHERE p.order_id=o.id AND p.status::text='succeeded' AND NOT coalesce(p.is_deleted,false)),0))*100) FROM public.orders_v2 o WHERE o.id=c.order_id) THEN RETURN false; END IF;
+ IF EXISTS(SELECT 1 FROM public.payments_v2 p WHERE p.order_id=c.order_id AND p.id<>p_payment AND NOT coalesce(p.is_deleted,false) AND (p.status::text IN ('pending','processing','refunded','partially_refunded') OR coalesce(p.refunded_amount,0)>0)) THEN RETURN false; END IF;
  UPDATE public.zg27_charge_claims SET state='dispatched' WHERE id=p_claim;
  INSERT INTO public.audit_logs(actor_type,action,meta) VALUES('system','zg27.dispatch_authorized',jsonb_build_object('claim_id',p_claim,'payment_id',p_payment));
  RETURN true;

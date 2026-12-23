@@ -25,7 +25,7 @@ try:
  INSERT INTO orders_v2 VALUES('{o}','{u}','{{"zg27_installment":{{}}}}',false,'partial');
  INSERT INTO installment_payments VALUES('{i}','{o}','{u}',296.67,'BYN','pending',now()-interval '2 days',2,0,NULL),('{j}','{o}','{u}',296.66,'BYN','pending',now()-interval '1 day',3,0,NULL);
  """)
- sql("ALTER TABLE orders_v2 ADD COLUMN product_id uuid DEFAULT 'e71c0dbb-baf2-4b6c-a950-bf0f728708af';")
+ sql("ALTER TABLE orders_v2 ADD COLUMN final_price numeric DEFAULT 890;ALTER TABLE orders_v2 ADD COLUMN product_id uuid DEFAULT 'e71c0dbb-baf2-4b6c-a950-bf0f728708af';")
  sql('ALTER TABLE installment_payments ADD COLUMN payment_id uuid;ALTER TABLE payments_v2 ADD COLUMN id uuid,ADD COLUMN user_id uuid,ADD COLUMN currency text,ADD COLUMN amount numeric;')
  sql((ROOT/'supabase/migrations/20261223120000_zg27_charge_guard.sql').read_text())
  assert 'gate_closed' in sql(claim()).stdout
@@ -34,6 +34,11 @@ try:
   assert sql(f'SET ROLE {role};UPDATE zg27_charge_release SET enabled=true;',False).returncode
   assert sql(f"SET ROLE {role};SELECT claim_zg27_charge_v1('{i}','{runid}','cron',false);",False).returncode
  sql(f"INSERT INTO zg27_charge_release(id,enabled,expires_at,allowed_ids,max_run_count,max_run_minor,max_day_count,max_day_minor) VALUES(true,true,now()+interval '1 hour',ARRAY['{i}'::uuid,'{j}'::uuid],1,29667,1,29667);")
+ sql("UPDATE zg27_charge_release SET expires_at=now()-interval '1 second';")
+ assert 'gate_closed' in sql(claim()).stdout
+ sql("UPDATE zg27_charge_release SET expires_at=now()+interval '1 hour',allowed_ids='{}';")
+ assert 'not_allowlisted' in sql(claim()).stdout
+ sql(f"UPDATE zg27_charge_release SET allowed_ids=ARRAY['{i}'::uuid,'{j}'::uuid];")
  before=sql('SELECT row_to_json(i) FROM installment_payments i ORDER BY id;').stdout
  assert '"allowed": true' in sql(claim(dry='true')).stdout
  assert before==sql('SELECT row_to_json(i) FROM installment_payments i ORDER BY id;').stdout
@@ -49,6 +54,8 @@ try:
  result=sql(auth).stdout
  assert result.strip().endswith('t'),result+sql('SELECT row_to_json(i) FROM installment_payments i;SELECT row_to_json(p) FROM payments_v2 p;SELECT row_to_json(c) FROM zg27_charge_claims c;').stdout
  assert sql(auth).stdout.strip().endswith('f')
+ sql(f"UPDATE payments_v2 SET status='succeeded';UPDATE installment_payments SET status='succeeded' WHERE id='{i}';")
+ assert sql('SELECT state FROM zg27_charge_claims;').stdout.strip()=='settled'
  sql("TRUNCATE payments_v2;UPDATE installment_payments SET status='pending';UPDATE zg27_charge_claims SET state='unknown';")
  assert 'order_hold' in sql(claim(run=ids[5])).stdout
  sql("UPDATE zg27_charge_claims SET state='failed';UPDATE installment_payments SET status='succeeded' WHERE payment_number=2;")
