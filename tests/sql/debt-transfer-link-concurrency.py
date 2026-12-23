@@ -2,7 +2,9 @@
 from pathlib import Path
 import concurrent.futures, json, os, shutil, socket, subprocess, tempfile
 ROOT=Path(__file__).resolve().parents[2]
-BIN=Path(os.environ.get('PG_BIN') or subprocess.check_output(['pg_config','--bindir'],text=True).strip())
+candidates=[Path(os.environ['PG_BIN'])] if os.environ.get('PG_BIN') else [Path(subprocess.check_output(['pg_config','--bindir'],text=True).strip()),Path('/opt/homebrew/opt/postgresql@17/bin'),*sorted(Path('/usr/lib/postgresql').glob('*/bin'),reverse=True)]
+BIN=next((p for p in candidates if (p/'postgres').exists() and (p/'initdb').exists()),None)
+if BIN is None: raise RuntimeError('Set PG_BIN to an installed PostgreSQL server bin directory')
 WORK=Path(tempfile.mkdtemp(prefix='debt-transfer-pg-'))
 sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];sock.close()
 def run(args,**kw):return subprocess.run([str(x) for x in args],capture_output=True,text=True,**kw)
