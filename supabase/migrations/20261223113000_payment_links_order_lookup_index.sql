@@ -8,7 +8,5 @@ SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '60s';
 CREATE INDEX idx_orders_v2_payment_link_id_lookup
   ON public.orders_v2 USING btree ((meta ->> 'payment_link_id'));
-RESET LOCAL statement_timeout;
-RESET LOCAL lock_timeout;
 -- Rollback, only with separate authorization:
 -- DROP INDEX public.idx_orders_v2_payment_link_id_lookup;
