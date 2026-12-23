@@ -19,3 +19,15 @@ export function latestObservedIncomingBoundary(messages: unknown): string | null
   }
   return boundary;
 }
+
+/** Match the server support boundary: Business IDs override any bot label. */
+export function latestObservedSupportIncoming(messages: unknown, botId: string): { id: string; created_at: string } | null {
+  if (!Array.isArray(messages)) return null;
+  const incoming = messages.filter(message => message?.direction === "incoming" &&
+    message.bot_id === botId && message.transport === "bot" &&
+    message.business_account_id == null && message.business_connection_id == null &&
+    typeof message.id === "string");
+  const boundary = latestObservedIncomingBoundary(incoming);
+  return incoming.filter(message => message.created_at === boundary)
+    .sort((a, b) => b.id.localeCompare(a.id))[0] ?? null;
+}

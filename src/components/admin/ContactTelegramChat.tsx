@@ -1,5 +1,5 @@
 import { collectTelegramMediaUrls } from "@/lib/telegramMediaBatch";
-import { telegramMessageCacheKey, latestObservedIncomingBoundary } from "@/lib/telegramChatCache";
+import { telegramMessageCacheKey, latestObservedSupportIncoming } from "@/lib/telegramChatCache";
 import { SalesRuntimeControls } from './chat/SalesRuntimeControls';
 import { operationalSupabase } from "@/integrations/supabase/operational-client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -1480,9 +1480,7 @@ function TelegramChannelChat({
         }
       }
       if (supportBotId) {
-        const boundary = latestObservedIncomingBoundary(snapshot);
-        pendingSupportIncomingRef.current = snapshot.filter(m => m.direction === 'incoming' && m.created_at === boundary)
-          .sort((a,b) => b.id.localeCompare(a.id))[0]?.id ?? null;
+        pendingSupportIncomingRef.current = latestObservedSupportIncoming(snapshot, supportBotId)?.id ?? null;
       }
       pendingBoundaryRef.current = capturedBoundary;
       pendingReplyScopeRef.current = replyScope;
