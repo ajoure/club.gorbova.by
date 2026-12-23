@@ -25514,6 +25514,114 @@ export type Database = {
           },
         ]
       }
+      zg27_charge_claims: {
+        Row: {
+          amount_minor: number
+          created_at: string
+          id: string
+          installment_id: string
+          order_id: string
+          release_version: string
+          run_id: string
+          source: string
+          state: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount_minor: number
+          created_at?: string
+          id?: string
+          installment_id: string
+          order_id: string
+          release_version: string
+          run_id: string
+          source: string
+          state?: string
+        }
+        Update: {
+          amount_minor?: number
+          created_at?: string
+          id?: string
+          installment_id?: string
+          order_id?: string
+          release_version?: string
+          run_id?: string
+          source?: string
+          state?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "zg27_charge_claims_installment_id_fkey"
+            columns: ["installment_id"]
+            isOneToOne: false
+            referencedRelation: "installment_payments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "zg27_charge_claims_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders_v2"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      zg27_charge_release: {
+        Row: {
+          allowed_ids: string[]
+          enabled: boolean
+          expires_at: string
+          id: boolean
+          max_day_count: number
+          max_day_minor: number
+          max_run_count: number
+          max_run_minor: number
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          allowed_ids?: string[]
+          enabled?: boolean
+          expires_at: string
+          id?: boolean
+          max_day_count: number
+          max_day_minor: number
+          max_run_count: number
+          max_run_minor: number
+          version?: string
+        }
+        Update: {
+          allowed_ids?: string[]
+          enabled?: boolean
+          expires_at?: string
+          id?: boolean
+          max_day_count?: number
+          max_day_minor?: number
+          max_run_count?: number
+          max_run_minor?: number
+          version?: string
+        }
+        Relationships: []
+      }
+      zg27_charge_runs: {
+        Row: {
+          created_at: string
+          id: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id: string
+          source: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          source?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       crm_deal_task_summary_v: {
@@ -26612,6 +26720,10 @@ export type Database = {
         }
         Returns: string
       }
+      authorize_zg27_dispatch_v1: {
+        Args: { p_claim: string; p_payment: string }
+        Returns: boolean
+      }
       autoweb_history_comments_list: {
         Args: { _session_id: string; _source_event_id: string }
         Returns: {
@@ -26935,6 +27047,15 @@ export type Database = {
           outbox_status: string
           reason: string
         }[]
+      }
+      claim_zg27_charge_v1: {
+        Args: {
+          p_dry_run?: boolean
+          p_id: string
+          p_run: string
+          p_source: string
+        }
+        Returns: Json
       }
       cleanup_demo_counts: {
         Args: Record<PropertyKey, never>
