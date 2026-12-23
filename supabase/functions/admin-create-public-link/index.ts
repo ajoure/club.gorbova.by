@@ -1,3 +1,4 @@
+import { adminInstallmentLinkError } from './installment-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
 /**
  * admin-create-public-link
@@ -298,6 +299,43 @@ Deno.serve(async (req) => {
     //   (валюта по resolver, account_code, capability snapshot, installment guard,
     //   Stripe price provisioning) выполняются в Step 1 / Step 2 ниже.
 
+
+    let canonicalComposableQuote: ResolvedComposableCheckout | null = null;
+    if (rawComposableQuote && typeof rawComposableQuote === 'object') {
+      const selectedAddonOfferIds = Array.isArray(rawComposableQuote.selected_addon_offer_ids)
+        ? rawComposableQuote.selected_addon_offer_ids.map((id) => String(id))
+        : [];
+      try {
+        const baseQuote = await resolveComposableCheckout(supabase, {
+          parentOfferId: resolvedOffer.id,
+          addonOfferIds: selectedAddonOfferIds,
+        });
+        const requestedTotal = amount / 100;
+        canonicalComposableQuote = await resolveComposableCheckout(supabase, {
+          parentOfferId: resolvedOffer.id,
+          addonOfferIds: selectedAddonOfferIds,
+          adjustmentAmount: Math.round((requestedTotal - baseQuote.subtotal) * 100) / 100,
+          adjustmentReason: typeof rawComposableQuote.adjustment_reason === 'string'
+            ? rawComposableQuote.adjustment_reason
+            : null,
+        });
+      } catch (error) {
+        if (error instanceof ComposableCheckoutError) {
+          return errorResponse(error.code, error.status);
+        }
+        return errorResponse('composable_quote_validation_failed', 400);
+      }
+    }
+
+    if(access.salesOperationId && (!canonicalComposableQuote || canonicalComposableQuote.adjustment_amount!==0 || canonicalComposableQuote.total!==amount/100)) return errorResponse('sales_quote_changed',409);
+
+    const installmentCreationError = adminInstallmentLinkError({
+      productId: tariff.product_id, tariffId: tariff_id,
+      installment: installment_offer || offerPaymentMethod === 'internal_installment',
+      totalMinor: amount, offerTotalMinor: Math.round(Number(canonicalComposableQuote?.subtotal ?? resolvedOffer?.amount) * 100),
+      cycles: Number(selected_installment_months),
+    });
+    if (installmentCreationError) return errorResponse(installmentCreationError, 422);
 
     // ── Stage L: installment validation + расчёт сумм ──
     // Контракт:
@@ -717,34 +755,6 @@ Deno.serve(async (req) => {
     const public_url = `${canonicalOrigin}/pay/${url_token}`;
 
     // Для installment ссылка хранит per_payment в amount; полная сумма — в meta.installment.
-    let canonicalComposableQuote: ResolvedComposableCheckout | null = null;
-    if (rawComposableQuote && typeof rawComposableQuote === 'object') {
-      const selectedAddonOfferIds = Array.isArray(rawComposableQuote.selected_addon_offer_ids)
-        ? rawComposableQuote.selected_addon_offer_ids.map((id) => String(id))
-        : [];
-      try {
-        const baseQuote = await resolveComposableCheckout(supabase, {
-          parentOfferId: resolvedOffer.id,
-          addonOfferIds: selectedAddonOfferIds,
-        });
-        const requestedTotal = amount / 100;
-        canonicalComposableQuote = await resolveComposableCheckout(supabase, {
-          parentOfferId: resolvedOffer.id,
-          addonOfferIds: selectedAddonOfferIds,
-          adjustmentAmount: Math.round((requestedTotal - baseQuote.subtotal) * 100) / 100,
-          adjustmentReason: typeof rawComposableQuote.adjustment_reason === 'string'
-            ? rawComposableQuote.adjustment_reason
-            : null,
-        });
-      } catch (error) {
-        if (error instanceof ComposableCheckoutError) {
-          return errorResponse(error.code, error.status);
-        }
-        return errorResponse('composable_quote_validation_failed', 400);
-      }
-    }
-
-    if(access.salesOperationId && (!canonicalComposableQuote || canonicalComposableQuote.adjustment_amount!==0 || canonicalComposableQuote.total!==amount/100)) return errorResponse('sales_quote_changed',409);
     const linkAmountKopecks =
       installmentLinkAmountKopecks !== null ? installmentLinkAmountKopecks : amount;
     const linkMeta: Record<string, unknown> = {

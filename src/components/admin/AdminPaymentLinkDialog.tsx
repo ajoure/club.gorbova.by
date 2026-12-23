@@ -1,3 +1,4 @@
+import { adminInstallmentLinkError } from "../../../supabase/functions/admin-create-public-link/installment-validation";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -991,6 +992,11 @@ ${amountLine}
   const selectedProduct = products?.find((p) => p.id === selectedProductId);
   const selectedTariff = tariffs?.find((t) => t.id === selectedTariffId);
   const amount = parseFloat(customAmount) || 0;
+  const installmentCreationError = adminInstallmentLinkError({
+    productId: selectedProductId, tariffId: selectedTariffId, installment: isInstallmentOffer,
+    totalMinor: Math.round(amount * 100), offerTotalMinor: Math.round(Number(composableQuote?.subtotal ?? effectiveOffer?.amount) * 100),
+    cycles: Number(selectedInstallmentMonths),
+  });
   const composableSubtotal = Number(composableQuote?.subtotal ?? 0);
   const composableCurrency = composableQuote?.currency ?? previewCurrency;
   const composableItems = Array.isArray(composableQuote?.items) ? composableQuote.items : [];
@@ -1136,6 +1142,7 @@ ${amountLine}
       if (amount <= 0) {
         throw new Error("Введите корректную сумму");
       }
+      if (installmentCreationError) throw new Error(installmentCreationError);
       if (composableAdjustment !== 0 && !adjustmentReason.trim()) {
         throw new Error("Укажите причину скидки или наценки");
       }
@@ -1353,6 +1360,10 @@ ${amountLine}
   // ссылка ВСЁ РАВНО создана и видна пользователю (ничего не теряется).
   const handleCreateAndSendTelegram = async () => {
     if (!selectedProductId || !selectedTariffId || !effectiveOffer || amount <= 0) return;
+    if (installmentCreationError) {
+      toast.error(installmentCreationError);
+      return;
+    }
     if (composableAdjustment !== 0 && !adjustmentReason.trim()) {
       toast.error("Укажите причину скидки или наценки");
       return;
@@ -1494,6 +1505,7 @@ ${amountLine}
     stripeCurrencyUnsupported;
 
   const isCreateDisabled =
+    Boolean(installmentCreationError) ||
     createLinkMutation.isPending ||
     createPublicLinkMutation.isPending ||
     !selectedProductId ||
@@ -2144,6 +2156,7 @@ ${amountLine}
                     onChange={(e) => setCustomAmount(e.target.value)}
                     required
                   />
+                  {installmentCreationError && <p role="alert" className="text-sm text-destructive">{installmentCreationError}</p>}
                   {!effectiveOffer && tariffPrices?.price && (
                     <p className="text-xs text-muted-foreground">
                       Цена тарифа: {tariffPrices.price} {previewCurrency}
