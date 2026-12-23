@@ -11,5 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+      - run: deno test tests/edge/zg27ScheduleTime_test.ts
       - run: sudo apt-get update && sudo apt-get install -y postgresql
       - run: PG_BIN="$(pg_config --bindir)" python3 tests/sql/zg27-charge-concurrency.py

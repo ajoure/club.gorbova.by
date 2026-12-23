@@ -134,17 +134,14 @@ Deno.serve(async (req) => {
           return_url: returnUrl,
           notification_url: notificationUrl,
           // Try to bypass 3DS for saved-token charges (same as direct-charge)
-          skip_three_d_secure_verification: true,
+          ...(meta?.zg27_claim ? {} : {skip_three_d_secure_verification:true}),
           credit_card: {
             token: paymentToken,
           },
           additional_data: {
             contract: meta?.zg27_claim ? ['recurring'] : ['recurring', 'unscheduled'],
             // Indicate this is a merchant-initiated transaction (for cards tokenized with recurring)
-            card_on_file: {
-              initiator: 'merchant',
-              type: 'delayed_charge',
-            },
+            ...(meta?.zg27_claim ? {} : {card_on_file:{initiator:'merchant',type:'delayed_charge'}}),
             order_id: meta?.order_id,
             payment_id: meta?.payment_id ?? trackingId,
           },
@@ -782,7 +779,7 @@ Deno.serve(async (req) => {
 
       if (gate.applicable) {
         const tx=chargeResult.response?.transaction;
-        if (!tx) return new Response(JSON.stringify({success:true,status:'processing',payment_id:payment.id}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
+        if (!tx) return new Response(JSON.stringify({success:false,status:'processing',outcome_unknown:true,payment_id:payment.id}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
         const settled=await settleZg27InstallmentReceipt(supabase,payment.id,tx);
         return new Response(JSON.stringify({success:settled.status==='succeeded',status:settled.status,payment_id:payment.id}),{headers:{...corsHeaders,'Content-Type':'application/json'}});
       }
