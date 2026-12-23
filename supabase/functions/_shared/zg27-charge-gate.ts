@@ -3,7 +3,7 @@ import { ZG27_PRODUCT_ID } from './zg27-policy.ts';
 import { resolveZg27DebtToken } from './zg27-debt-proof.ts';
 export async function zg27ChargeGate(db:any,row:any,run:string,source:'cron'|'manual',dry=false,authorized=false) {
   const o=await db.from('orders_v2').select('product_id,meta').eq('id',row.order_id).single();
-  if(o.error||!o.data)throw Error('charge_order_unavailable');
+  if(o.error||!o.data?.product_id)return {applicable:true,allowed:false,reason:'charge_order_unavailable'};
   if(o.data.product_id!==ZG27_PRODUCT_ID&&!o.data.meta?.zg27_installment)return {applicable:false,allowed:true};
   if(source==='cron'&&!dry&&!authorized)return {applicable:true,allowed:false,reason:'cron_auth_required'};
   if(!await resolveZg27DebtToken(db,row.subscription_id,row.id))return {applicable:true,allowed:false,reason:'debt_proof'};
