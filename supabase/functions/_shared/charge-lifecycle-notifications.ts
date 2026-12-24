@@ -393,6 +393,7 @@ export async function sendChargeLifecycleNotification(
       }
     }
   } catch (e) {
+    result.deferred = true;
     console.error("[lifecycle-notify] top-level exception:", e);
   }
 
