@@ -59,6 +59,14 @@ try{
    assert.equal((await recovery(tx,link))[0].result.recovery,'checkout_reset');
    assert.equal((await tx`UPDATE installment_replacement_links SET provider_dispatched_at=now() WHERE link_id=${link} AND state='checkout_pending' AND checkout_attempt_id=${ids.request} RETURNING link_id`).length,0);
    assert.equal((await recovery(tx,link))[0].result.recovery,'already_ready');
+   // Repeated seven-day expiry with NULL attempt gets a new immutable generation.
+   for(let cycle=0;cycle<3;cycle++){
+     await tx`UPDATE payment_links SET expires_at=now()-interval '8 days' WHERE id=${link}`;
+     assert.equal((await recovery(tx,link))[0].result.recovery,'checkout_reset');
+     assert.equal((await tx`SELECT expires_at>now() valid FROM payment_links WHERE id=${link}`)[0].valid,true);
+   }
+   assert.equal((await tx`SELECT count(DISTINCT recovery_version)::int n FROM installment_checkout_recovery_cases WHERE link_id=${link}`)[0].n,4);
+
    await tx`UPDATE installment_replacement_links SET state='unknown',checkout_attempt_id=gen_random_uuid(),provider_dispatched_at=now() WHERE link_id=${link}`;
    await assert.rejects(tx.savepoint(sp=>recovery(sp,link)),/bank_proof_required/);
    await tx`INSERT INTO zg27_charge_claims(run_id,release_version,source,installment_id,order_id,amount_minor,state) VALUES(gen_random_uuid(),gen_random_uuid(),'manual',${graph[0].id},${ids.order},29667,'unknown')`;

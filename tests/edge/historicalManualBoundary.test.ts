@@ -1,4 +1,5 @@
 import { describe,it,expect,vi } from 'vitest';
+vi.mock('../../supabase/functions/_shared/charge-lifecycle-notifications.ts',()=>({sendChargeLifecycleNotification:vi.fn()}));
 import { load } from './zg27-ingress-harness';
 import { loadInstallmentRepaymentContext,quoteInstallmentRepayment } from '../../supabase/functions/_shared/installment-repayment-context';
 import { mapOrderToPlan } from '../../src/hooks/useContactInstallmentsData';
@@ -15,7 +16,7 @@ function fixture(){
   const saved={id:'saved',order_id:id,profile_id:'profile',user_id:'buyer',first_payment_id:'receipt',total_byn:2650,per_payment_byn:1325,interval_days:30};
   const sub={id:'sub',order_id:id,user_id:'buyer',product_id:'course',tariff_id:'tier',status:'active',meta:{},updated_at:'2026-07-15'};
   const providers:any[]=[];const effect=vi.fn(()=>{throw Error('unexpected side effect');});
-  const db={from(table:string){let child=false;const data=()=>table==='orders_v2'?(child?[]:order):table==='subscriptions_v2'?[sub]:table==='historical_manual_installments'?saved:providers;
+  const db={from(table:string){let child=false;const data=()=>table==='installment_rounding_adjustments'?null:table==='orders_v2'?(child?[]:order):table==='subscriptions_v2'?[sub]:table==='historical_manual_installments'?saved:providers;
     return {select(){return this;},eq(){return this;},in(){child=true;return this;},limit(){return Promise.resolve({data:data(),error:null});},
       maybeSingle(){return Promise.resolve({data:data(),error:null});},then(resolve:any){return Promise.resolve({data:data(),error:null}).then(resolve);},insert:effect,update:effect};}};
   return {db,order,saved,sub,providers,effect};

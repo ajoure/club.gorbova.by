@@ -1,9 +1,12 @@
 import {escapeTelegramMarkdown,escapeHtml} from '../../supabase/functions/_shared/charge-reminder-scheduling';
-import {describe,it,expect,vi} from 'vitest';
+import {describe,it,expect,vi,beforeEach,afterEach} from 'vitest';
+beforeEach(()=>vi.stubGlobal('fetch',vi.fn(()=>{throw Error('unexpected provider HTTP in test');})));
+afterEach(()=>vi.unstubAllGlobals());
 import {load,loadText} from './zg27-ingress-harness';
 import {readFileSync} from 'node:fs';
 const nativeNotice=vi.hoisted(()=>vi.fn(async()=>({skipped:true})));
 vi.mock('../../supabase/functions/_shared/charge-lifecycle-notifications.ts',()=>({sendChargeLifecycleNotification:nativeNotice}));
+vi.mock('../../supabase/functions/_shared/bepaid-credentials.ts',()=>({getBepaidCredsStrict:vi.fn(async()=>({})),isBepaidCredsError:()=>false,createBepaidAuthHeader:()=> 'synthetic'}));
 import {RepaymentPlanError} from '../../supabase/functions/_shared/installment-repayment-plan';
 import {handleExistingInstallmentRepaymentWebhook} from '../../supabase/functions/_shared/existing-installment-webhook';
 
@@ -78,7 +81,7 @@ describe('owned installment replacement checkout/webhook',()=>{
   const input={supabase:f.db,body:{},rawTrackingId:`repayment:${linkId}:order:${orderId}:attempt:${orderId}`,subscription:{id:'new-provider'},
    transaction:{uid:'synthetic-paid',status:'successful',type:'payment',amount:43000,currency:'BYN',paid_at:'2026-12-24T10:00:00Z'},upsertPayment:generic,corsHeaders:{}};
   expect((await handleExistingInstallmentRepaymentWebhook(input)).status).toBe(200);
-  expect(rpc).toHaveBeenCalledExactlyOnceWith('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:'synthetic-paid',p_amount:43000,p_currency:'BYN',p_paid_at:'2026-12-24T10:00:00Z',p_provider_subscription:'new-provider',p_next_charge_at:null,p_attempt:orderId});
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:'synthetic-paid',p_amount:43000,p_currency:'BYN',p_paid_at:'2026-12-24T10:00:00.000Z',p_provider_subscription:'new-provider',p_next_charge_at:null,p_attempt:orderId});
   for(const patch of [{status:'authorized'},{type:'refund'},{type:'void'}])await handleExistingInstallmentRepaymentWebhook({...input,transaction:{...input.transaction,...patch}});
   expect(rpc).toHaveBeenCalledOnce();expect(generic).not.toHaveBeenCalled();
  });
@@ -97,4 +100,18 @@ it('fractional finite reminders preserve cents and unknown amounts do not become
  const args={event:'installment_charge_failed',productName:'Synthetic',amount:296.66,currency:'BYN'};
  expect(h.renderTelegram(args)).toContain('296.66');expect(h.renderEmail(args).html).toContain('296.66');
  expect(h.renderTelegram({...args,amount:0})).not.toContain('Сумма:');expect(h.renderTelegram(args)).not.toContain('/settings/payment-methods');
+});
+
+it('native slim SBS receipt is enriched by UID and accounting refusal stays audited in error queue',async()=>{
+ const f=fixture();Object.assign(f.owned,{checkout_attempt_id:orderId,provider_dispatched_at:'2026-12-24T09:00:00Z'});
+ const rpc=vi.fn(async()=>({data:null,error:{code:'P0001',message:'replacement_money_hold'}}));f.db.rpc=rpc;
+ const tracking=`repayment:${linkId}:order:${orderId}:attempt:${orderId}`;
+ const fetch=vi.fn(async()=>new Response(JSON.stringify({transaction:{uid:'synthetic-slim',status:'successful',type:'payment',amount:43000,currency:'BYN',paid_at:'2026-12-24T10:00:00Z',tracking_id:tracking}}),{status:200}));
+ vi.stubGlobal('fetch',fetch);
+ try{
+ const result=await handleExistingInstallmentRepaymentWebhook({supabase:f.db,body:{state:'active'},rawTrackingId:tracking,subscription:{id:'sbs_synthetic'},transaction:{uid:'synthetic-slim',status:'successful',created_at:'2026-12-24T10:00:00Z'},upsertPayment:vi.fn(),corsHeaders:{}});
+ expect(fetch).toHaveBeenCalledOnce();expect(rpc).toHaveBeenCalledOnce();expect(rpc.mock.calls[0][1]).toMatchObject({p_uid:'synthetic-slim',p_amount:43000,p_paid_at:'2026-12-24T10:00:00.000Z'});
+ expect(result.status).toBe(202);expect(f.effects).toContainEqual(['payment_reconcile_queue',{status:'error',last_error:'replacement_money_hold'}]);
+ expect(f.effects.some(([table,value])=>table==='audit_logs'&&value.action==='installment.replacement_receipt_requires_review'&&value.meta.reason==='replacement_money_hold')).toBe(true);
+ }finally{vi.unstubAllGlobals();}
 });
