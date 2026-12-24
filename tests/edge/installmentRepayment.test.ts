@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isInstallmentIntent, moneyMinor, repaymentBalance, splitRemainingDebt } from '../../supabase/functions/_shared/installment-repayment-plan';
+import { isInstallmentIntent, moneyMinor, repaymentBalance, splitRemainingDebt, repaymentSchedule } from '../../supabase/functions/_shared/installment-repayment-plan';
 import { quoteInstallmentRepayment } from '../../supabase/functions/_shared/installment-repayment-context';
 
 const payment = { id: 'p1', order_id: 'order', user_id: 'user', currency: 'BYN', provider: 'bepaid',
@@ -55,12 +55,25 @@ describe('server-owned repayment quote', () => {
       replaces_provider_subscription_id: null, changes_access: false,
     });
   });
-  it('offers exact manual three-payment splitting but never an overcharging uniform subscription', () => {
-    expect(quoteInstallmentRepayment(context, { count: 3, payment_type: 'one_time' }).schedule_minor).toEqual([29467,29467,29466]);
+  it('one-time collects the whole debt; unequal subscriptions never round upwards', () => {
+    expect(quoteInstallmentRepayment(context, { count: 3, payment_type: 'one_time' }).schedule_minor).toEqual([88400]);
     expect(() => quoteInstallmentRepayment(context, { count: 3, payment_type: 'subscription' })).toThrow('autopay_requires_equal_remaining_payments');
   });
   it('requires a valid interval and at least two autopay cycles', () => {
     expect(() => quoteInstallmentRepayment(context, { payment_type: 'one_time', interval_days: 0 })).toThrow('invalid_repayment_interval');
     expect(() => quoteInstallmentRepayment(context, { payment_type: 'subscription', count: 1 })).toThrow('autopay_requires_equal_remaining_payments');
   });
+});
+
+describe('explicit one-kopeck concession',()=>{
+ it('splits59333down only with consent andZG27;86000needs no concession',()=>{
+  expect(repaymentSchedule(59333,2,true,true)).toEqual({scheduleMinor:[29666,29666],roundingMinor:1});
+  expect(repaymentSchedule(86000,2,false,true)).toEqual({scheduleMinor:[43000,43000],roundingMinor:0});
+  expect(repaymentSchedule(59333,2,false,true).roundingMinor).toBe(0);
+ });
+ it('rejects >onekopeck, exact division, and foreign product',()=>{
+  expect(()=>repaymentSchedule(59333,3,true,true)).toThrow('rounding_not_allowed');
+  expect(()=>repaymentSchedule(86000,2,true,true)).toThrow('rounding_not_allowed');
+  expect(()=>repaymentSchedule(59333,2,true,false)).toThrow('rounding_not_allowed');
+ });
 });

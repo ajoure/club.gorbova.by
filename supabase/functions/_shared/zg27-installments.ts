@@ -93,15 +93,21 @@ export async function generateZg27InstallmentSchedule(params: any): Promise<
       return result.data || [];
     };
     // deno-lint-ignore no-explicit-any
+    const ownedCancelled = new Set<string>();
     const matches = (existing: any[]) => existing.length === rows.length && rows.every(expected => {
       const found = existing.filter(v => v.payment_number === expected.payment_number);
-      return found.length === 1 && ['pending', 'processing', 'succeeded', 'failed'].includes(found[0].status)
+      return found.length === 1 && (['pending', 'processing', 'succeeded', 'failed'].includes(found[0].status) || (found[0].status==='cancelled' && [...ownedCancelled].some(id=>String(found[0].error_message||'').startsWith('replaced_by_payment_link:'+id+':'))))
         && (['subscription_id', 'order_id', 'user_id', 'total_payments', 'currency'] as const).every(k => found[0][k] === expected[k])
         && Math.abs(Number(found[0].amount) * 100 - Math.round(expected.amount * 100)) < 0.000001
         && sameZg27UtcSecond(found[0].due_date, expected.due_date)
         && (expected.payment_number !== 1 || (found[0].status === 'succeeded' && found[0].payment_id === pay.id));
     });
     const existing = await read();
+    if(existing.some((row:any)=>row.status==='cancelled')){
+      const owned=await db.from('installment_replacement_links').select('link_id').eq('order_id',actual.id);
+      if(owned.error) return fail('zg27_replacement_ownership_unavailable');
+      for(const row of owned.data||[])ownedCancelled.add(row.link_id);
+    }
     if (existing.length) return matches(existing)
       ? { ok: true, created: false, reason: 'already_exists', existing_count: existing.length }
       : fail('zg27_schedule_existing_mismatch');

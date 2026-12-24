@@ -11,6 +11,8 @@ import { installmentFamilyBalance, installmentPaymentFamily, readInstallmentFami
  */
 
 export interface UiPlan {
+  roundingEligible?: boolean;
+  roundingWrittenOffMinor?: number;
   model?: string;
   dueBasis?: string;
   orderId: string;
@@ -36,7 +38,8 @@ export interface UiPlan {
 export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder[]): UiPlan | null {
   if (order?.is_deleted) return null;
   const meta = order?.meta ?? {};
-  const canonical = meta.installment ?? {};
+  const graph=order.installment_payments;
+  const canonical = meta.installment ?? (graph?.length ? {model:'schedule_backed_installment_v1',billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),effective_total_byn:Number(order.final_price)} : {});
   const progress = meta.installment_progress ?? null;
   let manualReview = meta.manual_review === true;
   const factualProgress = progress?.source === "repayment_factual_ledger";
@@ -48,11 +51,14 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   const perPayment = Number(
     factualProgress ? progress?.per_payment_byn : canonical.per_payment_byn ?? progress?.per_payment_byn ?? 0,
   );
+  const zg27=order.product_id==='e71c0dbb-baf2-4b6c-a950-bf0f728708af'&&!!meta.zg27_installment;
+  const roundingWrittenOffMinor=Number(meta.installment_rounding_writeoff_minor||0);
+  if(roundingWrittenOffMinor!==0&&(!zg27||roundingWrittenOffMinor!==1))manualReview=true;
   const effectiveTotal = Number(
     canonical.effective_total_byn ??
       progress?.effective_total_byn ??
       (perPayment && totalCycles ? perPayment * totalCycles : 0),
-  );
+  )-roundingWrittenOffMinor/100;
   let paidTotal = Number.NaN;
   let remainingTotal = Number.NaN;
   const factualPaid = Number(order?.paid_amount ?? 0);
@@ -88,12 +94,12 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   // рассрочка клиента. Такие записи видны только в диагностике автоплатежей.
   if (!hasLedgerPayment && !lineageError && paidCycles <= 0 && factualPaid <= 0) return null;
 
-  let nextChargeAt = canonical.model === 'historical_manual_installment' && remainingTotal > 0
-    ? canonical.second_due_at ?? null : progress?.next_charge_at ?? null;
+  let nextChargeAt = !factualProgress && canonical.model === 'historical_manual_installment' && remainingTotal > 0
+    ? canonical.second_due_at ?? null : progress?.next_charge_at ?? (Array.isArray(graph) ? graph.filter((x:any)=>['pending','failed'].includes(x.status)).sort((a:any,b:any)=>Date.parse(a.due_date)-Date.parse(b.due_date))[0]?.due_date : null) ?? null;
   if (Array.isArray(order.provider_subscriptions)) {
     type ProviderSchedule = { state: string; provider: string; order_id: string | null; user_id: string | null; next_charge_at?: string | null };
     const terminal = new Set(['canceled', 'cancelled', 'failed', 'expired', 'completed', 'terminated']);
-    const supported = new Set(['active', 'trial', 'pending', 'past_due', 'unpaid', 'grace_period']);
+    const supported = new Set(['active', 'trial', 'pending', 'redirecting', 'failed_attempt', 'past_due', 'unpaid', 'grace_period']);
     const providers = (order.provider_subscriptions as ProviderSchedule[]).filter(p => !terminal.has(p.state));
     if (providers.some(p => p.provider !== 'bepaid' || p.order_id !== order.id || p.user_id !== order.user_id)
         || providers.some(p => !supported.has(p.state)) || providers.length > 1) {
@@ -101,7 +107,7 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
       nextChargeAt = null;
     } else {
       const value = providers[0]?.next_charge_at;
-      if (canonical.model !== 'historical_manual_installment') nextChargeAt = typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+      if (canonical.model !== 'historical_manual_installment' && providers.length) nextChargeAt = typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
     }
   }
   // Verified receipts remain visible during review. Disputed agreement terms
@@ -114,6 +120,8 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   else if (paidTotal > 0) uiStatus = "active";
 
   return {
+    roundingEligible: zg27 && roundingWrittenOffMinor===0,
+    roundingWrittenOffMinor,
     model: canonical.model,
     dueBasis: canonical.due_basis,
     orderId: order.id,
@@ -147,8 +155,8 @@ export function useContactInternalInstallments(
       if (userId) orFilters.push(`user_id.eq.${userId}`);
       if (orFilters.length === 0) return [];
 
-      const columns = `id, user_id, profile_id, order_number, currency, created_at, paid_amount, meta, product_id, tariff_id, is_deleted, bepaid_subscription_id,
-        payments_v2 (id, order_id, user_id, currency, provider, provider_payment_id, status, amount, refunded_amount, is_deleted, transaction_type),
+      const columns = `id, user_id, profile_id, order_number, currency, created_at, paid_amount, final_price, meta, product_id, tariff_id, is_deleted, bepaid_subscription_id,
+        installment_payments (id,status,amount,payment_number,due_date), payments_v2 (id, order_id, user_id, currency, provider, provider_payment_id, status, amount, refunded_amount, is_deleted, transaction_type),
         provider_subscriptions!provider_subscriptions_order_id_fkey (id, order_id, user_id, provider, provider_subscription_id, state, next_charge_at),
         products_v2:product_id ( name ), tariffs:tariff_id ( name )`;
       // Dynamic OR construction requires the PostgREST builder's evolving generic type.
@@ -174,7 +182,7 @@ export function useContactInternalInstallments(
         const model = (row?.meta?.installment as Record<string, unknown> | undefined)?.model;
         const progressModel = (row?.meta?.installment_progress as Record<string, unknown> | undefined)?.model;
         return (
-          model === "historical_manual_installment" ||
+          (Array.isArray((row as any).installment_payments) && (row as any).installment_payments.length>1) || model === "historical_manual_installment" ||
           model === "bepaid_finite_subscription" ||
           progressModel === "bepaid_finite_subscription"
         );

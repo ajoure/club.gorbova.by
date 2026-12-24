@@ -1,10 +1,12 @@
+import { proveReplacementReceipt } from './installment-receipt-proof.ts';
+import { handleBepaidFailedAttempt } from './bepaid-failed-attempt.ts';
 /* eslint-disable @typescript-eslint/no-explicit-any -- bePaid webhook shapes vary by event and are runtime-validated below */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { createBepaidAuthHeader, getBepaidCredsStrict, isBepaidCredsError } from './bepaid-credentials.ts';
 
 type UpsertPayment = (db: any, payload: Record<string, any>, prefix: string) => Promise<{ id: string | null; action: string; error?: string }>;
 
-const TRACKING = /^repayment:([0-9a-f-]{36}):order:([0-9a-f-]{36})$/i;
+const TRACKING = /^repayment:([0-9a-f-]{36}):order:([0-9a-f-]{36})(?::attempt:([0-9a-f-]{36}))?$/i;
 const terminalProviderStates = new Set(['canceled', 'cancelled', 'failed', 'expired', 'completed', 'terminated']);
 
 function response(body: Record<string, unknown>, status: number, corsHeaders: Record<string, string>) {
@@ -41,7 +43,43 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
       || repayment.preserves_purchase !== true || repayment.changes_access !== false) {
     return response({ ok: false, status: 'manual_review', reason: 'repayment_link_mismatch' }, 202, corsHeaders);
   }
-  const manual = repayment.agreement_model === 'historical_manual_installment';
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,subscription_v2_id,checkout_attempt_id,provider_dispatched_at').eq('link_id',linkId).maybeSingle();
+  if(ownership.error||(repayment.replacement_v1&&!ownership.data))return response({ok:false,status:'manual_review',reason:'replacement_ownership_unproven'},202,corsHeaders);
+  if(ownership.data){
+    const holdReceipt=async(reason:string,status=202)=>{
+      // A real money event must remain visible for dedicated accounting review.
+      // Do not acknowledge a missing audit/queue write as safely held.
+      const safe=/^[a-z0-9_]+$/.test(reason)?reason:'replacement_receipt_requires_review';
+      const audit=await supabase.from('audit_logs').insert({actor_type:'system',actor_label:'existing-installment-webhook',action:'installment.replacement_receipt_requires_review',target_user_id:link.user_id,
+        meta:{severity:'CRITICAL',order_id:orderId,payment_link_id:linkId,provider_payment_uid:transactionUid||null,reason:safe,changes_access:false}});
+      if(audit.error)return response({ok:false,status:'receipt_hold_write_failed'},503,corsHeaders);
+      if(transactionUid){
+        const queued=await supabase.from('payment_reconcile_queue').update({status:'error',last_error:safe}).eq('bepaid_uid',transactionUid).in('status',['pending','error']);
+        if(queued.error)return response({ok:false,status:'receipt_hold_write_failed'},503,corsHeaders);
+      }
+      return response({ok:false,status:'manual_review',reason:safe},status,corsHeaders);
+    };
+    const bankAttempt=match[3]||null;
+    if(!bankAttempt||bankAttempt!==ownership.data.checkout_attempt_id||!ownership.data.provider_dispatched_at)return await holdReceipt('replacement_attempt_unproven');
+    if(providerState==='failed_attempt'&&transactionStatus==='failed'&&!isRefund){
+      const target=await supabase.from('subscriptions_v2').select('*,products_v2:product_id(name),tariffs:tariff_id(name)').eq('id',ownership.data.subscription_v2_id).maybeSingle();
+      if(target.error||!target.data)return response({ok:false,status:'failure_write_requires_review'},503,corsHeaders);
+      const scoped=new Proxy(supabase,{get(client,key){if(key==='rpc')return (name:string,args:any,options?:any)=>name==='record_bepaid_failed_attempt_v1'?client.rpc('record_installment_replacement_failure_v1',{...args,p_link:linkId,p_attempt:bankAttempt},options):client.rpc(name,args,options);const value=Reflect.get(client,key);return typeof value==='function'?value.bind(client):value;}});
+      return await handleBepaidFailedAttempt(scoped,target.data,subscriptionId,{...transaction,currency:transaction?.currency||body?.plan?.currency,message:transaction?.message||body?.message},corsHeaders);
+    }
+    if(!['successful','succeeded','settled'].includes(transactionStatus))return response({ok:true,status:'waiting'},200,corsHeaders);
+    if(isRefund)return await holdReceipt('replacement_refund_requires_review');
+    if(transaction?.type&&!['payment','capture'].includes(transaction.type))return await holdReceipt('replacement_operation_type_requires_review');
+    let receipt;
+    try {receipt=await proveReplacementReceipt(supabase,transaction,rawTrackingId);}
+    catch(error){return await holdReceipt(error instanceof Error?error.message:'replacement_receipt_requires_review',503);}
+    const renew=body?.renew_at||subscription?.renew_at;
+    const nextCharge=typeof renew==='string'&&Number.isFinite(Date.parse(renew))?new Date(renew).toISOString():null;
+    const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:receipt.uid,p_amount:receipt.amount,p_currency:receipt.currency,p_paid_at:receipt.paid_at,p_provider_subscription:subscriptionId||null,p_next_charge_at:nextCharge,p_attempt:bankAttempt});
+    if(result.error)return await holdReceipt(/^replacement_[a-z_]+$/.test(result.error.message||'')?result.error.message:'replacement_receipt_requires_review',/^(P0001|22)/.test(result.error.code||'')?202:503);
+    return response({ok:true,...result.data},200,corsHeaders);
+  }
+  const manual = repayment.agreement_model === 'historical_manual_installment' && !repayment.replacement_v1;
   const isSubscription = repayment.payment_type === 'subscription';
   if (manual && (isSubscription || repayment.schedule_minor?.length !== 1 || repayment.replaces_provider_subscription_id)) {
     return response({ ok: false, status: 'manual_review', reason: 'historical_manual_single_repayment_only' }, 202, corsHeaders);
@@ -89,12 +127,13 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
   if (!transactionUid) return response({ ok: false, status: 'manual_review', reason: 'repayment_transaction_uid_missing' }, 202, corsHeaders);
 
   const [{ data: order }, { data: sub }, { data: providerRow }] = await Promise.all([
-    supabase.from('orders_v2').select('id,user_id,profile_id,product_id,tariff_id,currency,meta').eq('id', orderId).maybeSingle(),
+    supabase.from('orders_v2').select('id,user_id,profile_id,product_id,tariff_id,currency,final_price,meta').eq('id', orderId).maybeSingle(),
     supabase.from('subscriptions_v2').select('id,order_id,user_id,product_id,tariff_id,status,meta,access_start_at,access_end_at').eq('id', repayment.subscription_v2_id).maybeSingle(),
     isSubscription
       ? supabase.from('provider_subscriptions').select('*').eq('provider', 'bepaid').eq('provider_subscription_id', subscriptionId).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
+  if((order?.meta as any)?.zg27_installment&&!repayment.replacement_v1)return response({ok:false,status:'manual_review',reason:'replacement_ownership_unproven'},202,corsHeaders);
   if (!order || !sub || order.user_id !== link.user_id || sub.order_id !== order.id || sub.user_id !== order.user_id
       || sub.product_id !== order.product_id || sub.tariff_id !== order.tariff_id
       || (manual && order.meta?.installment?.model !== 'historical_manual_installment')
@@ -182,11 +221,11 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
     if (row.is_deleted || Number(row.refunded_amount || 0) > 0) continue;
     unique.set(`${row.provider}:${row.provider_payment_id || row.id}`, Number(row.amount || 0));
   }
-  const total = Number((order.meta as any)?.installment?.effective_total_byn || 0);
+  const total = Number((order.meta as any)?.installment?.effective_total_byn || (order as any).final_price || 0);
   const paid = Number([...unique.values()].reduce((sum, n) => sum + n, 0).toFixed(2));
   const remaining = Number((total - paid).toFixed(2));
   if (!(total > 0) || remaining < 0) return response({ ok: false, status: 'manual_review', reason: 'repayment_balance_invalid' }, 202, corsHeaders);
-  const agreement = (order.meta as any).installment;
+  const agreement = (order.meta as any).installment || {billing_cycles:repayment.paid_count+schedule.length};
   const completed = remaining === 0;
   const nextChargeAt = completed ? null : (body?.renew_at || subscription?.renew_at || null);
   const replacementBillingCycles = Number(repayment.paid_count || 0) + schedule.length;

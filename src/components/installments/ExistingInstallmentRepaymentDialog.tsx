@@ -38,6 +38,7 @@ import { normalizeEdgeFunctionErrorAsync } from "@/utils/normalizeEdgeFunctionEr
 import type { UiPlan } from "@/hooks/useContactInstallmentsData";
 
 type Quote = {
+  rounding_minor?: number;
   fingerprint: string;
   payment_type: "one_time" | "subscription";
   remaining_minor: number;
@@ -109,8 +110,19 @@ const loadActiveRepaymentLink = async (
 };
 
 const ERROR_MESSAGES: Record<string, string> = {
+  repayment_checkout_requires_review: "Оформление требует ручной сверки. После открытия разовой страницы и истечения 24 часов или отказа 4xx повторный запрос в банк запрещён: нужны положительное подтверждение банка и два разных сотрудника.",
+  repayment_recovery_bank_proof_required: "Банк не подтвердил безопасный исход этой попытки. Блокировка сохранена. При неизвестном результате нужен номер подтверждения банка и независимая проверка двух сотрудников.",
+  repayment_recovery_schedule_changed: "График изменился после создания ссылки. Нужна ручная сверка; восстановление заблокировано.",
+  repayment_recovery_provider_binding_requires_review: "Связь созданной подписки не завершена. Нужна сверка и подтверждение её отмены в банке.",
+  repayment_rounding_not_allowed: "Списание округления допускается только до 0,01 BYN для подтверждённого остатка ЗГ27 и только один раз на заказ.",
   autopay_requires_equal_remaining_payments:
     "Для автоплатежей остаток должен делиться на равные платежи.",
+  repayment_cancel_requires_review: "Результат отмены автосписания требует проверки. Не создавайте новую ссылку повторно.",
+  repayment_live_mandate_requires_reconciliation: "Сначала нужна сверка действующего банковского автосписания. График и ссылка не изменены.",
+  repayment_auto_renew_requires_review: "У подписки включено обычное автопродление. Перед заменой нужна ручная проверка.",
+  repayment_uncertain_replacement_hold: "Предыдущая ссылка требует сверки. Повторная замена заблокирована.",
+  repayment_uncertain_charge_hold: "Есть незавершённое или неопределённое списание. Сначала нужна сверка платежа.",
+  repayment_schedule_cannot_grow: "Количество платежей не может превышать оставшийся график.",
   repayment_below_minimum: "Один платёж не может быть меньше 1 BYN.",
   repayment_quote_changed:
     "Баланс рассрочки изменился. Закройте окно, обновите карточку и рассчитайте график заново.",
@@ -135,20 +147,22 @@ export function ExistingInstallmentRepaymentDialog({
     userId,
     plan.userId,
   );
-  const naturalRemainingCount = Math.max(
-    1,
-    Math.ceil(plan.remainingTotal / Math.max(plan.perPayment, 1)),
-  );
-  const manual = plan.model === "historical_manual_installment";
+  const naturalRemainingCount = Number.isFinite(plan.remainingTotal)&&Number.isFinite(plan.perPayment)&&plan.perPayment>0 ? Math.max(1,Math.ceil(plan.remainingTotal/Math.max(plan.perPayment,1))) : 2;
+  const remainingCycles=plan.totalCycles-plan.paidCycles;
+  const maximumCount=Number.isInteger(remainingCycles)?Math.max(1,remainingCycles):1;
+  const singleRemaining = maximumCount < 2;
   const defaultCount = Math.max(2, naturalRemainingCount);
   const [open, setOpen] = useState(false);
   const [paymentType, setPaymentType] = useState<"one_time" | "subscription">(
-    !manual && naturalRemainingCount >= 2 ? "subscription" : "one_time",
+    !singleRemaining && naturalRemainingCount >= 2 ? "subscription" : "one_time",
   );
   const [count, setCount] = useState(defaultCount);
   const [reason, setReason] = useState(
     "Клиент запросил новую ссылку и переразбиение остатка рассрочки",
   );
+  const [bankEvidenceConfirmed,setBankEvidenceConfirmed]=useState(false);
+  const [bankEvidence,setBankEvidence]=useState("");
+  const [roundingConfirmed,setRoundingConfirmed]=useState(false);
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [link, setLink] = useState<string | null>(null);
@@ -167,6 +181,8 @@ export function ExistingInstallmentRepaymentDialog({
     setOpen(nextOpen);
     if (!nextOpen) {
       resetQuote();
+      setRoundingConfirmed(false);
+      setBankEvidence("");setBankEvidenceConfirmed(false);
       requestId.current = crypto.randomUUID();
       activeLookupDone.current = false;
     }
@@ -208,6 +224,19 @@ export function ExistingInstallmentRepaymentDialog({
     };
   }, [open, paymentType, plan.orderId]);
 
+  const recoverCheckout = async () => {
+    setBusyAction('recover');
+    try {
+      const {data,error}=await supabase.functions.invoke('admin-create-public-link',{body:{repayment:{action:'recover',order_id:plan.orderId,payment_type:paymentType,evidence_reference:bankEvidence.trim()}}});
+      if(error||data?.success!==true)throw new Error(error?await normalizeEdgeFunctionErrorAsync(error,data):ERROR_MESSAGES[data?.error]||data?.error||'Восстановление требует проверки');
+      if(data.recovery==='second_admin_required'){toast.info('Нужен второй сотрудник с правом редактирования платежей. Он должен независимо проверить то же подтверждение банка и повторить восстановление.');return;}
+      toast.success('Оформление восстановлено. График и фактические платежи сохранены.');
+      const active=await loadActiveRepaymentLink(plan.orderId,paymentType);
+      if(active){setLink(active.publicUrl);setQuote(active.quote);}
+    } catch(error){toast.error(error instanceof Error?(ERROR_MESSAGES[error.message]||error.message):'Восстановление требует проверки');}
+    finally{setBusyAction(null);}
+  };
+
   const requestQuote = async () => {
     setBusyAction("quote");
     try {
@@ -221,6 +250,7 @@ export function ExistingInstallmentRepaymentDialog({
               payment_type: paymentType,
               count: selectedCount,
               interval_days: 30,
+              rounding_writeoff_confirmed: roundingConfirmed,
             },
           },
         },
@@ -278,6 +308,7 @@ export function ExistingInstallmentRepaymentDialog({
               payment_type: paymentType,
               count: selectedCount,
               interval_days: 30,
+              rounding_writeoff_confirmed: roundingConfirmed,
               expected_fingerprint: quote.fingerprint,
               replace_mandate_confirmed: replaceConfirmed,
               request_id: requestId.current,
@@ -346,12 +377,12 @@ export function ExistingInstallmentRepaymentDialog({
     }
   };
 
-  const isCountValid = Number.isInteger(count) && count >= 2 && count <= 60;
+  const isCountValid = Number.isInteger(count) && count >= 2 && count <= Math.min(60, maximumCount);
   const canCreate =
     Boolean(quote) &&
     !busyAction &&
     reason.trim().length > 0 &&
-    (!quote?.replaces_live_mandate || replaceConfirmed);
+    replaceConfirmed && !quote?.replaces_live_mandate;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -359,10 +390,10 @@ export function ExistingInstallmentRepaymentDialog({
         <Button
           size="sm"
           className="gap-1.5"
-          disabled={plan.uiStatus !== "active" || plan.remainingTotal <= 0}
+          disabled={plan.uiStatus!=="review"&&(plan.uiStatus!=="active"||!Number.isFinite(plan.remainingTotal)||plan.remainingTotal<=0)}
         >
           <Link2 className="h-3.5 w-3.5" />
-          Создать ссылку на остаток
+          {plan.uiStatus==="review"?"Проверить и восстановить оформление":"Создать ссылку на остаток"}
         </Button>
       </DialogTrigger>
 
@@ -442,31 +473,40 @@ export function ExistingInstallmentRepaymentDialog({
                 <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <div className="rounded-lg bg-muted/45 p-3">
                     <p className="text-xs text-muted-foreground">Стоимость</p>
-                    <p className="mt-1 font-semibold">{plan.effectiveTotal.toFixed(2)} {plan.currency}</p>
+                    <p className="mt-1 font-semibold">{Number.isFinite(plan.effectiveTotal)?plan.effectiveTotal.toFixed(2):"Требуется сверка"} {plan.currency}</p>
                   </div>
                   <div className="rounded-lg bg-emerald-500/[0.07] p-3">
                     <p className="text-xs text-muted-foreground">Оплачено</p>
                     <p className="mt-1 font-semibold text-emerald-700 dark:text-emerald-400">
-                      {plan.paidTotal.toFixed(2)} {plan.currency}
+                      {Number.isFinite(plan.paidTotal)?plan.paidTotal.toFixed(2):"Требуется сверка"} {plan.currency}
                     </p>
                   </div>
                   <div className="col-span-2 rounded-lg bg-primary/[0.07] p-3 sm:col-span-1">
                     <p className="text-xs text-muted-foreground">Остаток</p>
                     <p className="mt-1 text-lg font-bold text-primary">
-                      {plan.remainingTotal.toFixed(2)} {plan.currency}
+                      {Number.isFinite(plan.remainingTotal)?plan.remainingTotal.toFixed(2):"Требуется сверка"} {plan.currency}
                     </p>
                   </div>
                 </div>
               </div>
 
+              <details className="rounded-xl border p-4 text-sm">
+                <summary className="cursor-pointer font-medium">Восстановить незавершённое оформление</summary>
+                <p className="mt-2 text-muted-foreground">До обращения в банк оформление можно восстановить сразу. Для созданной подписки сервер проверит её в банке. При неизвестном результате блокировка сохраняется: нужны подтверждение банка об отсутствии денег, живого мандата и незавершённых запросов по этой попытке и проверки двух разных сотрудников. Действующее списание восстановлением не отменяется.</p>
+                <Label htmlFor="repayment-bank-case">Номер подтверждения банка (только для неизвестной попытки)</Label>
+                <Input id="repayment-bank-case" value={bankEvidence} onChange={e=>{setBankEvidence(e.target.value);setBankEvidenceConfirmed(false);}} placeholder="BANKCASE:номер-обращения" maxLength={159}/>
+                <Label className="mt-2 flex items-start gap-2"><Checkbox checked={bankEvidenceConfirmed} onCheckedChange={v=>setBankEvidenceConfirmed(v===true)}/><span>Независимо проверил подтверждение банка по этой попытке: денег, живого мандата и отложенных запросов нет. Подтверждение сохранится в аудите.</span></Label>
+                <Button type="button" className="mt-2" variant="outline" disabled={Boolean(busyAction)||(Boolean(bankEvidence.trim())&&!bankEvidenceConfirmed)} onClick={recoverCheckout}>Проверить и восстановить оформление</Button>
+              </details>
               <div className="rounded-xl border bg-card p-4 space-y-3">
                 <Label>Как принять остаток</Label>
                 <RadioGroup
                   value={paymentType}
                   onValueChange={(value) => {
-                    if (manual && value !== "one_time") return;
+                    if (singleRemaining && value !== "one_time") return;
                     const nextType = value as typeof paymentType;
                     setPaymentType(nextType);
+                    setRoundingConfirmed(false);
                     if (nextType === "subscription" && count < 2) setCount(defaultCount);
                     resetQuote();
                   }}
@@ -494,7 +534,7 @@ export function ExistingInstallmentRepaymentDialog({
                       paymentType === "subscription" && "border-primary bg-primary/[0.05] ring-1 ring-primary",
                     )}
                   >
-                    <RadioGroupItem value="subscription" className="mt-0.5" disabled={manual} />
+                    <RadioGroupItem value="subscription" className="mt-0.5" disabled={singleRemaining} />
                     <span>
                       <span className="flex items-center gap-2 font-medium">
                         <RefreshCw className="h-4 w-4" /> Автоплатежи
@@ -513,10 +553,11 @@ export function ExistingInstallmentRepaymentDialog({
                       id="repayment-count"
                       type="number"
                       min={2}
-                      max={60}
+                      max={Math.min(60, maximumCount)}
                       value={count}
                       onChange={(event) => {
                         setCount(Number(event.target.value));
+                        setRoundingConfirmed(false);
                         resetQuote();
                       }}
                     />
@@ -544,6 +585,12 @@ export function ExistingInstallmentRepaymentDialog({
                 </p>
               </div>
 
+              {plan.roundingEligible && paymentType==='subscription' && Math.round(plan.remainingTotal*100)%selectedCount===1 && (
+                <Label className="flex items-start gap-3 rounded-lg border p-3">
+                  <Checkbox checked={roundingConfirmed} disabled={Boolean(busyAction)||Boolean(link)} onCheckedChange={v=>{setRoundingConfirmed(v===true);resetQuote();}} />
+                  <span>Подтверждаю списание 0,01 BYN округления, чтобы разделить остаток на равные платежи. Списание сохранится в аудите; суммы фактических платежей не увеличатся.</span>
+                </Label>
+              )}
               {quote && (
                 <div className="rounded-xl border border-primary/25 bg-primary/[0.04] p-4 text-sm">
                   <div className="mb-3 flex items-center gap-2">
@@ -570,7 +617,9 @@ export function ExistingInstallmentRepaymentDialog({
                     ))}
                   </div>
 
-                  {quote.replaces_live_mandate && (
+                  {quote.rounding_minor===1 && <p className="mt-3">Дополнительно будет списано 0,01 BYN округления. Заказ будет погашен после фактической оплаты нового графика.</p>}
+                  {quote.replaces_live_mandate && <p className="mt-3 text-amber-700 dark:text-amber-400">У рассрочки есть действующее банковское автосписание. Создание новой ссылки заблокировано до сверки и отдельной отмены. Текущий график сохранён.</p>}
+                  {quote && (
                     <Label className="mt-3 flex cursor-pointer items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] p-3 font-normal">
                       <Checkbox
                         checked={replaceConfirmed}
@@ -578,7 +627,7 @@ export function ExistingInstallmentRepaymentDialog({
                         className="mt-0.5"
                       />
                       <span className="leading-5">
-                        После первого успешного платежа заменить прежнее автосписание новым, чтобы исключить двойное списание.
+                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Замена при действующем банковском автосписании заблокирована до сверки.
                       </span>
                     </Label>
                   )}

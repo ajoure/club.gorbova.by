@@ -108,11 +108,12 @@ function fmtAmountDecimal(a: number | null | undefined, c: string | null | undef
   return `${num.toFixed(2)} ${c || "BYN"}`;
 }
 function fmtAmountForEvent(event: LifecycleEvent, a: number | null | undefined, c: string | null | undefined): string {
+  if(a==null||!Number.isFinite(a)||a<=0)return "";
   if (
     event === "subscription_charge_failed" ||
     event === "subscription_charge_retry_exhausted"
   ) return fmtAmountDecimal(a, c);
-  return fmtAmountWholeByn(a, c); // installment_* → whole BYN
+  return a!=null&&!Number.isInteger(a)?fmtAmountDecimal(a,c):fmtAmountWholeByn(a,c); // Preserve cents for finite debt.
 }
 
 function renderTelegram(args: SendLifecycleArgs): string {

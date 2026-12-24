@@ -1,16 +1,18 @@
+import { recoverInstallmentCheckout } from './installment-checkout-recovery.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { loadInstallmentRepaymentContext, quoteInstallmentRepayment } from './installment-repayment-context.ts';
 import { RepaymentPlanError } from './installment-repayment-plan.ts';
 
 export type RepaymentLinkRequest = {
-  action: 'quote' | 'create' | 'get_active'; order_id: string; payment_type: 'one_time' | 'subscription';
-  count?: number; interval_days?: number; expected_fingerprint?: string;
+  action: 'quote' | 'create' | 'get_active' | 'recover'; evidence_reference?: string; order_id: string; payment_type: 'one_time' | 'subscription';
+  count?: number; interval_days?: number; rounding_writeoff_confirmed?: boolean; expected_fingerprint?: string;
   replace_mandate_confirmed?: boolean; request_id?: string; reason?: string;
 };
 
 /** Called only after requirePaymentsEdit, inside the canonical public-link writer. */
 export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId: string, input: RepaymentLinkRequest) {
   const context = await loadInstallmentRepaymentContext(db, input.order_id);
+  if(input.action==='recover')return await recoverInstallmentCheckout(db,actorId,input.order_id,input.evidence_reference||'');
   if (input.action === 'get_active') {
     const { data: links, error } = await db.from('payment_links')
       .select('id,user_id,public_url,payment_type,currency,status,expires_at,created_at,meta')
@@ -23,7 +25,10 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     const now = Date.now();
     const active = (links || []).find(link => !link.expires_at || Date.parse(link.expires_at) > now);
     if (!active) return { success: true, active_link: null };
+    const owned=await db.from('installment_replacement_links').select('state,order_id,subscription_v2_id,schedule_minor,remaining_minor,interval_days').eq('link_id',active.id).maybeSingle();
+    if(owned.error||(owned.data&&owned.data.state!=='ready'))throw new RepaymentPlanError('repayment_cancel_requires_review');
     const repayment = (active.meta as Record<string, any> | null)?.repayment as Record<string, any> | undefined;
+    if(owned.data&&(owned.data.order_id!==context.order.id||owned.data.subscription_v2_id!==context.sub.id||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(repayment?.schedule_minor)||Number(owned.data.remaining_minor)!==Number(repayment?.remaining_minor)||Number(owned.data.interval_days)!==Number(repayment?.interval_days)))throw new RepaymentPlanError('invalid_repayment_link');
     if (!repayment || repayment.contract_version !== 1
       || repayment.original_order_id !== context.order.id
       || repayment.subscription_v2_id !== context.sub.id
@@ -42,16 +47,18 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     };
   }
   const quote = quoteInstallmentRepayment(context, input);
+
   if (input.action === 'quote') return { success: true, quote };
   if (input.action !== 'create') throw new RepaymentPlanError('invalid_repayment_action');
+  if(context.liveProviders.length)throw new RepaymentPlanError('repayment_live_mandate_requires_reconciliation');
+  if(context.sub.auto_renew===true)throw new RepaymentPlanError('repayment_auto_renew_requires_review');
   if (input.expected_fingerprint !== quote.fingerprint) throw new RepaymentPlanError('repayment_quote_changed');
-  if (quote.replaces_live_mandate && input.replace_mandate_confirmed !== true) {
+  if (input.replace_mandate_confirmed !== true) {
     throw new RepaymentPlanError('mandate_replacement_confirmation_required');
   }
   if (!/^[0-9a-f-]{36}$/i.test(input.request_id || '')) throw new RepaymentPlanError('repayment_request_id_required');
   if (!(input.reason || '').trim() || input.reason!.length > 1000) throw new RepaymentPlanError('repayment_reason_required');
-  const { data: payments, error: paymentsError } = await db.from('payments_v2').select('id,updated_at').eq('order_id', context.order.id);
-  if (paymentsError) throw new RepaymentPlanError('repayment_read_failed');
+  const payments=context.payments.map(p=>({id:p.id,updated_at:p.updated_at}));
   // Re-read the whole context: a payment between quote and the timestamp snapshot
   // must not be accepted with the earlier monetary balance.
   const fresh = await loadInstallmentRepaymentContext(db, input.order_id);
