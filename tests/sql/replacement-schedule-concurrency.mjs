@@ -65,6 +65,7 @@ try{
  const finite=(await call(one,ids.request,q2))[0].result.payment_link_id;
  await assert.rejects(one`SELECT record_installment_replacement_receipt_v1(${finite},'finite-a',43000,'BYN',now(),'wrong')`,/receipt_amount/);
  await one`UPDATE installment_replacement_links SET provider_subscription_id='synthetic-provider' WHERE link_id=${finite}`;
+ await assert.rejects(one`UPDATE installment_replacement_links SET provider_subscription_id='other-provider' WHERE link_id=${finite}`,/binding_immutable/);
  for(const uid of ['finite-a','finite-b'])await one`SELECT record_installment_replacement_receipt_v1(${finite},${uid},43000,'BYN',now(),'synthetic-provider')`;
  assert.equal(Number((await one`SELECT paid_amount FROM orders_v2 WHERE id=${ids.order}`)[0].paid_amount),1290);
  await assert.rejects(one`SELECT record_installment_replacement_receipt_v1(${finite},'finite-c',43000,'BYN',now(),'synthetic-provider')`,/above_remaining/);

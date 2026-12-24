@@ -71,7 +71,7 @@ export async function createExistingInstallmentCheckout(input: {
   }
 
   if(isReplacement&&ownership.data?.provider_subscription_id&&!reusable)throw new RepaymentPlanError('repayment_checkout_requires_review');
-  if(isReplacement&&reusable&&(ownership.data.checkout_url!==reusable||Date.parse(ownership.data.checkout_created_at)!==Date.parse(repayment.checkout_created_at)))throw new RepaymentPlanError('repayment_checkout_requires_review');
+  if(isReplacement&&reusable&&(ownership.data?.checkout_url!==reusable||Date.parse(ownership.data?.checkout_created_at)!==Date.parse(repayment.checkout_created_at)))throw new RepaymentPlanError('repayment_checkout_requires_review');
   if (reusable) return { success: true, redirect_url: reusable, reused: true };
 
   const attemptId = crypto.randomUUID();

@@ -38,6 +38,10 @@ describe('owned installment replacement checkout/webhook',()=>{
   expect(f.effects.filter(([t])=>t==='provider_subscriptions')).toHaveLength(1);
   expect(await f.call()).toMatchObject({reused:true});expect(f.fetch).toHaveBeenCalledOnce();
  });
+ it('rejects a forged replacement flag without a service-owned registry row before provider calls',async()=>{
+  const f=fixture(),from=f.db.from;f.db.from=(table:string)=>table==='installment_replacement_links'?{select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null})}:from(table);
+  await expect(f.call()).rejects.toThrow('repayment_ownership_unproven');expect(f.fetch).not.toHaveBeenCalled();
+ });
  it.each(['unknown','cancel_pending'])('never dispatches checkout in %s state even with a reusable URL',async(state)=>{
   const f=fixture();f.owned.state=state;Object.assign(f.link.meta.repayment,{checkout_state:'ready',checkout_url:'https://checkout.bepaid.by/synthetic',checkout_created_at:new Date().toISOString()});
   await expect(f.call()).rejects.toThrow('repayment_ownership_unproven');expect(f.fetch).not.toHaveBeenCalled();
