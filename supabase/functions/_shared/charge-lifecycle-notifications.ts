@@ -54,6 +54,7 @@ export type LifecycleDeliveryResult = {
   event: LifecycleEvent;
   gated: boolean;
   deferred?: boolean;
+  delivery_requires_review?: boolean;
   gate_reason?: string;
   claimed: { telegram: number; email: number };
   sent: { telegram: number; email: number };
@@ -178,14 +179,19 @@ async function claimSlot(
     return { claimed: false, reason: "claim_error" };
   }
   const row = Array.isArray(data) ? data[0] : data;
+  if(meta.failure_notification_window&&row?.claimed===true&&Number(row.attempt_count)!==1){
+    await supabase.from('notification_outbox').update({status:'failed',blocked_reason:'delivery_requires_review_no_automatic_resend'}).eq('idempotency_key',idempotencyKey);
+    return {claimed:false,reason:'delivery_requires_review'};
+  }
   return { claimed: row?.claimed === true, reason: String(row?.reason ?? "unknown") };
 }
 
 async function markSent(supabase: any, key: string, patch: Record<string, unknown>): Promise<void> {
-  await supabase
+  const saved = await supabase
     .from("notification_outbox")
     .update({ status: "sent", sent_at: new Date().toISOString(), blocked_reason: null, last_attempt_at: new Date().toISOString(), meta: patch })
     .eq("idempotency_key", key);
+  if(saved.error && patch.failure_notification_window) throw Error("notification_sent_ack_uncertain");
 }
 
 async function markFailed(supabase: any, key: string, reason: string): Promise<void> {
@@ -263,6 +269,7 @@ export async function sendChargeLifecycleNotification(
       provider_subscription_id: args.providerSubscriptionId ?? null,
       installment_payment_id: args.installmentPaymentId ?? null,
       transaction_uid: args.transactionUid ?? null,
+      failure_notification_window: args.failureNotificationWindow ?? null,
       provider_event_id: args.providerEventId ?? null,
       amount: args.amount ?? null,
       currency: args.currency ?? null,
@@ -279,7 +286,8 @@ export async function sendChargeLifecycleNotification(
     if (telegramChatId && botToken) {
       const key = buildIdempotencyKey(args, "telegram");
       const claim = await claimSlot(supabase, args.userId, "telegram", messageType, key, commonMeta);
-      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         const text = renderTelegram(args);
@@ -346,7 +354,8 @@ export async function sendChargeLifecycleNotification(
         ...commonMeta,
         blocked_reason_hint: "link_bot_token_unavailable",
       });
-      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         result.telegram_error = "link_bot_token_unavailable";
@@ -364,7 +373,8 @@ export async function sendChargeLifecycleNotification(
     if (email) {
       const key = buildIdempotencyKey(args, "email");
       const claim = await claimSlot(supabase, args.userId, "email", messageType, key, commonMeta);
-      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.email = 1;
         const rendered = renderEmail(args);

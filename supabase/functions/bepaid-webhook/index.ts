@@ -1,4 +1,4 @@
-import {handleBepaidFailedAttempt} from '../_shared/bepaid-failed-attempt.ts';
+import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery} from '../_shared/bepaid-failed-attempt.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
 import { isIsolatedZg27SandboxNotification } from './zg27-sandbox-notification.ts';
 import { requireZg27ActivatedSubscription } from '../_shared/zg27-subscription.ts';
@@ -2536,6 +2536,7 @@ Deno.serve(async (req) => {
           source: 'bepaid_paid_billing_cycles',
         };
         const stepCPatch: Record<string, unknown> = {
+          ...failedAttemptRecoveryPatch(subV2,grantOutcome,finiteFinalCycle),
           billing_type: 'provider_managed',
           charge_attempts: 0,
           // Stage 2: next_charge_at stays populated until the final cycle for
@@ -2575,10 +2576,8 @@ Deno.serve(async (req) => {
           updated_at: now.toISOString(),
         };
 
-        const { data: stepCRow, error: stepCErr } = await supabase
-          .from('subscriptions_v2')
-          .update(stepCPatch)
-          .eq('id', subscriptionV2Id)
+        const stepCQuery = supabase.from('subscriptions_v2').update(stepCPatch).eq('id',subscriptionV2Id);
+        const { data: stepCRow, error: stepCErr } = await guardFailedAttemptRecovery(stepCQuery,subV2,stepCPatch)
           .select('id,status,next_charge_at,auto_renew,updated_at')
           .maybeSingle();
 
