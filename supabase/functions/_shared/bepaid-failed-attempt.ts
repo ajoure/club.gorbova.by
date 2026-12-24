@@ -1,10 +1,10 @@
 import {sendChargeLifecycleNotification} from './charge-lifecycle-notifications.ts';
 /** Provider evidence only; never initiates a payment or changes access. */
-export function unprovenLegacyFailureRecovery(sub:any,rebillHandled:boolean,grantOutcome:string,result:any){
- return !!(sub.status==='past_due'&&sub.meta?.last_failed_transaction_uid&&!rebillHandled&&grantOutcome==='ok'&&(result?.already_fulfilled===true||result?.already_granted===true));
+export function unprovenLegacyFailureRecovery(sub:any,rebillHandled:boolean,grantOutcome:string,result:any,finiteInstallment=false){
+ return !!(!finiteInstallment&&sub.status==='past_due'&&sub.meta?.last_failed_transaction_uid&&!rebillHandled&&grantOutcome==='ok'&&(result?.already_fulfilled===true||result?.already_granted===true));
 }
-export function failedAttemptRecoveryPatch(sub:any,grantOutcome:string,finalCycle:boolean,result?:any){
- return sub.status==='past_due'&&sub.meta?.last_failed_transaction_uid&&grantOutcome==='ok'&&!finalCycle&&!unprovenLegacyFailureRecovery(sub,false,grantOutcome,result)?{status:'active'}:{};
+export function failedAttemptRecoveryPatch(sub:any,grantOutcome:string,finalCycle:boolean,result?:any,finiteInstallment=false){
+ return sub.status==='past_due'&&sub.meta?.last_failed_transaction_uid&&grantOutcome==='ok'&&!finalCycle&&!unprovenLegacyFailureRecovery(sub,false,grantOutcome,result,finiteInstallment)?{status:'active'}:{};
 }
 export function guardFailedAttemptRecovery(query:any,sub:any,patch:any){
  return patch.status==='active'&&sub.meta?.last_failed_transaction_uid?query.eq('meta->>last_failed_transaction_uid',sub.meta.last_failed_transaction_uid):query;
@@ -29,7 +29,7 @@ export async function handleBepaidFailedAttempt(db:any, sub:any, providerId:stri
  if(closed.error)return reply({ok:false,status:'failure_queue_retry'},503);
  if(!closed.data?.length){
   const existing=await db.from('payment_reconcile_queue').select('status').eq('bepaid_uid',uid).maybeSingle();
-  if(existing.error||existing.data?.status!=='materialized')return reply({ok:false,status:'failure_queue_retry'},503);
+  if(existing.error||!['materialized','completed'].includes(existing.data?.status))return reply({ok:false,status:'failure_queue_retry'},503);
  }
  return reply({ok:true,status:'failed_attempt_processed',stale:result.data.stale});
 }

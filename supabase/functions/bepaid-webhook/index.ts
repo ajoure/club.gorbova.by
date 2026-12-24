@@ -2481,7 +2481,7 @@ Deno.serve(async (req) => {
           return classifySubscriptionGrant(response.ok, response.status, result);
         });
         const { outcome: grantOutcome, status: grantStatus, result: grantResult } = grantAttempt;
-        if(unprovenLegacyFailureRecovery(subV2,rebillHandled,grantOutcome,grantResult)){
+        if(unprovenLegacyFailureRecovery(subV2,rebillHandled,grantOutcome,grantResult,Boolean(finiteInternalGuardActive))){
           await supabase.from('audit_logs').insert({actor_type:'system',actor_label:'bepaid-webhook',action:'bepaid.subscription.failure_recovery_legacy_fulfillment_requires_review',target_user_id:subV2.user_id,meta:{subscription_v2_id:subscriptionV2Id,order_id:orderV2Id,transaction_uid:transactionUid,payment_recorded:true}});
           return new Response(JSON.stringify({ok:false,status:'manual_review',reason:'failure_recovery_legacy_fulfillment_requires_review',payment_recorded:true}),{status:202,headers:{...corsHeaders,'Content-Type':'application/json'}});
         }
@@ -2540,7 +2540,7 @@ Deno.serve(async (req) => {
           source: 'bepaid_paid_billing_cycles',
         };
         const stepCPatch: Record<string, unknown> = {
-          ...failedAttemptRecoveryPatch(subV2,grantOutcome,finiteFinalCycle,grantResult),
+          ...failedAttemptRecoveryPatch(subV2,grantOutcome,finiteFinalCycle,grantResult,Boolean(finiteInternalGuardActive)),
           billing_type: 'provider_managed',
           charge_attempts: 0,
           // Stage 2: next_charge_at stays populated until the final cycle for
