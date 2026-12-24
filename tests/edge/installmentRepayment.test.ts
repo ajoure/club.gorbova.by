@@ -55,8 +55,8 @@ describe('server-owned repayment quote', () => {
       replaces_provider_subscription_id: null, changes_access: false,
     });
   });
-  it('offers exact manual three-payment splitting but never an overcharging uniform subscription', () => {
-    expect(quoteInstallmentRepayment(context, { count: 3, payment_type: 'one_time' }).schedule_minor).toEqual([29467,29467,29466]);
+  it('one-time collects the whole debt; unequal subscriptions never round upwards', () => {
+    expect(quoteInstallmentRepayment(context, { count: 3, payment_type: 'one_time' }).schedule_minor).toEqual([88400]);
     expect(() => quoteInstallmentRepayment(context, { count: 3, payment_type: 'subscription' })).toThrow('autopay_requires_equal_remaining_payments');
   });
   it('requires a valid interval and at least two autopay cycles', () => {

@@ -42,10 +42,11 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     };
   }
   const quote = quoteInstallmentRepayment(context, input);
+  if(input.action==='create' && context.liveProviders.length)throw new RepaymentPlanError('repayment_cancel_provider_first');
   if (input.action === 'quote') return { success: true, quote };
   if (input.action !== 'create') throw new RepaymentPlanError('invalid_repayment_action');
   if (input.expected_fingerprint !== quote.fingerprint) throw new RepaymentPlanError('repayment_quote_changed');
-  if (quote.replaces_live_mandate && input.replace_mandate_confirmed !== true) {
+  if (input.replace_mandate_confirmed !== true) {
     throw new RepaymentPlanError('mandate_replacement_confirmation_required');
   }
   if (!/^[0-9a-f-]{36}$/i.test(input.request_id || '')) throw new RepaymentPlanError('repayment_request_id_required');

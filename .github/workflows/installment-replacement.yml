@@ -1,0 +1,18 @@
+name: Installment replacement PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'tests/sql/replacement-schedule-concurrency.mjs'
+      - '.github/workflows/installment-replacement.yml'
+jobs:
+  replacement-concurrency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y postgresql
+      - run: PG_TEST_BIN="$(pg_config --bindir)" node tests/sql/replacement-schedule-concurrency.mjs

@@ -6,7 +6,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderId: string) {
   if (!UUID.test(orderId)) throw new RepaymentPlanError('invalid_order_id');
   const { data: order, error: orderError } = await db.from('orders_v2')
-    .select('id,user_id,profile_id,product_id,tariff_id,status,currency,bepaid_subscription_id,meta,updated_at,responsible_user_id')
+    .select('id,user_id,profile_id,product_id,tariff_id,status,currency,bepaid_subscription_id,final_price,meta,updated_at,responsible_user_id')
     .eq('id', orderId).maybeSingle();
   if (orderError) throw new RepaymentPlanError('repayment_read_failed');
   if (!order?.user_id || !order.product_id || !order.tariff_id || !['paid', 'partial'].includes(order.status)) {
@@ -14,9 +14,16 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy JSON agreement is validated field by field below
   const orderMeta = order.meta as Record<string, any>;
-  const agreement = orderMeta?.installment;
+  const graphResult = await db.from('installment_payments').select('id,user_id,order_id,subscription_id,payment_number,total_payments,amount,currency,status,due_date,updated_at,error_message').eq('order_id',order.id);
+  const {data:graph,error:graphError}=graphResult;
+  if(graphError)throw new RepaymentPlanError('repayment_read_failed');
+  graph?.sort((a:any,b:any)=>a.payment_number-b.payment_number);
+  const scheduleBacked=!orderMeta?.installment&&!!graph?.length;
+  if(scheduleBacked && graph.some((x:any)=>x.user_id!==order.user_id||x.currency!==order.currency))throw new RepaymentPlanError('payment_identity_mismatch');
+  const agreement = scheduleBacked ? {model:'schedule_backed_installment_v1',infinite:false,original_order_id:order.id,
+    effective_total_byn:Number(order.final_price),billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),interval_days:30} : orderMeta?.installment;
   const manual = agreement?.model === 'historical_manual_installment';
-  if (orderMeta?.manual_review || !agreement || (!manual && agreement.model !== 'bepaid_finite_subscription')
+  if (orderMeta?.manual_review || !agreement || (!manual && !scheduleBacked && agreement.model !== 'bepaid_finite_subscription')
       || agreement.infinite !== false || agreement.original_order_id !== order.id) {
     throw new RepaymentPlanError('installment_agreement_requires_review');
   }
@@ -31,7 +38,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   const sub = subs[0];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy JSON agreement is validated field by field below
   const subAgreement = (sub.meta as Record<string, any>)?.installment;
-  if (!manual) for (const field of ['model', 'infinite', 'original_order_id', 'billing_cycles', 'per_payment_byn', 'effective_total_byn']) {
+  if (!manual && !scheduleBacked) for (const field of ['model', 'infinite', 'original_order_id', 'billing_cycles', 'per_payment_byn', 'effective_total_byn']) {
     if (subAgreement?.[field] !== agreement[field]) throw new RepaymentPlanError('installment_snapshot_mismatch');
   }
   const { data: providers, error: providerError } = await db.from('provider_subscriptions')
@@ -48,7 +55,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
       || Number(saved.per_payment_byn) !== Number(agreement.per_payment_byn)
       || saved.first_payment_id !== agreement.first_payment_id || saved.interval_days !== agreement.interval_days
       || agreement.billing_cycles !== 2 || providers?.length) throw new RepaymentPlanError('historical_manual_agreement_mismatch');
-  } else if (!providers?.length) throw new RepaymentPlanError('installment_provider_missing');
+  } else if (!scheduleBacked && !providers?.length) throw new RepaymentPlanError('installment_provider_missing');
   if (providers.some(p => p.provider !== 'bepaid' || p.user_id !== order.user_id || p.order_id !== order.id)) {
     throw new RepaymentPlanError('installment_provider_identity_mismatch');
   }
@@ -63,24 +70,23 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   const payments = family.payments;
   const balance = repaymentBalance({ orderId: order.id, userId: order.user_id, currency: order.currency,
     total: agreement.effective_total_byn, payments: payments.map(payment => ({ ...payment, order_id: order.id })) });
-  const fingerprintInput = JSON.stringify({ order: order.updated_at, sub: sub.updated_at,
+  const fingerprintInput = JSON.stringify({ graph, order: order.updated_at, sub: sub.updated_at,
     providers: providers.map(p => [p.id, p.updated_at, p.state]).sort(),
     family: family.orders.map(row => [row.id, row.meta?.parent_order_id, row.is_deleted]).sort(),
     payments: payments.map(p => [p.id, p.order_id, p.updated_at, p.status, p.amount, p.refunded_amount, p.is_deleted]).sort() });
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprintInput));
   const fingerprint = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-  return { order, sub, providers, liveProviders, agreement, balance, fingerprint };
+  return { order, sub, providers, liveProviders, agreement, balance, fingerprint, graph };
 }
 
 export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loadInstallmentRepaymentContext>>, input: {
   count?: number; payment_type: 'one_time' | 'subscription'; interval_days?: number;
 }) {
   if (!['one_time', 'subscription'].includes(input.payment_type)) throw new RepaymentPlanError('invalid_payment_type');
-  if (context.agreement.model === 'historical_manual_installment' && (input.payment_type !== 'one_time'
-    || (input.count !== undefined && input.count !== 1))) throw new RepaymentPlanError('historical_manual_single_repayment_only');
+  
   const perPayment = moneyMinor(context.agreement.per_payment_byn);
   if (perPayment <= 0) throw new RepaymentPlanError('invalid_installment_amount');
-  const count = input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
+  const count = input.payment_type==='one_time' ? 1 : input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
   const scheduleMinor = splitRemainingDebt(context.balance.remainingMinor, count);
   const intervalDays = context.agreement.model === 'historical_manual_installment' ? 1 : input.interval_days ?? context.agreement.interval_days ?? 30;
   if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 366) throw new RepaymentPlanError('invalid_repayment_interval');
@@ -89,7 +95,7 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
     throw new RepaymentPlanError('autopay_requires_equal_remaining_payments');
   }
   return {
-    contract_version: 1, agreement_model: context.agreement.model, original_order_id: context.order.id, subscription_v2_id: context.sub.id,
+    contract_version: 1, replacement_v1:true, expected_schedule:context.graph||[], agreement_model: context.agreement.model, original_order_id: context.order.id, subscription_v2_id: context.sub.id,
     currency: context.order.currency, total_minor: context.balance.totalMinor,
     paid_minor: context.balance.paidMinor, paid_count: context.balance.paidCount,
     remaining_minor: context.balance.remainingMinor, schedule_minor: scheduleMinor,

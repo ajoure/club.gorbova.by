@@ -716,14 +716,15 @@ Deno.serve(async (req) => {
       }
 
       // ZG27 is already atomically claimed by the common gate.
-      if (!gate.applicable) await supabase
+      const legacyClaim = !gate.applicable ? await supabase
         .from('installment_payments')
         .update({ 
           status: 'processing',
           last_attempt_at: new Date().toISOString(),
           charge_attempts: (installment.charge_attempts || 0) + 1,
         })
-        .eq('id', installment_id);
+        .eq('id', installment_id).eq('status','pending').select('id') : null;
+      if(legacyClaim && (legacyClaim.error||legacyClaim.data?.length!==1))throw Error('installment_already_claimed_or_cancelled');
 
       // Create payment record
       const { data: payment, error: paymentError } = await supabase

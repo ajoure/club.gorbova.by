@@ -111,6 +111,7 @@ const loadActiveRepaymentLink = async (
 const ERROR_MESSAGES: Record<string, string> = {
   autopay_requires_equal_remaining_payments:
     "Для автоплатежей остаток должен делиться на равные платежи.",
+  repayment_cancel_provider_first: "Сначала подтвердите отмену прежнего автосписания у провайдера.",
   repayment_below_minimum: "Один платёж не может быть меньше 1 BYN.",
   repayment_quote_changed:
     "Баланс рассрочки изменился. Закройте окно, обновите карточку и рассчитайте график заново.",
@@ -351,7 +352,7 @@ export function ExistingInstallmentRepaymentDialog({
     Boolean(quote) &&
     !busyAction &&
     reason.trim().length > 0 &&
-    (!quote?.replaces_live_mandate || replaceConfirmed);
+    replaceConfirmed;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -570,7 +571,7 @@ export function ExistingInstallmentRepaymentDialog({
                     ))}
                   </div>
 
-                  {quote.replaces_live_mandate && (
+                  {quote && (
                     <Label className="mt-3 flex cursor-pointer items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] p-3 font-normal">
                       <Checkbox
                         checked={replaceConfirmed}
@@ -578,7 +579,7 @@ export function ExistingInstallmentRepaymentDialog({
                         className="mt-0.5"
                       />
                       <span className="leading-5">
-                        После первого успешного платежа заменить прежнее автосписание новым, чтобы исключить двойное списание.
+                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Банковское автосписание должно быть предварительно отменено.
                       </span>
                     </Label>
                   )}

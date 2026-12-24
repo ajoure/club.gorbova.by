@@ -53,11 +53,19 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('autopay_requires_equal_remaining_payments');
   }
 
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor').eq('link_id',link.id).maybeSingle();
+  if(ownership.error)throw new RepaymentPlanError('repayment_ownership_unavailable');
+  const isReplacement=!!ownership.data;
+  if(repayment.replacement_v1||isReplacement){
+    const owned=ownership;
+    if(owned.error||owned.data?.order_id!==repayment.original_order_id||Number(owned.data.remaining_minor)!==Number(repayment.remaining_minor)||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(schedule))throw new RepaymentPlanError('repayment_ownership_unproven');
+  }
   const context = await loadInstallmentRepaymentContext(supabase, String(repayment.original_order_id));
+  if(context.agreement.model==='schedule_backed_installment_v1'&&!isReplacement)throw new RepaymentPlanError('repayment_ownership_unproven');
   if ((context.agreement.model === 'historical_manual_installment') !== (repayment.agreement_model === 'historical_manual_installment')
       || (context.agreement.model === 'historical_manual_installment' && (repayment.payment_type !== 'one_time' || schedule.length !== 1))
       || context.order.user_id !== link.user_id || context.sub.id !== repayment.subscription_v2_id
-      || context.fingerprint !== repayment.fingerprint || context.balance.remainingMinor !== Number(repayment.remaining_minor)
+      || (!isReplacement && context.fingerprint !== repayment.fingerprint) || context.balance.remainingMinor !== Number(repayment.remaining_minor)
       || schedule.reduce((sum, n) => sum + n, 0) !== context.balance.remainingMinor) {
     throw new RepaymentPlanError('repayment_quote_changed');
   }

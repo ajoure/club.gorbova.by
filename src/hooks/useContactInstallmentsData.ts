@@ -36,7 +36,8 @@ export interface UiPlan {
 export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder[]): UiPlan | null {
   if (order?.is_deleted) return null;
   const meta = order?.meta ?? {};
-  const canonical = meta.installment ?? {};
+  const graph=order.installment_payments;
+  const canonical = meta.installment ?? (graph?.length ? {model:'schedule_backed_installment_v1',billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),effective_total_byn:Number(order.final_price)} : {});
   const progress = meta.installment_progress ?? null;
   let manualReview = meta.manual_review === true;
   const factualProgress = progress?.source === "repayment_factual_ledger";
@@ -147,8 +148,8 @@ export function useContactInternalInstallments(
       if (userId) orFilters.push(`user_id.eq.${userId}`);
       if (orFilters.length === 0) return [];
 
-      const columns = `id, user_id, profile_id, order_number, currency, created_at, paid_amount, meta, product_id, tariff_id, is_deleted, bepaid_subscription_id,
-        payments_v2 (id, order_id, user_id, currency, provider, provider_payment_id, status, amount, refunded_amount, is_deleted, transaction_type),
+      const columns = `id, user_id, profile_id, order_number, currency, created_at, paid_amount, final_price, meta, product_id, tariff_id, is_deleted, bepaid_subscription_id,
+        installment_payments (id,status,amount,payment_number,due_date), payments_v2 (id, order_id, user_id, currency, provider, provider_payment_id, status, amount, refunded_amount, is_deleted, transaction_type),
         provider_subscriptions!provider_subscriptions_order_id_fkey (id, order_id, user_id, provider, provider_subscription_id, state, next_charge_at),
         products_v2:product_id ( name ), tariffs:tariff_id ( name )`;
       // Dynamic OR construction requires the PostgREST builder's evolving generic type.
@@ -174,7 +175,7 @@ export function useContactInternalInstallments(
         const model = (row?.meta?.installment as Record<string, unknown> | undefined)?.model;
         const progressModel = (row?.meta?.installment_progress as Record<string, unknown> | undefined)?.model;
         return (
-          model === "historical_manual_installment" ||
+          (Array.isArray((row as any).installment_payments) && (row as any).installment_payments.length>1) || model === "historical_manual_installment" ||
           model === "bepaid_finite_subscription" ||
           progressModel === "bepaid_finite_subscription"
         );
