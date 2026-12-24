@@ -1,5 +1,6 @@
+import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 // Guard the deployed entry point without changing unrelated shared packages.
-import { reconcileExactQueuePayment as canonicalRecovery } from '../_shared/bepaid-canonical-recovery.ts';
+import { reconcileExactQueuePayment as canonicalRecovery, queueProviderSubscriptionId } from '../_shared/bepaid-canonical-recovery.ts';
 import { inspectHistoricalReceipt } from './historical-receipt-guard.ts';
 
 export async function reconcileExactQueuePayment(
@@ -26,5 +27,17 @@ export async function reconcileExactQueuePayment(
     no_writes: true, fulfillment_verified: false, order_id: historical.orderId,
     stale_recovered: 0, stale_terminal: 0, claim_conflicts: 0,
     results: { orders_reconciled: 0, already_materialized: 1 } };
+  if(isRepaymentQueueItem(item))return {success:true,no_writes:true,fulfillment_verified:false,repayment_route_only:true,claim_conflicts:1,results:{orders_reconciled:0,already_materialized:0}};
+  const providerId=queueProviderSubscriptionId(item);
+  if(providerId){
+    const provider=await db.from('provider_subscriptions').select('meta').eq('provider','bepaid').eq('provider_subscription_id',providerId).maybeSingle();
+    if(provider.error)throw new Error('recovery_repayment_provider_guard_lookup_failed');
+    if(provider.data?.meta?.repayment?.payment_link_id)return {success:true,no_writes:true,fulfillment_verified:false,repayment_route_only:true,claim_conflicts:1,results:{orders_reconciled:0,already_materialized:0}};
+  }
+  if(item.bepaid_uid){
+    const existing=await db.from('payments_v2').select('meta').eq('provider','bepaid').eq('provider_payment_id',item.bepaid_uid).maybeSingle();
+    if(existing.error)throw new Error('recovery_repayment_guard_lookup_failed');
+    if(existing.data?.meta?.replacement_receipt===true)return {success:true,no_writes:true,fulfillment_verified:false,repayment_route_only:true,claim_conflicts:1,results:{orders_reconciled:0,already_materialized:0}};
+  }
   return canonicalRecovery(db, options);
 }

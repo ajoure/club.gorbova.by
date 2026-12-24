@@ -1,16 +1,18 @@
+import { recoverInstallmentCheckout } from './installment-checkout-recovery.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { loadInstallmentRepaymentContext, quoteInstallmentRepayment } from './installment-repayment-context.ts';
 import { RepaymentPlanError } from './installment-repayment-plan.ts';
 
 export type RepaymentLinkRequest = {
-  action: 'quote' | 'create' | 'get_active'; order_id: string; payment_type: 'one_time' | 'subscription';
-  count?: number; interval_days?: number; expected_fingerprint?: string;
+  action: 'quote' | 'create' | 'get_active' | 'recover'; evidence_reference?: string; order_id: string; payment_type: 'one_time' | 'subscription';
+  count?: number; interval_days?: number; rounding_writeoff_confirmed?: boolean; expected_fingerprint?: string;
   replace_mandate_confirmed?: boolean; request_id?: string; reason?: string;
 };
 
 /** Called only after requirePaymentsEdit, inside the canonical public-link writer. */
 export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId: string, input: RepaymentLinkRequest) {
   const context = await loadInstallmentRepaymentContext(db, input.order_id);
+  if(input.action==='recover')return await recoverInstallmentCheckout(db,actorId,input.order_id,input.evidence_reference||'');
   if (input.action === 'get_active') {
     const { data: links, error } = await db.from('payment_links')
       .select('id,user_id,public_url,payment_type,currency,status,expires_at,created_at,meta')
@@ -23,9 +25,10 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     const now = Date.now();
     const active = (links || []).find(link => !link.expires_at || Date.parse(link.expires_at) > now);
     if (!active) return { success: true, active_link: null };
-    const owned=await db.from('installment_replacement_links').select('state').eq('link_id',active.id).maybeSingle();
+    const owned=await db.from('installment_replacement_links').select('state,order_id,subscription_v2_id,schedule_minor,remaining_minor,interval_days').eq('link_id',active.id).maybeSingle();
     if(owned.error||(owned.data&&owned.data.state!=='ready'))throw new RepaymentPlanError('repayment_cancel_requires_review');
     const repayment = (active.meta as Record<string, any> | null)?.repayment as Record<string, any> | undefined;
+    if(owned.data&&(owned.data.order_id!==context.order.id||owned.data.subscription_v2_id!==context.sub.id||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(repayment?.schedule_minor)||Number(owned.data.remaining_minor)!==Number(repayment?.remaining_minor)||Number(owned.data.interval_days)!==Number(repayment?.interval_days)))throw new RepaymentPlanError('invalid_repayment_link');
     if (!repayment || repayment.contract_version !== 1
       || repayment.original_order_id !== context.order.id
       || repayment.subscription_v2_id !== context.sub.id

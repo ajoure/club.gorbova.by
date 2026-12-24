@@ -1,3 +1,4 @@
+import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery,unprovenLegacyFailureRecovery} from '../_shared/bepaid-failed-attempt.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
 import { isIsolatedZg27SandboxNotification } from './zg27-sandbox-notification.ts';
@@ -1370,7 +1371,7 @@ Deno.serve(async (req) => {
     // renewal flows: it records money on the original order and never grants
     // or extends access.
     if (isExistingInstallmentRepaymentTracking(rawTrackingId)) {
-      return await handleExistingInstallmentRepaymentWebhook({
+      const dedicated = await handleExistingInstallmentRepaymentWebhook({
         supabase,
         body,
         rawTrackingId: String(rawTrackingId),
@@ -1379,7 +1380,18 @@ Deno.serve(async (req) => {
         upsertPayment: upsertPaymentV2,
         corsHeaders,
       });
+      if(dedicated.ok){
+        const receipt=await dedicated.clone().json();
+        if(receipt?.ok&&receipt?.payment_id&&transactionUid){
+          const fact=await supabase.from('payments_v2').select('order_id,status').eq('id',receipt.payment_id).eq('provider','bepaid').eq('provider_payment_id',transactionUid).maybeSingle();
+          if(fact.error)return new Response(JSON.stringify({ok:false,status:'repayment_queue_retry'}),{status:503,headers:{...corsHeaders,'Content-Type':'application/json'}});
+          if(fact.data?.status==='succeeded'&&fact.data.order_id){const closed=await supabase.from('payment_reconcile_queue').update({status:'materialized',processed_at:new Date().toISOString(),processed_order_id:fact.data.order_id,last_error:null}).eq('bepaid_uid',transactionUid).in('status',['pending','error']);if(closed.error)return new Response(JSON.stringify({ok:false,status:'repayment_queue_retry'}),{status:503,headers:{...corsHeaders,'Content-Type':'application/json'}});}
+        }
+      }
+      return dedicated;
     }
+
+    if(isRepaymentQueueItem({tracking_id:rawTrackingId,raw_payload:body}))return new Response(JSON.stringify({ok:false,status:'manual_review',reason:'repayment_tracking_required'}),{status:202,headers:{...corsHeaders,'Content-Type':'application/json'}});
 
     // B2: CRITICAL ALERT moved AFTER transactionUid/subscriptionId are defined
     if (rawTrackingId && !parsedOrderId && !rawTrackingId.startsWith('subv2:')) {
@@ -1421,6 +1433,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       const ignoreMeta = provSub?.meta as Record<string, unknown> | null;
+      if((ignoreMeta?.repayment as Record<string,unknown>|undefined)?.payment_link_id)return new Response(JSON.stringify({ok:false,status:'manual_review',reason:'repayment_tracking_required'}),{status:202,headers:{...corsHeaders,'Content-Type':'application/json'}});
       if (ignoreMeta?.ignore_provider_events === true || ignoreMeta?.ignore === true) {
         console.warn(`[WEBHOOK] IGNORED: provider_subscription ${subscriptionId} has ignore_provider_events flag`);
         await supabase.from('audit_logs').insert({

@@ -1,3 +1,4 @@
+import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import { queueProviderSubscriptionId } from "../_shared/bepaid-canonical-recovery.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { buildAdminNotifyMessage } from '../_shared/admin-notify-message.ts';
@@ -333,6 +334,8 @@ Deno.serve(async (req) => {
 
     for (const item of queueItems || []) {
       try {
+        if(isRepaymentQueueItem(item)){results.needs_review++;results.errors.push(item.id+': repayment_route_only');continue;}
+        if(item.bepaid_uid){const receipt=await supabase.from('payments_v2').select('meta').eq('provider','bepaid').eq('provider_payment_id',item.bepaid_uid).maybeSingle();if(receipt.error)throw new Error('repayment_guard_lookup_failed');if(receipt.data?.meta?.replacement_receipt===true){results.needs_review++;results.errors.push(item.id+': repayment_route_only');continue;}}
         // Recurring payments must resolve the provider-linked canonical graph
         // before any legacy/fuzzy profile or order matching below.
         if (queueProviderSubscriptionId(item) || item.tracking_id?.startsWith("subv2:")) {
@@ -840,11 +843,12 @@ Deno.serve(async (req) => {
         if (item.bepaid_uid) {
           const { data: existingPayment } = await supabase
             .from('payments_v2')
-            .select('id, order_id, orders_v2:order_id(order_number)')
+            .select('id, order_id, meta, orders_v2:order_id(order_number)')
             .eq('provider', 'bepaid')
             .eq('provider_payment_id', item.bepaid_uid)
             .maybeSingle();
           
+          if (existingPayment?.meta?.replacement_receipt===true){results.needs_review++;results.errors.push(item.id+': repayment_route_only');continue;}
           if (existingPayment?.order_id) {
             const existingOrderNumber = (existingPayment as any).orders_v2?.order_number || 'N/A';
             console.warn(`[BEPAID-AUTO-PROCESS] RECONCILE: Payment with bepaid_uid=${item.bepaid_uid} already exists (payment_id=${existingPayment.id}, order_id=${existingPayment.order_id}, order_number=${existingOrderNumber})`);

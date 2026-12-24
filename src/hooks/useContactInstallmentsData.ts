@@ -11,6 +11,8 @@ import { installmentFamilyBalance, installmentPaymentFamily, readInstallmentFami
  */
 
 export interface UiPlan {
+  roundingEligible?: boolean;
+  roundingWrittenOffMinor?: number;
   model?: string;
   dueBasis?: string;
   orderId: string;
@@ -49,11 +51,14 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   const perPayment = Number(
     factualProgress ? progress?.per_payment_byn : canonical.per_payment_byn ?? progress?.per_payment_byn ?? 0,
   );
+  const zg27=order.product_id==='e71c0dbb-baf2-4b6c-a950-bf0f728708af'&&!!meta.zg27_installment;
+  const roundingWrittenOffMinor=Number(meta.installment_rounding_writeoff_minor||0);
+  if(roundingWrittenOffMinor!==0&&(!zg27||roundingWrittenOffMinor!==1))manualReview=true;
   const effectiveTotal = Number(
     canonical.effective_total_byn ??
       progress?.effective_total_byn ??
       (perPayment && totalCycles ? perPayment * totalCycles : 0),
-  );
+  )-roundingWrittenOffMinor/100;
   let paidTotal = Number.NaN;
   let remainingTotal = Number.NaN;
   const factualPaid = Number(order?.paid_amount ?? 0);
@@ -94,7 +99,7 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   if (Array.isArray(order.provider_subscriptions)) {
     type ProviderSchedule = { state: string; provider: string; order_id: string | null; user_id: string | null; next_charge_at?: string | null };
     const terminal = new Set(['canceled', 'cancelled', 'failed', 'expired', 'completed', 'terminated']);
-    const supported = new Set(['active', 'trial', 'pending', 'past_due', 'unpaid', 'grace_period']);
+    const supported = new Set(['active', 'trial', 'pending', 'redirecting', 'failed_attempt', 'past_due', 'unpaid', 'grace_period']);
     const providers = (order.provider_subscriptions as ProviderSchedule[]).filter(p => !terminal.has(p.state));
     if (providers.some(p => p.provider !== 'bepaid' || p.order_id !== order.id || p.user_id !== order.user_id)
         || providers.some(p => !supported.has(p.state)) || providers.length > 1) {
@@ -115,6 +120,8 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   else if (paidTotal > 0) uiStatus = "active";
 
   return {
+    roundingEligible: zg27 && roundingWrittenOffMinor===0,
+    roundingWrittenOffMinor,
     model: canonical.model,
     dueBasis: canonical.due_basis,
     orderId: order.id,

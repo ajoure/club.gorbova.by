@@ -1,12 +1,16 @@
+import {escapeTelegramMarkdown,escapeHtml} from '../../supabase/functions/_shared/charge-reminder-scheduling';
 import {describe,it,expect,vi} from 'vitest';
-import {load} from './zg27-ingress-harness';
+import {load,loadText} from './zg27-ingress-harness';
+import {readFileSync} from 'node:fs';
+const nativeNotice=vi.hoisted(()=>vi.fn(async()=>({skipped:true})));
+vi.mock('../../supabase/functions/_shared/charge-lifecycle-notifications.ts',()=>({sendChargeLifecycleNotification:nativeNotice}));
 import {RepaymentPlanError} from '../../supabase/functions/_shared/installment-repayment-plan';
 import {handleExistingInstallmentRepaymentWebhook} from '../../supabase/functions/_shared/existing-installment-webhook';
 
 const orderId='00000000-0000-4000-8000-000000000001';
 const linkId='00000000-0000-4000-8000-000000000002';
 function fixture(){
- const owned:any={order_id:orderId,remaining_minor:86000,schedule_minor:[43000,43000],state:'ready',provider_subscription_id:null,interval_days:30,checkout_attempt_id:null};
+ const owned:any={subscription_v2_id:'sub',provider_dispatched_at:null,order_id:orderId,remaining_minor:86000,schedule_minor:[43000,43000],state:'ready',provider_subscription_id:null,interval_days:30,checkout_attempt_id:null};
  const link:any={id:linkId,user_id:'buyer',amount:43000,status:'active',url_token:'synthetic',meta:{repayment:{
   contract_version:1,replacement_v1:true,original_order_id:orderId,subscription_v2_id:'sub',agreement_model:'historical_manual_installment',
   preserves_purchase:true,changes_access:false,payment_type:'subscription',schedule_minor:[43000,43000],remaining_minor:86000,
@@ -15,8 +19,9 @@ function fixture(){
   fingerprint:'changed-by-atomic-cancel',balance:{remainingMinor:86000,paidCount:1},liveProviders:[]};
  const effects:any[]=[];
  const db:any={from(table:string){let mutation:any;const result=()=>({error:null,data:table==='installment_replacement_links'?owned:
+  table==='subscriptions_v2'?{id:'sub',user_id:'buyer',order_id:orderId,status:'active',meta:{},products_v2:{name:'Synthetic'}}:table==='payment_reconcile_queue'?(mutation?[{id:'queue'}]:{status:'materialized'}):
   table==='profiles'?{email:'synthetic@example.invalid',full_name:'Synthetic'}:table==='payment_links'?{id:linkId,meta:link.meta}:null});
-  const q:any={select(){return q;},eq(){return q;},is(){return q;},filter(){return q;},
+  const q:any={select(){return q;},eq(){return q;},is(){return q;},in(){return q;},filter(){return q;},
    update(value:any){mutation=value;effects.push([table,value]);if(table==='payment_links'&&value.meta)link.meta=value.meta;
     if(table==='installment_replacement_links')Object.assign(owned,value);return q;},insert(value:any){effects.push([table,value]);return q;},
    maybeSingle:async()=>result(),then(resolve:any){return Promise.resolve(mutation&&table==='installment_replacement_links'?{data:[{link_id:linkId}],error:null}:result()).then(resolve);}};
@@ -67,14 +72,29 @@ describe('owned installment replacement checkout/webhook',()=>{
   await expect(f.call()).rejects.toThrow('repayment_ownership_unproven');expect(f.fetch).toHaveBeenCalledOnce();
  });
  it('routes owned receipts to the atomic original-order RPC even if editable replacement marker is removed',async()=>{
-  const f=fixture();delete f.link.meta.repayment.replacement_v1;
+  const f=fixture();delete f.link.meta.repayment.replacement_v1;Object.assign(f.owned,{checkout_attempt_id:orderId,provider_dispatched_at:'2026-12-24T09:00:00Z'});
   const rpc=vi.fn(async()=>({data:{success:true,remaining_minor:43000},error:null}));f.db.rpc=rpc;
   const generic=vi.fn(()=>{throw Error('generic payment/grant forbidden');});
-  const input={supabase:f.db,body:{},rawTrackingId:`repayment:${linkId}:order:${orderId}`,subscription:{id:'new-provider'},
+  const input={supabase:f.db,body:{},rawTrackingId:`repayment:${linkId}:order:${orderId}:attempt:${orderId}`,subscription:{id:'new-provider'},
    transaction:{uid:'synthetic-paid',status:'successful',type:'payment',amount:43000,currency:'BYN',paid_at:'2026-12-24T10:00:00Z'},upsertPayment:generic,corsHeaders:{}};
   expect((await handleExistingInstallmentRepaymentWebhook(input)).status).toBe(200);
-  expect(rpc).toHaveBeenCalledExactlyOnceWith('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:'synthetic-paid',p_amount:43000,p_currency:'BYN',p_paid_at:'2026-12-24T10:00:00Z',p_provider_subscription:'new-provider',p_next_charge_at:null});
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:'synthetic-paid',p_amount:43000,p_currency:'BYN',p_paid_at:'2026-12-24T10:00:00Z',p_provider_subscription:'new-provider',p_next_charge_at:null,p_attempt:orderId});
   for(const patch of [{status:'authorized'},{type:'refund'},{type:'void'}])await handleExistingInstallmentRepaymentWebhook({...input,transaction:{...input.transaction,...patch}});
   expect(rpc).toHaveBeenCalledOnce();expect(generic).not.toHaveBeenCalled();
  });
+});
+
+it('owned failed_attempt composes PR840 accounting and the existing notice/outbox path',async()=>{
+ const f=fixture();Object.assign(f.owned,{checkout_attempt_id:orderId,provider_dispatched_at:'2026-12-24T09:00:00Z'});
+ const rpc=vi.fn(async()=>({data:{success:true,finite:true,stale:false,processed_order_id:orderId},error:null}));f.db.rpc=rpc;nativeNotice.mockClear();
+ const result=await handleExistingInstallmentRepaymentWebhook({supabase:f.db,body:{state:'failed_attempt',id:'sbs_synthetic'},rawTrackingId:`repayment:${linkId}:order:${orderId}:attempt:${orderId}`,subscription:{id:'sbs_synthetic'},transaction:{uid:'synthetic-failed',status:'failed',type:'payment',amount:43000,currency:'BYN',created_at:'2026-12-24T09:01:00Z'},upsertPayment:vi.fn(),corsHeaders:{}});
+ expect(result.status).toBe(200);expect(rpc).toHaveBeenCalledOnce();expect(rpc.mock.calls[0][0]).toBe('record_installment_replacement_failure_v1');expect(rpc.mock.calls[0][1]).toMatchObject({p_link:linkId,p_attempt:orderId,p_sub:'sub',p_provider:'sbs_synthetic',p_uid:'synthetic-failed'});
+ expect(nativeNotice).toHaveBeenCalledOnce();expect(nativeNotice.mock.calls[0][0]).toMatchObject({event:'installment_charge_failed',transactionUid:'synthetic-failed'});
+});
+it('fractional finite reminders preserve cents and unknown amounts do not become zero debt',()=>{
+ const text=readFileSync('supabase/functions/_shared/charge-lifecycle-notifications.ts','utf8')+'\nexport {renderTelegram,renderEmail};';
+ const h=loadText(text,{'./charge-reminder-scheduling.ts':{escapeTelegramMarkdown,escapeHtml}}).exports;
+ const args={event:'installment_charge_failed',productName:'Synthetic',amount:296.66,currency:'BYN'};
+ expect(h.renderTelegram(args)).toContain('296.66');expect(h.renderEmail(args).html).toContain('296.66');
+ expect(h.renderTelegram({...args,amount:0})).not.toContain('Сумма:');expect(h.renderTelegram(args)).not.toContain('/settings/payment-methods');
 });

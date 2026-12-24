@@ -1,5 +1,5 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { moneyMinor, repaymentBalance, RepaymentPlanError, splitRemainingDebt } from './installment-repayment-plan.ts';
+import { moneyMinor, repaymentBalance, RepaymentPlanError, repaymentSchedule } from './installment-repayment-plan.ts';
 import { loadInstallmentPaymentFamily } from './installment-payment-family-context.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -73,19 +73,23 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   const family = await loadInstallmentPaymentFamily(db, order);
   if (family.orders[0]?.meta?.manual_review) throw new RepaymentPlanError('installment_agreement_requires_review');
   const payments = family.payments;
+  const adjustment = await db.from('installment_rounding_adjustments').select('minor').eq('order_id',order.id).maybeSingle();
+  if(adjustment.error)throw new RepaymentPlanError('repayment_read_failed');
+  const writtenOffMinor=adjustment.data ? Number(adjustment.data.minor) : 0;
+  if(writtenOffMinor!==0 && (writtenOffMinor!==1 || order.product_id!=='e71c0dbb-baf2-4b6c-a950-bf0f728708af' || !orderMeta?.zg27_installment))throw new RepaymentPlanError('repayment_rounding_not_allowed');
   const balance = repaymentBalance({ orderId: order.id, userId: order.user_id, currency: order.currency,
-    total: agreement.effective_total_byn, payments: payments.map(payment => ({ ...payment, order_id: order.id })) });
+    total: Number(agreement.effective_total_byn)-writtenOffMinor/100, payments: payments.map(payment => ({ ...payment, order_id: order.id })) });
   const fingerprintInput = JSON.stringify({ graph, order: order.updated_at, sub: sub.updated_at,
     providers: providers.map(p => [p.id, p.updated_at, p.state]).sort(),
     family: family.orders.map(row => [row.id, row.meta?.parent_order_id, row.is_deleted]).sort(),
     payments: payments.map(p => [p.id, p.order_id, p.updated_at, p.status, p.amount, p.refunded_amount, p.is_deleted]).sort() });
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprintInput));
   const fingerprint = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-  return { order, sub, providers, liveProviders, agreement, balance, fingerprint, graph, payments };
+  return { order, sub, providers, liveProviders, agreement, balance, fingerprint, graph, payments, writtenOffMinor };
 }
 
 export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loadInstallmentRepaymentContext>>, input: {
-  count?: number; payment_type: 'one_time' | 'subscription'; interval_days?: number;
+  count?: number; payment_type: 'one_time' | 'subscription'; interval_days?: number; rounding_writeoff_confirmed?: boolean;
 }) {
   if (!['one_time', 'subscription'].includes(input.payment_type)) throw new RepaymentPlanError('invalid_payment_type');
 
@@ -94,7 +98,9 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
   const count = input.payment_type==='one_time' ? 1 : input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
   const remainingCycles = Math.max(1, context.agreement.billing_cycles-context.balance.paidCount);
   if(count>remainingCycles)throw new RepaymentPlanError('repayment_schedule_cannot_grow');
-  const scheduleMinor = splitRemainingDebt(context.balance.remainingMinor, count);
+  const roundingAllowed=input.rounding_writeoff_confirmed===true;
+  if(roundingAllowed && (input.payment_type!=='subscription'||context.writtenOffMinor))throw new RepaymentPlanError('repayment_rounding_not_allowed');
+  const {scheduleMinor,roundingMinor}=repaymentSchedule(context.balance.remainingMinor,count,roundingAllowed,context.order.product_id==='e71c0dbb-baf2-4b6c-a950-bf0f728708af'&&!!context.order.meta?.zg27_installment);
   const intervalDays = input.interval_days ?? context.agreement.interval_days ?? 30;
   if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 366) throw new RepaymentPlanError('invalid_repayment_interval');
   const uniform = scheduleMinor.every(n => n === scheduleMinor[0]);
@@ -105,7 +111,7 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
     contract_version: 1, replacement_v1:true, expected_schedule:context.graph||[], agreement_model: context.agreement.model, original_order_id: context.order.id, subscription_v2_id: context.sub.id,
     currency: context.order.currency, total_minor: context.balance.totalMinor,
     paid_minor: context.balance.paidMinor, paid_count: context.balance.paidCount,
-    remaining_minor: context.balance.remainingMinor, schedule_minor: scheduleMinor,
+    remaining_minor: context.balance.remainingMinor-roundingMinor, rounding_minor: roundingMinor, rounding_writeoff_confirmed: roundingAllowed, schedule_minor: scheduleMinor,
     interval_days: intervalDays, payment_type: input.payment_type,
     replaces_live_mandate: context.liveProviders.length > 0, fingerprint: context.fingerprint,
     replaces_provider_subscription_id: context.liveProviders[0]?.provider_subscription_id ?? null,

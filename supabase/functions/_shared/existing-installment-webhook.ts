@@ -1,10 +1,11 @@
+import { handleBepaidFailedAttempt } from './bepaid-failed-attempt.ts';
 /* eslint-disable @typescript-eslint/no-explicit-any -- bePaid webhook shapes vary by event and are runtime-validated below */
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { createBepaidAuthHeader, getBepaidCredsStrict, isBepaidCredsError } from './bepaid-credentials.ts';
 
 type UpsertPayment = (db: any, payload: Record<string, any>, prefix: string) => Promise<{ id: string | null; action: string; error?: string }>;
 
-const TRACKING = /^repayment:([0-9a-f-]{36}):order:([0-9a-f-]{36})$/i;
+const TRACKING = /^repayment:([0-9a-f-]{36}):order:([0-9a-f-]{36})(?::attempt:([0-9a-f-]{36}))?$/i;
 const terminalProviderStates = new Set(['canceled', 'cancelled', 'failed', 'expired', 'completed', 'terminated']);
 
 function response(body: Record<string, unknown>, status: number, corsHeaders: Record<string, string>) {
@@ -41,15 +42,23 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
       || repayment.preserves_purchase !== true || repayment.changes_access !== false) {
     return response({ ok: false, status: 'manual_review', reason: 'repayment_link_mismatch' }, 202, corsHeaders);
   }
-  const ownership=await supabase.from('installment_replacement_links').select('order_id').eq('link_id',linkId).maybeSingle();
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,subscription_v2_id,checkout_attempt_id,provider_dispatched_at').eq('link_id',linkId).maybeSingle();
   if(ownership.error||(repayment.replacement_v1&&!ownership.data))return response({ok:false,status:'manual_review',reason:'replacement_ownership_unproven'},202,corsHeaders);
   if(ownership.data){
+    const bankAttempt=match[3]||null;
+    if(!bankAttempt||bankAttempt!==ownership.data.checkout_attempt_id||!ownership.data.provider_dispatched_at)return response({ok:false,status:'manual_review',reason:'replacement_attempt_unproven'},202,corsHeaders);
+    if(providerState==='failed_attempt'&&transactionStatus==='failed'&&!isRefund){
+      const target=await supabase.from('subscriptions_v2').select('*,products_v2:product_id(name),tariffs:tariff_id(name)').eq('id',ownership.data.subscription_v2_id).maybeSingle();
+      if(target.error||!target.data)return response({ok:false,status:'failure_write_requires_review'},503,corsHeaders);
+      const scoped=new Proxy(supabase,{get(client,key){if(key==='rpc')return (name:string,args:any,options?:any)=>name==='record_bepaid_failed_attempt_v1'?client.rpc('record_installment_replacement_failure_v1',{...args,p_link:linkId,p_attempt:bankAttempt},options):client.rpc(name,args,options);const value=Reflect.get(client,key);return typeof value==='function'?value.bind(client):value;}});
+      return await handleBepaidFailedAttempt(scoped,target.data,subscriptionId,{...transaction,currency:transaction?.currency||body?.plan?.currency,message:transaction?.message||body?.message},corsHeaders);
+    }
     if(!['successful','settled'].includes(transactionStatus))return response({ok:true,status:'waiting'},200,corsHeaders);
     if(isRefund||!['payment','capture'].includes(transactionType))return response({ok:false,status:'manual_review'},202,corsHeaders);
     const renew=body?.renew_at||subscription?.renew_at;
     const nextCharge=typeof renew==='string'&&Number.isFinite(Date.parse(renew))?new Date(renew).toISOString():null;
-    const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:transactionUid,p_amount:transaction.amount,p_currency:transaction.currency,p_paid_at:transaction.paid_at,p_provider_subscription:subscriptionId||null,p_next_charge_at:nextCharge});
-    return response(result.error?{ok:false,status:'manual_review',reason:'replacement_receipt_requires_review'}:{ok:true,...result.data},result.error?202:200,corsHeaders);
+    const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:transactionUid,p_amount:transaction.amount,p_currency:transaction.currency,p_paid_at:transaction.paid_at,p_provider_subscription:subscriptionId||null,p_next_charge_at:nextCharge,p_attempt:bankAttempt});
+    return response(result.error?{ok:false,status:'manual_review',reason:'replacement_receipt_requires_review'}:{ok:true,...result.data},result.error?(/^(P0001|22)/.test(result.error.code||'')?202:503):200,corsHeaders);
   }
   const manual = repayment.agreement_model === 'historical_manual_installment' && !repayment.replacement_v1;
   const isSubscription = repayment.payment_type === 'subscription';

@@ -71,3 +71,11 @@ export function isInstallmentIntent(meta: Record<string, unknown> | null | undef
     || block.as_finite_subscription === true || meta?.payment_method === 'internal_installment'
     || Number(meta?.installment_count ?? block.billing_cycles ?? 0) >= 2;
 }
+
+/** Explicit concession, never an invented successful payment. */
+export function repaymentSchedule(remainingMinor: number, count: number, allowRounding: boolean, zg27: boolean) {
+  const normal = splitRemainingDebt(remainingMinor, count);
+  if (!allowRounding) return { scheduleMinor: normal, roundingMinor: 0 };
+  if (!zg27 || count < 2 || remainingMinor % count !== 1) throw new RepaymentPlanError('repayment_rounding_not_allowed');
+  return { scheduleMinor: splitRemainingDebt(remainingMinor - 1, count), roundingMinor: 1 };
+}
