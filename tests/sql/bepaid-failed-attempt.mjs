@@ -1,3 +1,4 @@
+import ts from 'typescript';import {runInNewContext} from 'node:vm';
 // Isolated PostgreSQL; no production URL or business calls.
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
@@ -34,6 +35,16 @@ try{
  const unknown=(await one`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider','unknown-amount',0,'BYN',${failureAt},'declined',false) result`)[0].result;
  assert.equal(unknown.finite,true);
  assert.equal((await one`SELECT meta->>'attempted_amount_unknown' flag FROM payments_v2 WHERE id=${unknown.payment_id}`)[0].flag,'true');
+ // Legacy active+failed fact is retained, not duplicated or overwritten by NULL amount.
+ await one`UPDATE provider_subscriptions SET state='active'`;await one`UPDATE subscriptions_v2 SET status='active' WHERE id=${sub}`;
+ await one`INSERT INTO payments_v2(order_id,user_id,amount,currency,status,provider,provider_payment_id,meta) VALUES(${historical},${ids.user},250,'BYN','failed','bepaid','legacy-failed','{"bepaid_subscription_id":"synthetic-provider"}'::jsonb)`;
+ const legacyAt=new Date(Date.now()-60000).toISOString();
+ const legacy=(await one`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider','legacy-failed',0,'BYN',${legacyAt},'declined',false) result`)[0].result;
+ assert.equal(legacy.processed_order_id,historical);assert.equal(Number((await one`SELECT amount FROM payments_v2 WHERE provider_payment_id='legacy-failed'`)[0].amount),250);
+ await one`UPDATE subscriptions_v2 SET status='active' WHERE id=${sub}`;
+ assert.equal((await one`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider','legacy-failed',0,'BYN',${legacyAt},'declined',false) result`)[0].result.stale,true);
+ assert.equal((await one`SELECT status FROM subscriptions_v2 WHERE id=${sub}`)[0].status,'active');
+ await assert.rejects(one.begin(async db=>{await db.unsafe("SET LOCAL request.jwt.claim.role='authenticated'");await call(db);}),/service_only/);
  for(const role of ['anon','authenticated'])await assert.rejects(one.begin(async db=>{await db.unsafe('SET LOCAL ROLE '+role);await call(db);}),/permission denied/);
  await assert.rejects(call(one,'future',new Date(Date.now()+86400000).toISOString()),/invalid_failure_fact/);
  await one`DELETE FROM payments_v2 WHERE provider_payment_id='later-success'`;await one`UPDATE provider_subscriptions SET state='failed'`;assert.equal((await call(one,'terminal-late'))[0].result.stale,true);
@@ -42,6 +53,20 @@ try{
  const claim=(db)=>db`SELECT * FROM claim_notification_outbox_slot(${ids.user},'email','subscription_charge_failed',${'subscription_charge_failed:'+sub+':day:today:email'})`;
  const notices=await Promise.all([claim(one),claim(two)]);assert.equal(notices.filter(x=>x[0].claimed).length,1);
  await one`UPDATE notification_outbox SET status='sent'`;assert.equal((await claim(one))[0].claimed,false);
+ // Execute the actual lifecycle claim wrapper against the real native RPC.
+ const lifecycle={};runInNewContext(ts.transpileModule(readFileSync('supabase/functions/_shared/charge-lifecycle-notifications.ts','utf8')+'\nexport {claimSlot};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:lifecycle,require:()=>({}),console});
+ const nativeClient=db=>({rpc:async(_name,p)=>({data:await db`SELECT * FROM claim_notification_outbox_slot(${p.p_user_id},${p.p_channel},${p.p_message_type},${p.p_idempotency_key},${p.p_source},${db.json(p.p_meta)}::jsonb)`,error:null}),from:()=>({select:()=>({eq:(_col,key)=>({maybeSingle:async()=>({data:(await db`SELECT meta FROM notification_outbox WHERE idempotency_key=${key}`)[0]||null,error:null})})}),update:patch=>({eq:async(_col,key)=>{await db`UPDATE notification_outbox SET status=${patch.status},blocked_reason=${patch.blocked_reason||null},meta=coalesce(meta,'{}')||${db.json(patch.meta||{})}::jsonb WHERE idempotency_key=${key}`;return {error:null};}})})});
+ const rateMeta={event:'subscription_charge_failed',subscription_v2_id:sub,failure_notification_window:'2099-01-01'};
+ const keys=['rate-a','rate-b'].map(transactionUid=>lifecycle.buildIdempotencyKey({event:'subscription_charge_failed',subscriptionV2Id:sub,transactionUid},'email'));
+ const winners=await Promise.all([one,two].map((db,i)=>lifecycle.claimSlot(nativeClient(db),ids.user,'email','subscription_charge_failed',keys[i],rateMeta)));
+ assert.equal(winners.filter(x=>x.claimed).length,1);
+ const winning=keys[winners.findIndex(x=>x.claimed)];
+ await one`UPDATE notification_outbox SET status='sent' WHERE idempotency_key=${winning}`;
+ assert.equal((await lifecycle.claimSlot(nativeClient(one),ids.user,'email','subscription_charge_failed',winning,{...rateMeta,failure_notification_window:'2099-01-02'})).claimed,false);
+ await one`UPDATE notification_outbox SET status='failed' WHERE idempotency_key=${winning}`;
+ const oldMode=await lifecycle.claimSlot(nativeClient(one),ids.user,'email','subscription_charge_failed',winning,{event:'subscription_charge_failed',subscription_v2_id:sub});
+ assert.equal(oldMode.claimed,false);assert.equal(oldMode.reason,'delivery_requires_review');
+ console.log('PASS actual wrapper/native RPC: distinct UID daily race, same UID next-day replay, legacy callback unknown hold');
  console.log('PASS native outbox concurrent daily slot and sent replay suppression');
  console.log('PASS concurrent UID dedup, past_due, provider failure, historical stale success guard, settled UID conflict, browser ACL');
 }finally{await one?.end();await two?.end();if(started)execFileSync(join(bin,'pg_ctl'),['-D',join(dir,'db'),'-m','fast','-w','stop']);rmSync(dir,{recursive:true,force:true});}
