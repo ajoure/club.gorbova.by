@@ -150,18 +150,19 @@ export async function createPaymentCheckout(params: CreateCheckoutParams): Promi
       tariffId: tariff_id, offerId: offer_id,
       amountMinor: requestedAmount,
       currency: params.currency ?? 'BYN',
+      serverPaymentLinkId: typeof extraMeta.payment_link_id === 'string' ? extraMeta.payment_link_id : undefined,
       adminAmountOverride: params.admin_amount_override === true && actor_type === 'admin' });
     if (zg27Quote.applicable) {
       if (Number(params.customer_credit_requested_minor ?? 0) !== 0 || Number(params.partner_bonus_requested_minor ?? 0) !== 0)
         return { success: false, error: 'zg27_fixed_price_required' };
-      extraMeta = { ...extraMeta, ...(zg27Quote.amounts.length > 1 ? {zg27_mandate_state:'pending_mandate'} : {}), zg27_checkout_quote: zg27Quote,
+      extraMeta = { ...extraMeta, ...(extraMeta.zg27_installment ? {zg27_mandate_state:'pending_mandate'} : {}), zg27_checkout_quote: zg27Quote,
         course_access: { kind: 'fixed_exclusive_end', timezone: 'Europe/Minsk', end_exclusive: zg27Quote.accessEndExclusive } };
     }
   } catch (error) {
     return { success: false, error: error instanceof Zg27CheckoutError ? error.code : 'zg27_eligibility_unavailable' };
   }
   let hostedPlan;
-  if (zg27Quote.applicable && payment_type === 'subscription' && zg27Quote.amounts.length > 1) {
+  if (zg27Quote.applicable && extraMeta.zg27_installment && payment_type === 'subscription' && zg27Quote.amounts.length > 1) {
     try {
       hostedPlan = validateZg27HostedMeta(extraMeta, product_id, tariff_id, user_id);
       if (hostedPlan.offer_id !== offer_id || hostedPlan.total_minor !== zg27Quote.totalMinor
@@ -178,7 +179,7 @@ export async function createPaymentCheckout(params: CreateCheckoutParams): Promi
   try {
     requireZg27InstallmentExecution({ productId: product_id,
       count: hostedPlan ? hostedPlan.amounts_minor.length : payment_type === 'subscription' ? 2 : 1,
-      mode: hostedPlan ? hostedPlan.model : 'provider_managed' });
+      mode: hostedPlan ? hostedPlan.model : extraMeta.installment?.model ?? 'provider_managed' });
   } catch {
     return { success: false, error: 'zg27_requires_application_managed_installments',
       message: 'Автоматическая рассрочка пока недоступна. Можно выбрать полную оплату на странице программы.' };

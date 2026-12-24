@@ -4,13 +4,15 @@
 export type InstallmentPlanInput = {
   total_amount_kopecks: number;
   selected_cycles: number;
+  /** Server product policy; never taken from checkout request fields. */
+  rounding_policy?: "floor_to_kopeck";
 };
 
 export type InstallmentPlanResult = {
   per_payment_kopecks: number;
   effective_total_kopecks: number;
   rounding_delta_kopecks: number;
-  rounding_mode: "ceil_to_whole_byn";
+  rounding_mode: "ceil_to_whole_byn" | "floor_to_kopeck";
   cycles: number;
 };
 
@@ -43,7 +45,8 @@ export function calculateInstallmentPlan(
   // На уровне копеек это = ceil(total / N / 100) * 100.
   const totalByn = total / 100;
   const perPaymentByn = Math.ceil(totalByn / cycles);
-  const perPayment = perPaymentByn * 100;
+  const perPayment = input.rounding_policy === "floor_to_kopeck"
+    ? Math.floor(total / cycles) : perPaymentByn * 100;
   const effectiveTotal = perPayment * cycles;
   const rounding = effectiveTotal - total;
   if (Math.abs(rounding) >= cycles * 100) {
@@ -56,7 +59,7 @@ export function calculateInstallmentPlan(
     per_payment_kopecks: perPayment,
     effective_total_kopecks: effectiveTotal,
     rounding_delta_kopecks: rounding,
-    rounding_mode: "ceil_to_whole_byn",
+    rounding_mode: input.rounding_policy ?? "ceil_to_whole_byn",
     cycles,
   };
 }

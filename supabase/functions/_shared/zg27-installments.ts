@@ -45,7 +45,7 @@ export function validateZg27InstallmentContract(raw: unknown, productId: string,
 /** Provider-uniform routes cannot represent the approved final remainder. */
 export function requireZg27InstallmentExecution(input: { productId: string; count: number; mode: string }) {
   if (input.productId === ZG27_PRODUCT_ID && (!Number.isInteger(input.count) || input.count < 1 || input.count > 3
-    || (input.count > 1 && input.mode !== ZG27_INSTALLMENT_MODEL))) {
+    || (input.count > 1 && ![ZG27_INSTALLMENT_MODEL, 'bepaid_finite_subscription'].includes(input.mode)))) {
     throw new Error('zg27_requires_application_managed_installments');
   }
 }

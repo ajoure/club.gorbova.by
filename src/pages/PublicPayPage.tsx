@@ -110,6 +110,7 @@ export default function PublicPayPage() {
   const { token } = useParams<{ token: string }>();
   const { user } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
+  const [finiteConsent, setFiniteConsent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [conflictData, setConflictData] = useState<SubscriptionConflictInfo | null>(null);
@@ -233,7 +234,7 @@ export default function PublicPayPage() {
     setActiveSubscriptionData(null);
 
     try {
-      const body: Record<string, unknown> = { url_token: token };
+      const body: Record<string, unknown> = { url_token: token, finite_consent: finiteConsent };
       if (payerEmail) body.email = payerEmail;
       if (replacementId) body.replacement_of_subscription_v2_id = replacementId;
       if (providerChoice) body.provider_choice = providerChoice;
@@ -620,7 +621,7 @@ export default function PublicPayPage() {
                     Итого: {linkInfo.installment.total_installment_amount} {linkInfo.currency}
                   </p>
                   <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                    Сумма платежа округлена до целых {linkInfo.currency}. Итог рассрочки рассчитан с учётом выбранного срока и может отличаться от полной цены ({linkInfo.installment.total_amount} {linkInfo.currency}).
+                    {isZg27 ? 'Платежи равны, округление вниз до копейки; разница списывается после последнего платежа.' : <>Сумма платежа округлена до целых {linkInfo.currency}.</>} Итог рассрочки рассчитан с учётом выбранного срока и может отличаться от полной цены ({linkInfo.installment.total_amount} {linkInfo.currency}).
                     Вас перенаправит на защищённую страницу bePaid для оформления рассрочки. bePaid автоматически спишет {linkInfo.installment.selected_installment_months} платежей раз в {linkInfo.installment.interval_days ?? 30} дней и завершит подписку.
                   </p>
                 </div>
@@ -741,7 +742,7 @@ export default function PublicPayPage() {
                   value={selectedMethod}
                   onValueChange={setSelectedMethod}
                   className="space-y-2"
-                  disabled={isProcessing || savedCardProcessing}
+                  disabled={isProcessing || savedCardProcessing || (isZg27 && isInstallment && !zg27Plan && linkInfo.installment?.rounding_mode === 'floor_to_kopeck' && !finiteConsent)}
                 >
                   {savedCards!.map((card) => (
                     <Label
@@ -783,6 +784,12 @@ export default function PublicPayPage() {
               </Alert>
             )}
 
+            {isZg27 && isInstallment && !zg27Plan && linkInfo.installment?.rounding_mode === 'floor_to_kopeck' && (
+              <label className="flex items-start gap-3 text-sm text-left mb-4">
+                <Checkbox checked={finiteConsent} onCheckedChange={v => setFiniteConsent(v === true)} />
+                <span>Разрешаю {linkInfo.installment?.selected_installment_months} автоматических платежа по {linkInfo.installment?.per_payment_amount} {linkInfo.currency}, каждые {linkInfo.installment?.interval_days ?? 30} дней. После последнего платежа списания прекращаются.</span>
+              </label>
+            )}
             {!needsIdentity && !needsProviderChoice && !isProviderMisconfigured && !activeSubscriptionData && (
               <Button
                 size="lg"
@@ -797,7 +804,7 @@ export default function PublicPayPage() {
                     handlePayWithSession(choice);
                   }
                 }}
-                disabled={isProcessing || savedCardProcessing}
+                disabled={isProcessing || savedCardProcessing || (isZg27 && isInstallment && !zg27Plan && linkInfo.installment?.rounding_mode === 'floor_to_kopeck' && !finiteConsent)}
               >
                 {(isProcessing || savedCardProcessing) ? (
                   <><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Обработка...</>

@@ -1,6 +1,4 @@
 import { assertZg27Checkout, requireZg27Recipient, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
-import { zg27InstallmentContract } from '../_shared/zg27-installments.ts';
-import { freezeZg27Consent } from '../_shared/zg27-hosted-installments.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 /**
  * public-create-installment-link
@@ -133,30 +131,17 @@ Deno.serve(async (req) => {
     }
 
     if (product_id === ZG27_PRODUCT_ID) {
-      try {
-        await requireZg27Recipient(req, supabase, authUserId);
-        const quote = await assertZg27Checkout({ db: supabase, userId: authUserId, productId: product_id,
-          tariffId: tariff_id, offerId: offer_id });
-        if (!quote.applicable || addon_offer_ids.length) return errorResponse('zg27_fixed_price_required', 403);
-        const plan = zg27InstallmentContract({ productId: product_id, tariffId: tariff_id, offerId: offer_id,
-          offerTariffId: offer.tariff_id, amountByn: Number(offer.amount), currency: 'BYN', count: Number(offer.installment_count),
-          intervalDays: Number(offer.installment_interval_days), firstDelayDays: Number(offer.first_payment_delay_days) });
-        const consent = freezeZg27Consent(plan, body.zg27_consent, authUserId!);
-        const token = crypto.randomUUID();
-        const origin = CANONICAL_PUBLIC_HOST;
-        const publicUrl = `${origin}/pay/${token}`;
-        const { data: scopedLink, error } = await supabase.from('payment_links').insert({
-          product_id, tariff_id, offer_id, amount: plan.total_minor, currency: 'BYN', payment_type: 'subscription',
-          status: 'active', user_id: authUserId, created_by: authUserId, max_uses: 1,
-          url_token: token, public_url: publicUrl, expires_at: new Date(Date.now() + 86400000).toISOString(),
-          meta: { auth_policy: 'required', source: 'zg27_hosted_installment', zg27_installment: plan,
-            zg27_schedule_consent: consent, installment_count: plan.amounts_minor.length },
-        }).select('id,url_token,public_url').single();
-        if (error || !scopedLink) return errorResponse('zg27_link_creation_failed', 500);
-        return jsonResponse({ success: true, url_token: scopedLink.url_token, public_url: scopedLink.public_url,
-          installment: { amounts_minor: plan.amounts_minor, total_minor: plan.total_minor, interval_days: 30 } });
-      } catch (error) {
-        return errorResponse(error instanceof Zg27CheckoutError ? error.code : 'zg27_schedule_consent_required', error instanceof Zg27CheckoutError ? error.status : 403);
+      await requireZg27Recipient(req, supabase, authUserId);
+      await assertZg27Checkout({db: supabase, userId: authUserId, productId: product_id,
+        tariffId: tariff_id, offerId: offer_id});
+      if (addon_offer_ids.length) return errorResponse('zg27_fixed_price_required', 403);
+      const consent = body.zg27_consent as any;
+      if (consent?.accepted !== true) return errorResponse('zg27_schedule_consent_required', 403);
+      const finite = calculateInstallmentPlan({total_amount_kopecks:Math.round(Number(offer.amount)*100),
+        selected_cycles:Number(offer.installment_count),rounding_policy:'floor_to_kopeck'});
+      if (consent.total_minor !== finite.effective_total_kopecks || consent.policy_version !== 'zg27-v1'
+        || consent.interval_days !== 30 || JSON.stringify(consent.amounts_minor) !== JSON.stringify(Array(finite.cycles).fill(finite.per_payment_kopecks))) {
+        return errorResponse('zg27_schedule_consent_required', 403);
       }
     }
 
@@ -190,12 +175,21 @@ Deno.serve(async (req) => {
       plan = calculateInstallmentPlan({
         total_amount_kopecks: totalKopecks,
         selected_cycles: selectedMonths,
+        ...(product_id === ZG27_PRODUCT_ID ? {rounding_policy: "floor_to_kopeck" as const} : {}),
       });
     } catch (e) {
       if (e instanceof InstallmentPlanError) {
         return errorResponse(e.code, 400);
       }
       throw e;
+    }
+    if (product_id === ZG27_PRODUCT_ID) {
+      const consent = body.zg27_consent as any;
+      if (consent?.accepted !== true || consent.policy_version !== 'zg27-v1'
+        || consent.total_minor !== plan.effective_total_kopecks || consent.interval_days !== 30
+        || JSON.stringify(consent.amounts_minor) !== JSON.stringify(Array(selectedMonths).fill(plan.per_payment_kopecks))) {
+        return errorResponse('zg27_schedule_consent_required', 403);
+      }
     }
     const perPaymentByn = kopecksToDecimal(plan.per_payment_kopecks);
     if (perPaymentByn < 1) {
@@ -353,6 +347,7 @@ Deno.serve(async (req) => {
 
     const meta = {
       source: 'landing_payment_dialog_installment',
+      ...(product_id === ZG27_PRODUCT_ID ? {finite_schedule_consent: {accepted:true,user_id:authUserId,accepted_at:new Date().toISOString(),amounts_minor:Array(selectedMonths).fill(plan.per_payment_kopecks),total_minor:plan.effective_total_kopecks,interval_days:30}} : {}),
       internal: false,
       // Stage 1 canonical marker at link.meta root — payment_flow не трогаем.
       payment_method: 'internal_installment',
@@ -423,6 +418,7 @@ Deno.serve(async (req) => {
       },
     });
   } catch (e) {
+    if (e instanceof Zg27CheckoutError) return errorResponse(e.code, e.status);
     console.error('[public-create-installment-link] unexpected error:', e);
     return errorResponse('internal_error', 500);
   }

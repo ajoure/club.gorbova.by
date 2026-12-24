@@ -1,3 +1,6 @@
+import * as finiteRetry from '../../supabase/functions/_shared/installment-retry-policy';
+import * as finiteNotifications from '../../supabase/functions/_shared/charge-notification-policy';
+import * as finitePlan from '../../supabase/functions/_shared/calculate-installment-plan';
 import { ensureZg27PendingSubscription, requireZg27ReadySubscription, requireZg27ActivatedSubscription } from '../../supabase/functions/_shared/zg27-subscription';
 import { settleZg27InstallmentReceipt } from '../../supabase/functions/_shared/zg27-installment-receipt';
 import { resolveZg27DebtToken } from '../../supabase/functions/_shared/zg27-debt-proof';
@@ -75,7 +78,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
     expect(payload.checkout.additional_data).toBeUndefined(); expect(payload.checkout.settings.save_card_toggle).toBeUndefined();
     expect(h.effects).not.toHaveBeenCalled();
   });
-  it('actual public creation returns a recipient-bound finite subscription TOTAL link after explicit agreement',async()=>{
+  it('new writer refuses old unequal consent while existing hosted links remain readable',async()=>{
     const f=fixture(); f.tables.products_v2=[{id:f.order.product_id,is_active:true}];
     f.tables.tariffs=[{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true}];
     f.tables.tariff_offers=[{id:'offer',tariff_id:f.order.tariff_id,is_active:true,offer_type:'pay_now',amount:890,payment_method:'internal_installment',installment_count:3,
@@ -84,14 +87,16 @@ describe('hosted finite contract and verified receipt handoff', () => {
     const h=load('supabase/functions/public-create-installment-link/index.ts',{
       'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID},
       '../_shared/sales-runtime/checkout-auth.ts':{cbAlumniOfferAllowed:async()=>true},
+      '../_shared/calculate-installment-plan.ts':finitePlan,
       '../_shared/zg27-checkout-guard.ts':checkoutGuard,'../_shared/zg27-installments.ts':installment,'../_shared/zg27-hosted-installments.ts':hosted,
       '../_shared/cors.ts':{jsonResponse:(body:any,status=200)=>new Response(JSON.stringify(body),{status}),errorResponse:(error:string,status:number)=>new Response(JSON.stringify({error}),{status})},
     });
     const response=await h.handler(new Request('https://synthetic.invalid',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({
       product_id:f.order.product_id,tariff_id:f.order.tariff_id,offer_id:'offer',zg27_consent:f.raw})}));
-    expect(response.status).toBe(200);expect(f.tables.payment_links).toHaveLength(1);
-    expect(f.tables.payment_links[0]).toMatchObject({amount:89000,payment_type:'subscription',user_id:'user',meta:{zg27_schedule_consent:{accepted:true,user_id:'user'}}});
-    expect(h.effects).not.toHaveBeenCalled();
+    expect(response.status).toBe(403);expect(f.tables.payment_links).toHaveLength(0);
+    expect(await response.json()).toMatchObject({error:'zg27_schedule_consent_required'});
+    f.tables.payment_links.push({id:'legacy',url_token:'legacy-token',product_id:f.order.product_id,
+      tariff_id:f.order.tariff_id,offer_id:'offer',amount:89000,payment_type:'subscription',currency:'BYN',status:'active',user_id:'user',meta:f.order.meta});
     const get=load('supabase/functions/public-checkout/index.ts',{
       'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-checkout-guard.ts':checkoutGuard,'../_shared/zg27-hosted-installments.ts':hosted,
       '../_shared/cors.ts':{jsonResponse:(body:any,status=200)=>new Response(JSON.stringify(body),{status}),errorResponse:(error:string,status:number)=>new Response(JSON.stringify({error}),{status})},
@@ -325,4 +330,21 @@ describe('hosted finite contract and verified receipt handoff', () => {
     if(kind==='refund') f.pay.refunded_amount=1; if(kind==='missing-consent') f.order.meta.zg27_schedule_consent.accepted=false;
     await expect(handoffZg27HostedReceipt(f.db,'order','pay',f.tx)).rejects.toThrow(); expect(f.writes).toEqual([]);
   });
+});
+
+it('new public ZG27 uses the existing finite writer with equal kopecks, no hosted graph or bank call',async()=>{
+ const f=fixture();f.tables.audit_logs=[];f.tables.products_v2=[{id:f.order.product_id,is_active:true}];f.tables.tariffs=[{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true}];
+ f.tables.tariff_offers=[{id:'offer',tariff_id:f.order.tariff_id,is_active:true,offer_type:'pay_now',amount:890,payment_method:'internal_installment',installment_count:3,installment_interval_days:30,first_payment_delay_days:0,meta:{installment:{max_charge_attempts:3}},tariffs:{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true,products_v2:{id:f.order.product_id,is_active:true,status:'active'}}}];f.tables.payment_links=[];
+ const db={...f.db,auth:{getUser:async()=>({data:{user:{id:'user'}},error:null})},rpc:async()=>({data:{eligible:true,category:'repeat',policy_version:'zg27-v1'},error:null})};
+ const h=load('supabase/functions/public-create-installment-link/index.ts',{
+  'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID},
+  '../_shared/sales-runtime/checkout-auth.ts':{cbAlumniOfferAllowed:async()=>true},'../_shared/zg27-checkout-guard.ts':checkoutGuard,
+  '../_shared/calculate-installment-plan.ts':finitePlan,'../_shared/installment-retry-policy.ts':finiteRetry,'../_shared/charge-notification-policy.ts':finiteNotifications,
+  '../_shared/resolve-composable-checkout.ts':{resolveComposableCheckout:async()=>({total:890,subtotal:890,currency:'BYN',items:[],available_addons:[],selected_addon_offer_ids:[]})},
+  '../_shared/cors.ts':{jsonResponse:(body:any,status=200)=>new Response(JSON.stringify(body),{status}),errorResponse:(error:string,status:number)=>new Response(JSON.stringify({error}),{status})},
+ });
+ const res=await h.handler(new Request('https://synthetic.invalid',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({product_id:f.order.product_id,tariff_id:f.order.tariff_id,offer_id:'offer',zg27_consent:{accepted:true,policy_version:'zg27-v1',amounts_minor:[29666,29666,29666],total_minor:88998,interval_days:30}})}));
+ expect(await res.clone().json()).toMatchObject({success:true});expect(res.status).toBe(200);
+ expect(f.tables.payment_links).toHaveLength(1);const link=f.tables.payment_links[0];expect(link.amount).toBe(29666);expect(link.payment_type).toBe('subscription');expect(link.url_token).toMatch(/^[a-f0-9]{32}$/);
+ expect(link.meta.installment).toMatchObject({model:'bepaid_finite_subscription',infinite:false,billing_cycles:3,effective_total_byn:889.98,rounding_delta_byn:-0.02});expect(link.meta.zg27_installment).toBeUndefined();expect(link.meta.finite_schedule_consent.accepted).toBe(true);expect(h.effects).not.toHaveBeenCalled();
 });

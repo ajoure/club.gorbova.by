@@ -1,3 +1,4 @@
+import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { adminInstallmentLinkError } from './installment-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
 /**
@@ -369,6 +370,7 @@ Deno.serve(async (req) => {
         plan = calculateInstallmentPlan({
           total_amount_kopecks: amount,
           selected_cycles: sel,
+          ...(product_id === ZG27_PRODUCT_ID ? {rounding_policy: "floor_to_kopeck" as const} : {}),
         });
       } catch (e) {
         if (e instanceof InstallmentPlanError) {
@@ -523,6 +525,7 @@ Deno.serve(async (req) => {
         offer_id: resolvedOffer.id,
         public_cycles: sourceOfferPublicCycles,
         selected_cycles: sel,
+          ...(product_id === ZG27_PRODUCT_ID ? {rounding_policy: "floor_to_kopeck" as const} : {}),
         public_amount_byn: offerAmountByn,
         selected_amount_byn: totalByn,
         rounding_delta_byn: roundingDeltaByn,

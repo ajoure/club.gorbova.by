@@ -1,3 +1,4 @@
+import { recordFiniteInstallmentRounding } from '../_shared/finite-installment-progress.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery,unprovenLegacyFailureRecovery} from '../_shared/bepaid-failed-attempt.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
@@ -2786,8 +2787,10 @@ Deno.serve(async (req) => {
             const paidTotalByn = factualBalance!.paidMinor / 100;
             const remainingCycles = Math.max(0, guardBillingCycles - paidCyclesEffective);
             const remainingTotalByn = Number(Math.max(0, effectiveTotalByn - paidTotalByn).toFixed(2));
-            const progressStatus = finiteFinalCycle || paidCyclesEffective >= guardBillingCycles
-              ? 'completed' : 'active';
+            const progressStatus = orderBlk.rounding_mode === 'floor_to_kopeck'
+              ? (factualBalance!.paidMinor === Math.round(effectiveTotalByn * 100)
+                && factualBalance!.paidCount === guardBillingCycles ? 'completed' : 'active')
+              : (finiteFinalCycle || paidCyclesEffective >= guardBillingCycles ? 'completed' : 'active');
 
             const { data: origOrderRow } = await supabase
               .from('orders_v2')
@@ -2821,6 +2824,12 @@ Deno.serve(async (req) => {
               updated_at: new Date().toISOString(),
             };
 
+            await recordFiniteInstallmentRounding(supabase, {
+              orderId: originalOrderIdForGuard, productId: orderV2?.product_id,
+              block: orderBlk, paidMinor: factualBalance!.paidMinor,
+              paidCount: factualBalance!.paidCount, paymentUid: transactionUid,
+            });
+
             const { error: progErr } = await supabase
               .from('orders_v2')
               .update({ meta: { ...origMeta, installment_progress: installmentProgress } })
@@ -2836,6 +2845,11 @@ Deno.serve(async (req) => {
 
           } catch (progExc) {
             console.error('[WEBHOOK-SUBSCRIPTION] installment_progress exception:', progExc);
+            if (orderInstallmentBlock?.rounding_mode === 'floor_to_kopeck') {
+              return new Response(JSON.stringify({ok:false,status:'finite_rounding_retry'}), {
+                status:503,headers:{...corsHeaders,'Content-Type':'application/json'},
+              });
+            }
           }
         }
 
@@ -4549,7 +4563,8 @@ Deno.serve(async (req) => {
       // STAGE L3: isInstallmentOrder + installmentCountFromOrderMeta объявлены выше (строка 2250).
       const linkOrderMetaForInstallment = (linkOrder.meta || {}) as Record<string, any>;
 
-      if (isInstallmentOrder && linkOrder.user_id) {
+      if (isInstallmentOrder && linkOrder.user_id
+        && linkOrderMetaForInstallment.installment?.model !== 'bepaid_finite_subscription') {
         try {
           // 1) Найти/создать subscriptions_v2 для рассрочки.
           //    Правило: если grant-access-for-order уже создал sub (grantedSubscriptionV2Id) — используем её,

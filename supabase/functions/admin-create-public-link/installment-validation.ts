@@ -7,7 +7,8 @@ export function adminInstallmentLinkError(input: {
 }): string | null {
   if (!input.installment) return null;
   if (input.productId === ZG27_PRODUCT_ID || Object.values(ZG27_TIERS).some(t => t.tariffId === input.tariffId)) {
-    return 'Остаток ZG27 берётся не общей ссылкой. Общая ссылка для рассрочки ZG27 не поддерживается.';
+    // New sales use the ordinary finite plan; debts still use the owned repayment RPC.
+    return null;
   }
   const { totalMinor, offerTotalMinor, cycles } = input;
   // Leave malformed values to the existing amount/count validators.

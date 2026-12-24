@@ -1,0 +1,21 @@
+name: ZG27 ordinary finite links
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'src/lib/calculateInstallmentPlan.ts'
+      - 'tests/edge/zg27PlainLink.test.ts'
+      - 'tests/sql/zg27-plain-finite-audit.mjs'
+      - '.github/workflows/zg27-plain-link.yml'
+jobs:
+  finite-link-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx vitest run tests/edge/zg27PlainLink.test.ts tests/edge/zg27Hosted.test.ts tests/edge/zg27CheckoutGuard.test.ts tests/edge/zg27InstallmentIngress.test.ts tests/edge/zg27PublicCheckout.test.ts tests/edge/zg27Installments.test.ts tests/edge/zg27Policy.test.ts tests/edge/installmentReplacementBoundary.test.ts
+      - run: sudo apt-get update -qq && sudo apt-get install -y postgresql
+      - run: PG_TEST_BIN="$(pg_config --bindir)" node tests/sql/zg27-plain-finite-audit.mjs

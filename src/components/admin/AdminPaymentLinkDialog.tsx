@@ -1,3 +1,4 @@
+import { ZG27_PRODUCT_ID } from '../../../supabase/functions/_shared/zg27-policy';
 import { adminInstallmentLinkError } from "../../../supabase/functions/admin-create-public-link/installment-validation";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -775,7 +776,7 @@ export function AdminPaymentLinkDialog({
         : "Разовая оплата";
 
     const N = selectedInstallmentMonths || 1;
-    const perPayment = isInstallmentMsg ? Math.ceil(amount / N) : amount;
+    const perPayment = isInstallmentMsg ? (selectedProductId === ZG27_PRODUCT_ID ? Math.floor(Math.round(amount * 100) / N) / 100 : Math.ceil(amount / N)) : amount;
     const totalAmount = isInstallmentMsg ? perPayment * N : amount;
     const amountLine = isInstallmentMsg
       ? `💰 Стоимость: ${N} × ${perPayment} ${previewCurrency} (итого ${totalAmount} ${previewCurrency})`
@@ -2241,7 +2242,7 @@ ${amountLine}
 
                   {selectedInstallmentMonths && amount > 0 && (() => {
                     const N = selectedInstallmentMonths;
-                    const perPayment = Math.ceil(amount / N);
+                    const perPayment = (selectedProductId === ZG27_PRODUCT_ID ? Math.floor(Math.round(amount * 100) / N) / 100 : Math.ceil(amount / N));
                     const totalInstallment = perPayment * N;
                     const diff = totalInstallment - amount;
                     return (
@@ -2254,7 +2255,7 @@ ${amountLine}
                         <p className="text-sm">Итоговая сумма: <b>{totalInstallment} {previewCurrency}</b></p>
                         {diff !== 0 && (
                           <p className="text-xs text-muted-foreground">
-                            Разница из-за округления вверх до целых {previewCurrency}: +{diff} {previewCurrency}
+                            {selectedProductId === ZG27_PRODUCT_ID ? 'Списание округления после последнего платежа:' : 'Разница из-за округления вверх:'} {Math.abs(diff).toFixed(2)} {previewCurrency}
                           </p>
                         )}
                         <p className="text-xs text-muted-foreground">
@@ -2362,7 +2363,7 @@ ${amountLine}
                   {isInstallmentOffer && selectedInstallmentMonths ? (
                     <>
                       <p className="text-lg font-bold">
-                        {selectedInstallmentMonths} × {Math.ceil(amount / selectedInstallmentMonths)} {previewCurrency} = ИТОГО {Math.ceil(amount / selectedInstallmentMonths) * selectedInstallmentMonths} {previewCurrency}
+                        {selectedInstallmentMonths} × {(selectedProductId === ZG27_PRODUCT_ID ? Math.floor(Math.round(amount * 100) / selectedInstallmentMonths) / 100 : Math.ceil(amount / selectedInstallmentMonths))} {previewCurrency} = ИТОГО {(selectedProductId === ZG27_PRODUCT_ID ? Math.floor(Math.round(amount * 100) / selectedInstallmentMonths) / 100 : Math.ceil(amount / selectedInstallmentMonths)) * selectedInstallmentMonths} {previewCurrency}
                       </p>
                       <p className="text-xs text-muted-foreground">Рассрочка · первый платёж сегодня, далее каждые {Number((effectiveOffer as any)?.installment_interval_days ?? 30)} дней</p>
                     </>
