@@ -1,0 +1,15 @@
+# qaf3dcf: failed_attempt — draft, не выпуск
+
+Отдельная ветка от main1e4b7053, PR839 не меняется. Никаких provider API/charge/data writes/deploy/Publish/merge в этом этапе.
+
+Причина: state=failed_attempt не проходит ветку active+transaction.failed. Новый маршрут сохраняет отказ service-only RPC под блокировками заказа/подписки/provider и UID, затем штатный sendChargeLifecycleNotification/outbox, затем закрывает pending/error queue как materialized (учтён отказ, не успешная оплата). Ошибки записи/доставки/claim не закрывают очередь. Processing чужого worker не перехватывается.
+
+Одна подготовленная миграция, без новых таблиц: atomic failure fact + past_due + provider.failed_attempt; UID conflict с успешной оплатой отклоняется. Это необходимо для конкуренции, не набор независимых REST-записей. Оплаченные суммы/статус заказа/доступ/auto_renew/даты списаний не меняются. Более поздний success/terminal status блокирует регресс статуса и уведомление, старый отказ всё равно учитывается. Счётчик — факты текущего цикла после последнего успеха.
+
+Уведомления используют прежние templates/channels/policy flags, без включения выключенных каналов. Дедуп/частота: native outbox ключ на subscription+UTC день первого сохранения failed fact+channel; разные UID, впервые учтённые в один день, дают максимум одно сообщение. Повтор UID использует тот же день и не отправляет заново. Это календарный лимит, не rolling24h. Наследуется существующая семантика outbox lease/reclaim и неопределённой внешней доставки; exactly-once на стороне Telegram/email не заявляется.
+
+Исторические записи READ-ONLY: d91ea199… status=error,state=failed_attempt,tx.failed,created_at2026-12-23T10:15:22Z; 07216fab… аналогично,created_at2026-12-24T03:01:21Z. Payload содержит время операции, paid_at=null. Полный payload/ПДн/секреты не выгружались.
+
+После отдельного выпуска и отдельного разрешения на replay: проверить same UID/current payment/sub/provider/queue; если processing — дождаться/разобрать штатный lease, не сбрасывать. Использовать существующий admin-bepaid-webhook-replay с сохранённым точным body_text. trace_only по умолчанию не обрабатывает: сначала trace_only и readback, потом только разрешённый full с штатным secret/header-механизмом, секрет не выводить. Full МОЖЕТ отправить штатное сообщение; не smoke без разрешения. Один UID за раз, readback failure payment unique/past_due или stale/provider meta/audit/outbox/queue.materialized; потом второй. При успехе позже отказа — stale, без уведомления/регресса. При UID conflict/недостающей identity/evidence — STOP, не править/форсировать. Обычный payments-reconcile не является replay raw subscription lifecycle, не запускать массовую очередь ради этих двух строк. Здесь replay НЕ выполнялся.
+
+Проверки: unit actual helper + daily key; disposable PostgreSQL параллельный один UID, past_due/provider state, поздний success guard, settled conflict, ACL. Native triggers и реальные каналы не тестировались отправкой. Дальше CI и read-only Lovable review точного SHA. До них draft, без выпуска.

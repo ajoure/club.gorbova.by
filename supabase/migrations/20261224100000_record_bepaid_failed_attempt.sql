@@ -4,11 +4,11 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp S
 DECLARE s public.subscriptions_v2%ROWTYPE; o public.orders_v2%ROWTYPE; p public.payments_v2%ROWTYPE; stale boolean; reused boolean; n integer;
 BEGIN
  IF auth.role() IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'service_only'; END IF;
- IF coalesce(p_uid,'')='' OR p_at IS NULL OR p_amount IS NULL OR p_amount<0 THEN RAISE EXCEPTION 'invalid_failure_fact'; END IF;
+ IF coalesce(p_uid,'')='' OR p_at IS NULL OR p_amount IS NULL OR p_amount<0 OR p_at>now()+interval '5 minutes' THEN RAISE EXCEPTION 'invalid_failure_fact'; END IF;
  SELECT * INTO s FROM public.subscriptions_v2 WHERE id=p_sub;
  SELECT * INTO o FROM public.orders_v2 WHERE id=s.order_id FOR UPDATE;
  SELECT * INTO s FROM public.subscriptions_v2 WHERE id=p_sub FOR UPDATE;
- IF s.id IS NULL OR o.id IS NULL OR s.user_id IS DISTINCT FROM o.user_id OR p_currency IS DISTINCT FROM o.currency THEN RAISE EXCEPTION 'failure_identity'; END IF;
+ IF s.id IS NULL OR o.id IS NULL OR s.user_id IS DISTINCT FROM o.user_id OR s.product_id IS DISTINCT FROM o.product_id OR s.tariff_id IS DISTINCT FROM o.tariff_id OR o.user_id IS NULL OR p_currency IS DISTINCT FROM o.currency THEN RAISE EXCEPTION 'failure_identity'; END IF;
  PERFORM id FROM public.provider_subscriptions WHERE provider='bepaid' AND provider_subscription_id=p_provider AND subscription_v2_id=s.id AND order_id=o.id AND user_id=s.user_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'failure_provider_identity'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('bepaid-failure:'||p_uid,0));
@@ -26,7 +26,7 @@ BEGIN
  UPDATE public.provider_subscriptions SET state='failed_attempt',last_error=left(p_error,200),meta=coalesce(meta,'{}')||jsonb_build_object('last_failed_transaction_uid',p_uid,'last_charge_attempt_at',p_at,'last_charge_attempt_success',false) WHERE provider='bepaid' AND provider_subscription_id=p_provider AND subscription_v2_id=s.id AND state NOT IN ('canceled','cancelled','expired','completed','terminated') AND (coalesce(meta->>'last_charge_attempt_at','')='' OR (meta->>'last_charge_attempt_at')::timestamptz<=p_at);
  END IF;
  IF NOT reused THEN INSERT INTO public.audit_logs(actor_type,action,target_user_id,meta) VALUES('system','bepaid.subscription.failed_attempt',s.user_id,jsonb_build_object('transaction_uid',p_uid,'subscription_v2_id',s.id,'stale',stale)); END IF;
- RETURN jsonb_build_object('success',true,'payment_id',p.id,'stale',stale,'notification_day',((coalesce((p.meta->>'failed_attempt_at')::timestamptz,p_at)) AT TIME ZONE 'UTC')::date::text);
+ RETURN jsonb_build_object('success',true,'payment_id',p.id,'stale',stale,'notification_day',(p.created_at AT TIME ZONE 'UTC')::date::text);
 END $$;
 REVOKE ALL ON FUNCTION public.record_bepaid_failed_attempt_v1(uuid,text,text,bigint,text,timestamptz,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.record_bepaid_failed_attempt_v1(uuid,text,text,bigint,text,timestamptz,text) TO service_role;
