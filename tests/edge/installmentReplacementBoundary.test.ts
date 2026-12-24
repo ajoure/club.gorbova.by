@@ -38,6 +38,15 @@ describe('owned installment replacement checkout/webhook',()=>{
   expect(f.effects.filter(([t])=>t==='provider_subscriptions')).toHaveLength(1);
   expect(await f.call()).toMatchObject({reused:true});expect(f.fetch).toHaveBeenCalledOnce();
  });
+ it.each(['live_provider','auto_renew'])('rejects %s before any database mutation or provider call',async(kind)=>{
+  const context={order:{id:orderId},sub:{auto_renew:kind==='auto_renew'},liveProviders:kind==='live_provider'?[{id:'old-bank'}]:[]};
+  const rpc=vi.fn(()=>{throw Error('mutation forbidden');}),from=vi.fn(()=>{throw Error('mutation forbidden');});
+  const h=load('supabase/functions/_shared/installment-repayment-link.ts',{
+   './installment-repayment-context.ts':{loadInstallmentRepaymentContext:async()=>context,quoteInstallmentRepayment:()=>({fingerprint:'same'})},
+   './installment-repayment-plan.ts':{RepaymentPlanError}});
+  await expect(h.exports.handleInstallmentRepaymentLink({rpc,from},'staff',{action:'create',order_id:orderId,expected_fingerprint:'same',payment_type:'one_time'})).rejects.toThrow(kind==='live_provider'?'repayment_live_mandate_requires_reconciliation':'repayment_auto_renew_requires_review');
+  expect(rpc).not.toHaveBeenCalled();expect(from).not.toHaveBeenCalled();expect(h.effects).not.toHaveBeenCalled();
+ });
  it('rejects a forged replacement flag without a service-owned registry row before provider calls',async()=>{
   const f=fixture(),from=f.db.from;f.db.from=(table:string)=>table==='installment_replacement_links'?{select(){return this;},eq(){return this;},maybeSingle:async()=>({data:null,error:null})}:from(table);
   await expect(f.call()).rejects.toThrow('repayment_ownership_unproven');expect(f.fetch).not.toHaveBeenCalled();

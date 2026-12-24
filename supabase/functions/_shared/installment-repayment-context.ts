@@ -31,7 +31,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
     throw new RepaymentPlanError('unsupported_installment_agreement');
   }
   const { data: subs, error: subError } = await db.from('subscriptions_v2')
-    .select('id,order_id,user_id,product_id,tariff_id,status,meta,access_start_at,access_end_at,next_charge_at,updated_at')
+    .select('id,order_id,user_id,product_id,tariff_id,status,meta,access_start_at,access_end_at,next_charge_at,auto_renew,updated_at')
     .eq('order_id', order.id).eq('user_id', order.user_id).eq('product_id', order.product_id).eq('tariff_id', order.tariff_id);
   if (subError) throw new RepaymentPlanError('repayment_read_failed');
   if (subs?.length !== 1) throw new RepaymentPlanError('installment_subscription_ambiguous');

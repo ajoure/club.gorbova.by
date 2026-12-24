@@ -112,6 +112,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   autopay_requires_equal_remaining_payments:
     "Для автоплатежей остаток должен делиться на равные платежи.",
   repayment_cancel_requires_review: "Результат отмены автосписания требует проверки. Не создавайте новую ссылку повторно.",
+  repayment_live_mandate_requires_reconciliation: "Сначала нужна сверка действующего банковского автосписания. График и ссылка не изменены.",
+  repayment_auto_renew_requires_review: "У подписки включено обычное автопродление. Перед заменой нужна ручная проверка.",
   repayment_uncertain_replacement_hold: "Предыдущая ссылка требует сверки. Повторная замена заблокирована.",
   repayment_uncertain_charge_hold: "Есть незавершённое или неопределённое списание. Сначала нужна сверка платежа.",
   repayment_schedule_cannot_grow: "Количество платежей не может превышать оставшийся график.",
@@ -356,7 +358,7 @@ export function ExistingInstallmentRepaymentDialog({
     Boolean(quote) &&
     !busyAction &&
     reason.trim().length > 0 &&
-    replaceConfirmed;
+    replaceConfirmed && !quote?.replaces_live_mandate;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -575,6 +577,7 @@ export function ExistingInstallmentRepaymentDialog({
                     ))}
                   </div>
 
+                  {quote.replaces_live_mandate && <p className="mt-3 text-amber-700 dark:text-amber-400">У рассрочки есть действующее банковское автосписание. Создание новой ссылки заблокировано до сверки и отдельной отмены. Текущий график сохранён.</p>}
                   {quote && (
                     <Label className="mt-3 flex cursor-pointer items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] p-3 font-normal">
                       <Checkbox
@@ -583,7 +586,7 @@ export function ExistingInstallmentRepaymentDialog({
                         className="mt-0.5"
                       />
                       <span className="leading-5">
-                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Прежнее банковское автосписание будет отменено до активации новой ссылки.
+                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Замена при действующем банковском автосписании заблокирована до сверки.
                       </span>
                     </Label>
                   )}

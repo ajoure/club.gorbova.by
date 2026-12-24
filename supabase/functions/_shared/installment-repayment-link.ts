@@ -1,4 +1,3 @@
-import {cancelReplacementProviders} from './repayment-cancel-provider.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { loadInstallmentRepaymentContext, quoteInstallmentRepayment } from './installment-repayment-context.ts';
 import { RepaymentPlanError } from './installment-repayment-plan.ts';
@@ -48,6 +47,8 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
 
   if (input.action === 'quote') return { success: true, quote };
   if (input.action !== 'create') throw new RepaymentPlanError('invalid_repayment_action');
+  if(context.liveProviders.length)throw new RepaymentPlanError('repayment_live_mandate_requires_reconciliation');
+  if(context.sub.auto_renew===true)throw new RepaymentPlanError('repayment_auto_renew_requires_review');
   if (input.expected_fingerprint !== quote.fingerprint) throw new RepaymentPlanError('repayment_quote_changed');
   if (input.replace_mandate_confirmed !== true) {
     throw new RepaymentPlanError('mandate_replacement_confirmation_required');
@@ -68,14 +69,5 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     p_replace_confirmed: input.replace_mandate_confirmed === true,
   });
   if (error) throw new RepaymentPlanError(/^repayment_[a-z_]+$/.test(error.message) ? error.message : 'repayment_link_write_failed');
-  if(quote.replaces_live_mandate){
-    if(data?.reused)throw new RepaymentPlanError('repayment_cancel_requires_review');
-    try{await cancelReplacementProviders(db,data.payment_link_id,context.liveProviders);}
-    catch{
-      await db.from('installment_replacement_links').update({state:'unknown'}).eq('link_id',data.payment_link_id);
-      await db.from('audit_logs').insert({actor_type:'user',actor_user_id:actorId,action:'installment.replacement_cancel_unknown',target_user_id:context.order.user_id,meta:{order_id:context.order.id,link_id:data.payment_link_id,request_id:input.request_id}});
-      throw new RepaymentPlanError('repayment_cancel_requires_review');
-    }
-  }
   return { success: true, ...data, quote };
 }

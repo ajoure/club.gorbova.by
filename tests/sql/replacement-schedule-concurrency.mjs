@@ -49,7 +49,15 @@ try{
  await one.unsafe("TRUNCATE installment_replacement_links,payment_links;DELETE FROM payments_v2 WHERE provider_payment_id='synthetic-receipt';UPDATE orders_v2 SET paid_amount=296.67,status='partial';UPDATE installment_payments SET status='pending',error_message=NULL;");
  await one`INSERT INTO provider_subscriptions(order_id,subscription_v2_id,state) VALUES(${ids.order},${sub.id},'active')`;
  providers=[...(await one`SELECT id,updated_at FROM provider_subscriptions`)];
+ await assert.rejects(call(one),/repayment_live_mandate_requires_reconciliation/);
+ assert.equal((await one`SELECT count(*)::int n FROM payment_links`)[0].n,0);assert.equal((await one`SELECT count(*)::int n FROM installment_payments WHERE status='pending'`)[0].n,2);
+ await one`UPDATE provider_subscriptions SET state='canceled'`;
+ await one`UPDATE subscriptions_v2 SET auto_renew=true WHERE id=${sub.id}`;await assert.rejects(call(one),/auto_renew_requires_review/);await one`UPDATE subscriptions_v2 SET auto_renew=false WHERE id=${sub.id}`;
  const staged=(await call(one))[0].result.payment_link_id;
+ // Future service-only recovery primitive: not dispatched by a production edge path in this draft.
+ await one`UPDATE installment_replacement_links SET state='cancel_pending' WHERE link_id=${staged}`;
+ await one`UPDATE payment_links SET meta=jsonb_set(meta,'{repayment,checkout_state}','"cancel_pending"'::jsonb) WHERE id=${staged}`;
+ await one`UPDATE provider_subscriptions SET state='active'`;
  assert.equal((await one`SELECT state FROM installment_replacement_links WHERE link_id=${staged}`)[0].state,'cancel_pending');
  assert.equal((await one`SELECT finish_installment_replacement_cancel_v1(${staged}) ok`)[0].ok,false);
  await assert.rejects(one`SELECT record_installment_replacement_receipt_v1(${staged},'early-uid',59333,'BYN',now(),NULL)`,/ownership_unproven/);

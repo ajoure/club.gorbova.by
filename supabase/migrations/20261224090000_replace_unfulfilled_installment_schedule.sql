@@ -80,6 +80,7 @@ BEGIN
     RAISE EXCEPTION 'repayment_identity_mismatch';
   END IF;
   v_family:=public.installment_replacement_family_v1(p_order_id);
+  IF coalesce(v_sub.auto_renew,false) THEN RAISE EXCEPTION 'repayment_auto_renew_requires_review'; END IF;
   -- Retry the same create request without generating a second customer link.
   SELECT * INTO v_existing FROM public.payment_links
     WHERE meta->'repayment'->>'request_id'=p_request_id::text
@@ -114,6 +115,7 @@ BEGIN
       LEFT JOIN public.provider_subscriptions p ON p.id=x.id AND p.subscription_v2_id=p_sub_id AND p.updated_at=x.updated_at
       WHERE p.id IS NULL
   ) THEN RAISE EXCEPTION 'repayment_quote_changed'; END IF;
+  IF EXISTS(SELECT 1 FROM public.provider_subscriptions WHERE subscription_v2_id=p_sub_id AND state NOT IN ('canceled','cancelled','failed','expired','completed','terminated')) THEN RAISE EXCEPTION 'repayment_live_mandate_requires_reconciliation'; END IF;
   PERFORM id FROM public.payments_v2 WHERE order_id=ANY(v_family) ORDER BY id FOR SHARE;
   SELECT count(*) INTO v_count FROM public.payments_v2 WHERE order_id=ANY(v_family);
   IF v_count <> jsonb_array_length(p_expected_payments) OR EXISTS (
@@ -174,7 +176,7 @@ BEGIN
   RETURNING * INTO v_link;
   INSERT INTO public.installment_replacement_links(link_id,order_id,request_id,remaining_minor,schedule_minor,interval_days,state)
   VALUES(v_link.id,p_order_id,p_request_id,v_schedule_total,p_quote->'schedule_minor',coalesce((p_quote->>'interval_days')::int,30),CASE WHEN v_link.meta->'repayment'->>'checkout_state'='cancel_pending' THEN 'cancel_pending' ELSE 'ready' END);
-  UPDATE public.subscriptions_v2 SET auto_renew=false,next_charge_at=NULL WHERE id=p_sub_id;
+  UPDATE public.subscriptions_v2 SET next_charge_at=NULL WHERE id=p_sub_id;
   UPDATE public.installment_payments SET status='cancelled',error_message='replaced_by_payment_link:'||v_link.id::text||':'||left(p_reason,200)
     WHERE order_id=p_order_id AND status::text IN ('pending','failed');
   INSERT INTO public.audit_logs(actor_type,actor_user_id,action,target_user_id,meta)
@@ -203,6 +205,7 @@ BEGIN
  OR p_currency IS DISTINCT FROM 'BYN' OR p_amount IS NULL OR p_amount<=0 OR p_paid_at IS NULL OR coalesce(p_uid,'')='' THEN RAISE EXCEPTION 'replacement_receipt_identity'; END IF;
  IF (jsonb_array_length(own.schedule_minor)>1 AND (p_provider_subscription IS NULL OR own.provider_subscription_id IS NULL OR own.provider_subscription_id IS DISTINCT FROM p_provider_subscription))
  OR p_amount IS DISTINCT FROM (own.schedule_minor->>0)::bigint THEN RAISE EXCEPTION 'replacement_receipt_amount'; END IF;
+ IF jsonb_array_length(own.schedule_minor)=1 OR p_next_charge_at<=p_paid_at OR p_next_charge_at>p_paid_at+make_interval(days=>own.interval_days*2) THEN p_next_charge_at:=NULL; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('replacement-receipt:'||p_uid,0));
  SELECT * INTO prior FROM public.payments_v2 WHERE provider='bepaid' AND provider_payment_id=p_uid LIMIT 1 FOR UPDATE;
  IF FOUND THEN
@@ -213,7 +216,7 @@ BEGIN
  IF round((coalesce((o.meta->'installment'->>'effective_total_byn')::numeric,o.final_price)-paid)*100)<p_amount THEN RAISE EXCEPTION 'replacement_above_remaining'; END IF;
  INSERT INTO public.payments_v2(order_id,user_id,profile_id,amount,currency,status,provider,provider_payment_id,paid_at,origin,transaction_type,is_recurring,meta)
  VALUES(o.id,o.user_id,o.profile_id,p_amount/100.0,'BYN','succeeded','bepaid',p_uid,p_paid_at,'bepaid','payment',jsonb_array_length(own.schedule_minor)>1,jsonb_build_object('payment_link_id',p_link,'replacement_receipt',true,'changes_access',false)) RETURNING id INTO pid;
- UPDATE public.orders_v2 SET paid_amount=paid+p_amount/100.0,meta=jsonb_set(coalesce(meta,'{}'),'{installment_progress}',jsonb_build_object(
+ UPDATE public.orders_v2 SET paid_amount=paid+p_amount/100.0,meta=jsonb_set(coalesce(meta,'{}'),'{installment_progress}',coalesce(meta->'installment_progress','{}')||jsonb_build_object(
  'source','repayment_factual_ledger','model',coalesce(o.meta->'installment'->>'model','schedule_backed_installment_v1'),
  'paid_total_byn',paid+p_amount/100.0,'remaining_total_byn',coalesce((o.meta->'installment'->>'effective_total_byn')::numeric,o.final_price)-paid-p_amount/100.0,
  'per_payment_byn',(own.schedule_minor->>0)::numeric/100,'paid_billing_cycles',(SELECT count(DISTINCT (provider,coalesce(provider_payment_id,id::text))) FROM public.payments_v2 WHERE order_id=ANY(family) AND status::text='succeeded' AND NOT coalesce(is_deleted,false)),
