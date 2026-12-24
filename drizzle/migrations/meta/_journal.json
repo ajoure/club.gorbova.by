@@ -393,6 +393,13 @@
       "when": 1798116858231,
       "tag": "0055_replace_unfulfilled_installment_schedule",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798130195877,
+      "tag": "0056_fix_installment_replacement_receipt_schema",
+      "breakpoints": true
     }
   ]
 }
