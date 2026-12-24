@@ -16,3 +16,4 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: sudo apt-get update -qq && sudo apt-get install -y postgresql
       - run: PG_TEST_BIN="$(pg_config --bindir)" node tests/sql/replacement-schedule-concurrency.mjs
+      - run: PG_TEST_BIN="$(pg_config --bindir)" node tests/sql/repayment-receipt-schema-hotfix.mjs
