@@ -52,6 +52,9 @@ export function calculateInstallmentPlan(
   const perPaymentByn = Math.ceil(totalByn / cycles);
   const perPayment = input.rounding_policy === "floor_to_kopeck"
     ? Math.floor(total / cycles) : perPaymentByn * 100;
+  if (input.rounding_policy === "floor_to_kopeck" && perPayment < 100) {
+    throw new InstallmentPlanError("per_payment_too_small", "Each payment must be at least 1 BYN");
+  }
   const effectiveTotal = perPayment * cycles;
   const rounding = effectiveTotal - total;
   if (Math.abs(rounding) >= cycles * 100) {

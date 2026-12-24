@@ -25,6 +25,7 @@ describe('ordinary ZG27 finite link',()=>{
   const input={total_amount_kopecks:total,selected_cycles:n,rounding_policy:'floor_to_kopeck' as const};
   expect(server(input)).toEqual(client(input));expect(server(input).per_payment_kopecks).toBe(per);expect(server(input).rounding_delta_kopecks).toBe(delta);
  });
+ it('floor policy refuses sub-ruble payments',()=>expect(()=>server({total_amount_kopecks:100,selected_cycles:3,rounding_policy:'floor_to_kopeck'})).toThrow('at least 1 BYN'));
  it('other products keep existing whole-BYN calculation',()=>expect(server({total_amount_kopecks:89000,selected_cycles:3}).per_payment_kopecks).toBe(29700));
  it('public canonical offer becomes ordinary finite without amount mismatch',async()=>{const f=fixture();expect((await assertZg27Checkout(f.input) as any).amounts).toEqual([296.66,296.66,296.66])});
  it('staff-selected amount and N2 are bound to persisted link and editor RBAC',async()=>{const f=fixture(true,59333,2);expect((await assertZg27Checkout(f.input) as any).amounts).toEqual([296.66,296.66])});
