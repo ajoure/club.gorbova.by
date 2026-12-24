@@ -68,7 +68,8 @@ export type ProviderLinkedResolverOutcome =
         | 'user_mismatch'
         | 'product_mismatch'
         | 'tariff_mismatch'
-        | 'subv2_terminal_status';
+        | 'subv2_terminal_status'
+        | 'failure_recovery_linkage_conflict';
       details: Record<string, unknown>;
     };
 
@@ -203,6 +204,31 @@ export async function resolveProviderLinkedSubscription(
     }
   }
 
+  // A failure can leave the original paid order without an SBS column while
+  // the provider retains a historical order pointer. Recover only the exact
+  // locally bound chain marked by our failure writer; never the latest product sub.
+  if (!input.providerSubscriptionId) {
+    let recoveryQuery = supabase.from('subscriptions_v2')
+      .select('id,user_id,product_id,tariff_id,order_id,status,meta')
+      .eq('order_id',orderId).eq('user_id',userId).in('status',['past_due','expired']).neq('meta->>last_failed_transaction_uid','');
+    if(productId)recoveryQuery=recoveryQuery.eq('product_id',productId);
+    if(tariffId)recoveryQuery=recoveryQuery.eq('tariff_id',tariffId);
+    const recoveryRead=await recoveryQuery.limit(2);
+    const recoveryConflict=():ProviderLinkedResolverOutcome=>({outcome:'manual_review_provider_linkage_conflict',reason:'failure_recovery_linkage_conflict',details:{order_id:orderId}});
+    if(recoveryRead.error)return recoveryConflict();
+    const marked=(recoveryRead.data||[]).filter((row:any)=>!!row.meta?.last_failed_transaction_uid);
+    if(marked.length>1)return recoveryConflict();
+    if(marked.length===1){
+      const links=await supabase.from('provider_subscriptions')
+        .select('provider_subscription_id').eq('provider','bepaid')
+        .eq('subscription_v2_id',marked[0].id).eq('user_id',userId)
+        .in('state',['active','pending','past_due','failed_attempt']).limit(2);
+      if(links.error||links.data?.length!==1||!links.data[0].provider_subscription_id)return recoveryConflict();
+      const resolved=await resolveProviderLinkedSubscription(supabase,{...input,providerSubscriptionId:links.data[0].provider_subscription_id});
+      return resolved.outcome==='no_provider_linked'?recoveryConflict():resolved;
+    }
+  }
+
   // 1. Candidate provider_subscriptions: same order_id OR tracking_id mentions this order.
   //    We collect BOTH and dedupe by row id.
   const { data: byOrderId } = await supabase
@@ -210,7 +236,7 @@ export async function resolveProviderLinkedSubscription(
     .select('id, subscription_v2_id, provider_subscription_id, state, order_id, meta')
     .eq('order_id', orderId)
     .eq('provider', 'bepaid')
-    .in('state', ['active', 'pending'])
+    .in('state', ['active', 'pending', 'past_due', 'failed_attempt'])
     .order('updated_at', { ascending: false })
     .limit(10);
 
@@ -223,7 +249,7 @@ export async function resolveProviderLinkedSubscription(
     .from('provider_subscriptions')
     .select('id, subscription_v2_id, provider_subscription_id, state, order_id, meta')
     .eq('provider', 'bepaid')
-    .in('state', ['active', 'pending'])
+    .in('state', ['active', 'pending', 'past_due', 'failed_attempt'])
     .like('meta->>tracking_id', `%${trackingSuffix}`)
     .order('updated_at', { ascending: false })
     .limit(10);
