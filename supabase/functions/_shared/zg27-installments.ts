@@ -42,7 +42,7 @@ export function validateZg27InstallmentContract(raw: unknown, productId: string,
   return expected;
 }
 
-/** Provider-uniform routes cannot represent the approved final remainder. */
+/** Legacy hosted schedules stay exact; new finite sales use their verified rounded link. */
 export function requireZg27InstallmentExecution(input: { productId: string; count: number; mode: string }) {
   if (input.productId === ZG27_PRODUCT_ID && (!Number.isInteger(input.count) || input.count < 1 || input.count > 3
     || (input.count > 1 && ![ZG27_INSTALLMENT_MODEL, 'bepaid_finite_subscription'].includes(input.mode)))) {

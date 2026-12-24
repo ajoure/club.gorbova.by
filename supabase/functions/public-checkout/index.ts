@@ -205,6 +205,7 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.auth.getUser(bearer[1]);
       if (!error) zg27ActorId = data?.user?.id ?? null;
     }
+    if (link.product_id === ZG27_PRODUCT_ID) await requireZg27Recipient(req,supabase,link.user_id || zg27ActorId);
     const zg27Quote = await assertZg27Checkout({ db: supabase,
       userId: zg27ActorId, productId: link.product_id, tariffId: link.tariff_id,
       offerId: link.offer_id, amountMinor: link.amount, currency: link.currency, serverPaymentLinkId: link.id });

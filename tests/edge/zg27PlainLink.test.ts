@@ -17,8 +17,9 @@ function fixture(staff=false,total=89000,count=3){
  const offer={id:'offer',tariff_id:ZG27_TIERS.repeat.tariffId,amount:890,is_active:true,offer_type:'subscription',payment_method:'internal_installment',installment_count:3,
  tariffs:{id:ZG27_TIERS.repeat.tariffId,product_id:product,is_active:true,products_v2:{id:product,is_active:true,status:'active'}}};
  const link={id:'link',product_id:product,tariff_id:offer.tariff_id,offer_id:'offer',amount:plan.per_payment_kopecks,currency:'BYN',payment_type:'subscription',user_id:'buyer',created_by:staff?'editor':'buyer',status:'active',meta:{installment:block}};
- const db={from(t:string){const q:any={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:t==='payment_links'?link:offer,error:null})};return q},async rpc(n:string){return {data:n==='has_admin_section_access'?staff:{eligible:true,category:'repeat',policy_version:'zg27-v1'},error:null}}};
- return {link,block,db,input:{db,userId:'buyer',productId:product,tariffId:offer.tariff_id,offerId:'offer',amountMinor:link.amount,currency:'BYN',serverPaymentLinkId:'link',now:new Date('2026-12-24T12:00Z')}};
+ const state={debtTable:'',readError:false};
+ const db={from(t:string){const q:any={select:()=>q,eq:()=>q,in:()=>q,limit:()=>q,maybeSingle:async()=>({data:t==='payment_links'?link:t==='tariff_offers'?offer:t===state.debtTable?{id:'old-debt'}:null,error:state.readError&&t==='orders_v2'?{message:'read failure'}:null})};return q},async rpc(n:string){return {data:n==='has_admin_section_access'?staff:{eligible:true,category:'repeat',policy_version:'zg27-v1'},error:null}}};
+ return {link,block,db,state,input:{db,userId:'buyer',productId:product,tariffId:offer.tariff_id,offerId:'offer',amountMinor:link.amount,currency:'BYN',serverPaymentLinkId:'link',now:new Date('2026-12-24T12:00Z')}};
 }
 describe('ordinary ZG27 finite link',()=>{
  it.each([[89000,3,29666,-2],[89000,2,44500,0],[129000,3,43000,0],[129000,2,64500,0],[59333,2,29666,-1]])('floor %i/%i', (total,n,per,delta)=>{
@@ -31,6 +32,8 @@ describe('ordinary ZG27 finite link',()=>{
  it('staff-selected amount and N2 are bound to persisted link and editor RBAC',async()=>{const f=fixture(true,59333,2);expect((await assertZg27Checkout(f.input) as any).amounts).toEqual([296.66,296.66])});
  it('a buyer cannot claim a staff amount',async()=>{const f=fixture(false,59333,2);await expect(assertZg27Checkout(f.input)).rejects.toThrow()});
  it.each(['amount','selected_installment_months','per_payment_amount_byn','effective_total_byn','interval_days','first_payment_delay_days','billing_cycles','rounding_delta_byn'])('rejects altered %s',async k=>{const f=fixture();if(k==='amount')f.input.amountMinor++;else(f.block as any)[k]++;await expect(assertZg27Checkout(f.input)).rejects.toThrow()});
+ it.each(['orders_v2','installment_payments','zg27_charge_claims'])('old debt/hold in %s blocks a generic new purchase',async table=>{const f=fixture(true,59333,2);f.state.debtTable=table;await expect(assertZg27Checkout(f.input)).rejects.toThrow('zg27_existing_debt_requires_owned_link')});
+ it('debt read failure stays closed',async()=>{const f=fixture(true);f.state.readError=true;await expect(assertZg27Checkout(f.input)).rejects.toThrow('zg27_debt_check_unavailable')});
  it('rejects a different recipient',async()=>{const f=fixture();f.input.userId='stranger';await expect(assertZg27Checkout(f.input)).rejects.toThrow()});
  it('ordinary one-time staff amount uses the same server link proof',async()=>{const f=fixture(true);f.link.payment_type='one_time';f.link.amount=6500;f.input.amountMinor=6500;expect((await assertZg27Checkout(f.input) as any).amounts).toEqual([65])});
  it('no local graph is materialized by ordinary finite callback',()=>{const code=readFileSync('supabase/functions/bepaid-webhook/index.ts','utf8');expect(code).toContain("&& linkOrderMetaForInstallment.installment?.model !== 'bepaid_finite_subscription'")});
@@ -50,7 +53,7 @@ it('the actual common checkout builds a finite bePaid N2 request for the persist
  const notifications=await import('../../supabase/functions/_shared/charge-notification-policy');
  const orderMeta=await import('../../supabase/functions/public-checkout/installment-meta');
  const f=fixture(true,59333,2);let payload:any;let proposal:any;
- const db={rpc:f.db.rpc,from(table:string){if(['payment_links','tariff_offers'].includes(table))return f.db.from(table);let inserted=false;const q:any={select:()=>q,eq:()=>q,limit:()=>q,
+ const db={rpc:f.db.rpc,from(table:string){if(['payment_links','tariff_offers'].includes(table))return f.db.from(table);let inserted=false;const q:any={select:()=>q,eq:()=>q,in:()=>q,limit:()=>q,
   insert:()=>{inserted=true;return q},update:()=>q,then:(resolve:any)=>Promise.resolve({error:null,data:null}).then(resolve),
   single:async()=>({data:{id:'sub'},error:null}),maybeSingle:async()=>({data:table==='products_v2'?{id:product,name:'Synthetic'}:table==='tariffs'?{id:ZG27_TIERS.repeat.tariffId,name:'Synthetic',access_days:30}:table==='profiles'?{id:'profile',email:'synthetic@example.invalid'}:null,error:null})};return q}};
  const h=load('supabase/functions/_shared/create-payment-checkout.ts',{

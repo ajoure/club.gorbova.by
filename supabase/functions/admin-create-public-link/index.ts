@@ -1,3 +1,4 @@
+import { assertZg27NewLinkHasNoDebt, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { adminInstallmentLinkError } from './installment-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
@@ -144,6 +145,7 @@ Deno.serve(async (req) => {
       business_stream: rawBusinessStream = null,
       composable_quote: rawComposableQuote = null,
     } = body;
+    if (product_id === ZG27_PRODUCT_ID) await assertZg27NewLinkHasNoDebt(supabase,user_id);
     let payment_type: 'one_time' | 'subscription' = rawPaymentType;
     const providerMode: 'fixed' | 'customer_choice' =
       rawProviderMode === 'customer_choice' ? 'customer_choice' : 'fixed';
@@ -1064,6 +1066,7 @@ Deno.serve(async (req) => {
       row: link,
     });
   } catch (e) {
+    if (e instanceof Zg27CheckoutError) return errorResponse(e.code,e.status);
     if (e instanceof RepaymentPlanError) return errorResponse(e.code, 409);
     if (e instanceof SalesManagerSelectionError) {
       return errorResponse(e.code, e.status);

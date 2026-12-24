@@ -1,7 +1,7 @@
 import { consultationBillingPolicy } from "./consultation-billing-policy.ts";
 import { ensureZg27PendingSubscription } from './zg27-subscription.ts';
 import { validateZg27HostedMeta, zg27HostedWidgetFields } from './zg27-hosted-installments.ts';
-import { assertZg27Checkout, Zg27CheckoutError } from './zg27-checkout-guard.ts';
+import { assertZg27NewLinkHasNoDebt, assertZg27Checkout, Zg27CheckoutError } from './zg27-checkout-guard.ts';
 import { requireZg27InstallmentExecution } from './zg27-installments.ts';
 import { reserveCheckoutDiscounts } from './checkout-discounts.ts';
 import { reusePendingSubscriptionCheckout } from './pending-subscription-checkout.ts';
@@ -174,8 +174,19 @@ export async function createPaymentCheckout(params: CreateCheckoutParams): Promi
     return {success:false,error:'zg27_subscription_required'};
   if (zg27Quote.applicable && zg27Quote.amounts.length === 1 && extraMeta.zg27_installment)
     return { success: false, error: 'zg27_offer_plan_mismatch' };
-  // New sales only. Existing debts have their own verified repayment checkout.
-  // Never send ZG27 to a uniform SBS plan: 890/3 must remain 296.67/296.67/296.66.
+  // Ordinary finite sales require a server-reloaded link and its complete canonical
+  // marker. A model string alone must never fall through to an infinite SBS.
+  if (zg27Quote.applicable && payment_type === 'subscription' && !hostedPlan) {
+    const finite = extraMeta.installment;
+    if (!extraMeta.payment_link_id || extraMeta.payment_method !== 'internal_installment'
+      || finite?.type !== 'internal' || finite?.provider !== 'bepaid'
+      || finite?.model !== 'bepaid_finite_subscription' || finite?.infinite !== false
+      || Number(extraMeta.installment_count) !== zg27Quote.amounts.length
+      || Number(finite.billing_cycles) !== zg27Quote.amounts.length) {
+      return {success:false,error:'zg27_finite_link_required'};
+    }
+  }
+  // Existing hosted debt contracts keep their original unequal-cent schedule.
   try {
     requireZg27InstallmentExecution({ productId: product_id,
       count: hostedPlan ? hostedPlan.amounts_minor.length : payment_type === 'subscription' ? 2 : 1,
@@ -183,6 +194,10 @@ export async function createPaymentCheckout(params: CreateCheckoutParams): Promi
   } catch {
     return { success: false, error: 'zg27_requires_application_managed_installments',
       message: 'Автоматическая рассрочка пока недоступна. Можно выбрать полную оплату на странице программы.' };
+  }
+  if (zg27Quote.applicable && !extraMeta.payment_link_id && !hostedPlan) {
+    try { await assertZg27NewLinkHasNoDebt(supabase,user_id); }
+    catch(error) { return {success:false,error:error instanceof Zg27CheckoutError ? error.code : 'zg27_debt_check_unavailable'}; }
   }
   let referralQuote;
   const isFiniteInstallment = Number((extraMeta as any)?.installment?.billing_cycles ?? 0) >= 2;

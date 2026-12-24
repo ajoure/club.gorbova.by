@@ -140,6 +140,8 @@ function extractMeaningful(body: unknown): string | null {
 
 /** Map known backend codes/messages to friendly Russian text. */
 function mapKnown(raw: string): string | null {
+  if (raw.includes('zg27_existing_debt_requires_owned_link')) return 'Есть непогашенная рассрочка ЗГ27. Откройте «Создать ссылку на остаток» у исходной рассрочки: новая покупка не погашает старый долг.';
+
   const s = raw.toLowerCase();
 
   if (s.includes('checkout_reconciliation_required')) {

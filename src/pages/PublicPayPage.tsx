@@ -111,6 +111,7 @@ export default function PublicPayPage() {
   const { user } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
   const [finiteConsent, setFiniteConsent] = useState(false);
+  useEffect(() => setFiniteConsent(false), [token]);
   const [error, setError] = useState<string | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [conflictData, setConflictData] = useState<SubscriptionConflictInfo | null>(null);

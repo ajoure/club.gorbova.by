@@ -84,6 +84,7 @@ export async function assertZg27Checkout(input: {
   if (tariff.is_active !== true || tariff.products_v2?.id !== tariff.product_id
     || tariff.products_v2?.is_active !== true || tariff.products_v2?.status !== 'active') throw new Zg27CheckoutError('zg27_offer_inactive');
   if (!input.userId) throw new Zg27CheckoutError('zg27_login_required', 401);
+  if (input.serverPaymentLinkId && offer.offer_type === 'invoice') throw new Zg27CheckoutError('zg27_invoice_unavailable',409);
   if (input.serverPaymentLinkId) {
     const linked = await persistedLinkQuote(input, offer);
     if (linked) return linked; // legacy hosted links retain their original contract below
@@ -181,6 +182,7 @@ async function persistedLinkQuote(input: Parameters<typeof assertZg27Checkout>[0
     throw new Zg27CheckoutError('zg27_link_identity_mismatch');
   }
   if (link.meta?.zg27_installment) return null;
+  await assertZg27NewLinkHasNoDebt(input.db, input.userId);
   let staff = false;
   if (link.created_by && link.user_id) {
     const role = await input.db.rpc('has_admin_section_access', {
@@ -220,4 +222,23 @@ async function persistedLinkQuote(input: Parameters<typeof assertZg27Checkout>[0
     return {...base, totalMinor, amounts: Array(count).fill(plan.per_payment_kopecks / 100)};
   }
   return {...base, totalMinor, amounts: [totalMinor / 100]};
+}
+
+/** A new sale cannot impersonate repayment while an old agreement still owns debt. */
+export async function assertZg27NewLinkHasNoDebt(db: Db, userId: string | null | undefined): Promise<void> {
+  if(!userId) return; // Unbound links are checked against the authenticated recipient at checkout.
+  const partial=await db.from('orders_v2').select('id').eq('user_id',userId).eq('product_id',ZG27_PRODUCT_ID)
+    .eq('is_deleted',false).eq('status','partial').limit(1).maybeSingle();
+  if(partial.error) throw new Zg27CheckoutError('zg27_debt_check_unavailable',503);
+  if(partial.data) throw new Zg27CheckoutError('zg27_existing_debt_requires_owned_link',409);
+  for(const [table,column,states] of [
+    ['installment_payments','status',['pending','failed','processing']],
+    ['zg27_charge_claims','state',['reserved','dispatched','unknown']],
+  ] as const) {
+    const result=await db.from(table).select('id,orders_v2!inner(user_id,product_id,is_deleted)')
+      .eq('orders_v2.user_id',userId).eq('orders_v2.product_id',ZG27_PRODUCT_ID).eq('orders_v2.is_deleted',false)
+      .in(column,[...states]).limit(1).maybeSingle();
+    if(result.error) throw new Zg27CheckoutError('zg27_debt_check_unavailable',503);
+    if(result.data) throw new Zg27CheckoutError('zg27_existing_debt_requires_owned_link',409);
+  }
 }

@@ -7,7 +7,8 @@ export function adminInstallmentLinkError(input: {
 }): string | null {
   if (!input.installment) return null;
   if (input.productId === ZG27_PRODUCT_ID || Object.values(ZG27_TIERS).some(t => t.tariffId === input.tariffId)) {
-    // New sales use the ordinary finite plan; debts still use the owned repayment RPC.
+    // Current ZG27 offer policy authorizes N2/N3 only; fail before creating a dead link.
+    if (Number.isInteger(input.cycles) && (input.cycles < 2 || input.cycles > 3)) return 'Для ЗГ27 доступны 2 или 3 платежа.';
     return null;
   }
   const { totalMinor, offerTotalMinor, cycles } = input;

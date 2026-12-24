@@ -82,7 +82,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
     const f=fixture(); f.tables.products_v2=[{id:f.order.product_id,is_active:true}];
     f.tables.tariffs=[{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true}];
     f.tables.tariff_offers=[{id:'offer',tariff_id:f.order.tariff_id,is_active:true,offer_type:'pay_now',amount:890,payment_method:'internal_installment',installment_count:3,
-      installment_interval_days:30,first_payment_delay_days:0,tariffs:{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true,products_v2:{id:f.order.product_id,is_active:true,status:'active'}}}];f.tables.payment_links=[];
+      installment_interval_days:30,first_payment_delay_days:0,tariffs:{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true,products_v2:{id:f.order.product_id,is_active:true,status:'active'}}}];f.tables.payment_links=[];f.tables.zg27_charge_claims=[];
     const db={...f.db,auth:{getUser:async()=>({data:{user:{id:'user'}},error:null})},rpc:async()=>({data:{eligible:true,category:'repeat',policy_version:'zg27-v1'},error:null})};
     const h=load('supabase/functions/public-create-installment-link/index.ts',{
       'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID},
@@ -334,7 +334,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
 
 it('new public ZG27 uses the existing finite writer with equal kopecks, no hosted graph or bank call',async()=>{
  const f=fixture();f.tables.audit_logs=[];f.tables.products_v2=[{id:f.order.product_id,is_active:true}];f.tables.tariffs=[{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true}];
- f.tables.tariff_offers=[{id:'offer',tariff_id:f.order.tariff_id,is_active:true,offer_type:'pay_now',amount:890,payment_method:'internal_installment',installment_count:3,installment_interval_days:30,first_payment_delay_days:0,meta:{installment:{max_charge_attempts:3}},tariffs:{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true,products_v2:{id:f.order.product_id,is_active:true,status:'active'}}}];f.tables.payment_links=[];
+ f.tables.tariff_offers=[{id:'offer',tariff_id:f.order.tariff_id,is_active:true,offer_type:'pay_now',amount:890,payment_method:'internal_installment',installment_count:3,installment_interval_days:30,first_payment_delay_days:0,meta:{installment:{max_charge_attempts:3}},tariffs:{id:f.order.tariff_id,product_id:f.order.product_id,is_active:true,products_v2:{id:f.order.product_id,is_active:true,status:'active'}}}];f.tables.payment_links=[];f.tables.zg27_charge_claims=[];
  const db={...f.db,auth:{getUser:async()=>({data:{user:{id:'user'}},error:null})},rpc:async()=>({data:{eligible:true,category:'repeat',policy_version:'zg27-v1'},error:null})};
  const h=load('supabase/functions/public-create-installment-link/index.ts',{
   'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID},

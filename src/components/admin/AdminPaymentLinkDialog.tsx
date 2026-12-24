@@ -2229,7 +2229,7 @@ ${amountLine}
                       <SelectValue placeholder="Выберите количество…" />
                     </SelectTrigger>
                     <SelectContent container={selectPortalContainer}>
-                      {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
+                      {Array.from({ length: selectedProductId === ZG27_PRODUCT_ID ? 2 : 11 }, (_, i) => i + 2).map((n) => (
                         <SelectItem key={n} value={String(n)}>
                           {n} {pluralPayment(n)}
                         </SelectItem>
@@ -2237,7 +2237,7 @@ ${amountLine}
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
-                    Доступно от 2 до 12 платежей. Настройки публичной кнопки не изменятся.
+                    Доступно от 2 до {selectedProductId === ZG27_PRODUCT_ID ? 3 : 12} платежей. Настройки публичной кнопки не изменятся.
                   </p>
 
                   {selectedInstallmentMonths && amount > 0 && (() => {

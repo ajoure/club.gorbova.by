@@ -1,4 +1,4 @@
-import { recordFiniteInstallmentRounding } from '../_shared/finite-installment-progress.ts';
+import { syncZg27FiniteProgress } from '../_shared/zg27-finite-progress.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery,unprovenLegacyFailureRecovery} from '../_shared/bepaid-failed-attempt.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
@@ -1616,6 +1616,11 @@ Deno.serve(async (req) => {
           (subscriptionState === 'failed' || subscriptionState === 'expired' || subscriptionState === 'canceled');
 
         if (existingPayment && !isRetryableLifecycleReplay) {
+          if (existingStatus === 'succeeded' && orderV2Id && subscriptionId) {
+            try { await syncZg27FiniteProgress(supabase,orderV2Id,String(transactionUid),String(subscriptionId)); }
+            catch(error) { console.error('[WEBHOOK-SUBSCRIPTION] settled UID progress retry',String(error));
+              return new Response(JSON.stringify({ok:false,status:'finite_rounding_retry'}),{status:503,headers:{...corsHeaders,'Content-Type':'application/json'}}); }
+          }
           console.log('[WEBHOOK-SUBSCRIPTION] Already processed (idempotency, terminal-success):', transactionUid, 'status=', existingStatus);
           await recordWebhookEvent(supabase, {
             provider: 'bepaid', event_type: 'subscription', transaction_uid: transactionUid,
@@ -2733,7 +2738,11 @@ Deno.serve(async (req) => {
         // remains the source of truth; DB is the fallback. No new UI, no
         // local schedule materialization.
         // ===================================================================
-        if (finiteInternalGuardActive && originalOrderIdForGuard) {
+        if (finiteInternalGuardActive && originalOrderIdForGuard && orderInstallmentBlock?.rounding_mode === 'floor_to_kopeck') {
+          try { if(!await syncZg27FiniteProgress(supabase,originalOrderIdForGuard,String(transactionUid),String(subscriptionId))) throw Error('finite_progress_missing'); }
+          catch(error) { console.error('[WEBHOOK-SUBSCRIPTION] finite progress retry',String(error));
+            return new Response(JSON.stringify({ok:false,status:'finite_rounding_retry'}),{status:503,headers:{...corsHeaders,'Content-Type':'application/json'}}); }
+        } else if (finiteInternalGuardActive && originalOrderIdForGuard) {
           try {
             const orderBlk = orderInstallmentBlock as Record<string, any>;
             const perPaymentByn = Number(orderBlk?.per_payment_byn ?? orderBlk?.per_payment_amount ?? 0);
@@ -2787,10 +2796,8 @@ Deno.serve(async (req) => {
             const paidTotalByn = factualBalance!.paidMinor / 100;
             const remainingCycles = Math.max(0, guardBillingCycles - paidCyclesEffective);
             const remainingTotalByn = Number(Math.max(0, effectiveTotalByn - paidTotalByn).toFixed(2));
-            const progressStatus = orderBlk.rounding_mode === 'floor_to_kopeck'
-              ? (factualBalance!.paidMinor === Math.round(effectiveTotalByn * 100)
-                && factualBalance!.paidCount === guardBillingCycles ? 'completed' : 'active')
-              : (finiteFinalCycle || paidCyclesEffective >= guardBillingCycles ? 'completed' : 'active');
+            const progressStatus = finiteFinalCycle || paidCyclesEffective >= guardBillingCycles
+              ? 'completed' : 'active';
 
             const { data: origOrderRow } = await supabase
               .from('orders_v2')
@@ -2824,12 +2831,6 @@ Deno.serve(async (req) => {
               updated_at: new Date().toISOString(),
             };
 
-            await recordFiniteInstallmentRounding(supabase, {
-              orderId: originalOrderIdForGuard, productId: orderV2?.product_id,
-              block: orderBlk, paidMinor: factualBalance!.paidMinor,
-              paidCount: factualBalance!.paidCount, paymentUid: transactionUid,
-            });
-
             const { error: progErr } = await supabase
               .from('orders_v2')
               .update({ meta: { ...origMeta, installment_progress: installmentProgress } })
@@ -2845,11 +2846,6 @@ Deno.serve(async (req) => {
 
           } catch (progExc) {
             console.error('[WEBHOOK-SUBSCRIPTION] installment_progress exception:', progExc);
-            if (orderInstallmentBlock?.rounding_mode === 'floor_to_kopeck') {
-              return new Response(JSON.stringify({ok:false,status:'finite_rounding_retry'}), {
-                status:503,headers:{...corsHeaders,'Content-Type':'application/json'},
-              });
-            }
           }
         }
 
