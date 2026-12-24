@@ -25,6 +25,25 @@ const input = (candidates: ProviderCancellationCandidate[], billingType = 'provi
   candidates,
 });
 
+Deno.test('overdue cancellation cannot target a newer same-product subscription', () => {
+  assertEquals(resolveProviderCancellationTargets({
+    ...input([{ ...base, subscriptionV2Id: 'sub-new-active' }]),
+    exactSubscriptionOnly: true,
+  }), {
+    outcome: 'blocked', reason: 'provider_subscription_link_missing', matchedRows: 0,
+  });
+});
+
+Deno.test('overdue cancellation only cancels its directly linked failed-attempt chain', () => {
+  assertEquals(resolveProviderCancellationTargets({
+    ...input([
+      { ...base, state: 'failed_attempt' },
+      { ...base, rowId: 'new-row', subscriptionV2Id: 'sub-new-active', providerSubscriptionId: 'sbs_new' },
+    ]),
+    exactSubscriptionOnly: true,
+  }), { outcome: 'cancel', providerSubscriptionIds: ['sbs_live'], source: 'direct', matchedRows: 1 });
+});
+
 Deno.test('uses a directly linked live bePaid subscription', () => {
   assertEquals(resolveProviderCancellationTargets(input([base])), {
     outcome: 'cancel',

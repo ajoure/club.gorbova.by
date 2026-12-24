@@ -336,6 +336,7 @@ serve(async (req) => {
           productId: subscription.product_id,
           billingType: subscription.billing_type ?? null,
           candidates: providerCandidates.candidates,
+          exactSubscriptionOnly: ['past_due', 'failed_attempt'].includes(subscription.status),
         });
 
         if (providerResolution.outcome === 'blocked') {
@@ -346,8 +347,8 @@ serve(async (req) => {
           });
           return new Response(JSON.stringify({
             error: providerResolution.reason === 'provider_cancel_not_supported'
-              ? 'This subscription must be canceled through its payment provider'
-              : 'Failed to resolve the active payment-provider subscription',
+              ? 'Эта подписка управляется другим платёжным провайдером.'
+              : 'Не удалось однозначно определить банковскую подписку этой покупки. Обратитесь в поддержку; другие подписки не изменены.',
             code: providerResolution.reason,
             providers: providerResolution.providers,
           }), {

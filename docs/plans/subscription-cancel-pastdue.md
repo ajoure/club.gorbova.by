@@ -1,6 +1,8 @@
 # q5a6335: cancellation and same-tariff replacement
 
-This draft implements cancellation visibility for past_due/failed_attempt without changing access, expiry, Stripe routing, provider detection, or completed cancellation guards.
+This draft implements cancellation visibility for past_due/failed_attempt without changing access, expiry, Stripe routing, provider detection, or completed cancellation guards. PR840 normalizes provider failed_attempt to local past_due; failed_attempt is also accepted defensively by the UI helper.
+
+Overdue cancellation is restricted server-side to provider rows directly linked to the selected subscription. It must not use the existing same-product fallback: an old overdue purchase can coexist with a newer active purchase of that product. Missing/contradictory provider linkage fails closed and directs the customer to support. Active/trial cancellation keeps the existing resolver behavior. Confirmation and success messages distinguish future paid access from an already-ended period.
 
 ## Blocking finding for checkout
 
@@ -10,8 +12,10 @@ The existing replacement flow is cancel-before-checkout, not pay-before-cancel:
 - subscription-conflict.ts accepts only terminal replacement targets.
 - replacement_of_subscription_v2_id is stored in checkout metadata and audit; no post-success consumer was found in the webhook/access path.
 
-Therefore adding past_due to the allowed statuses or treating same-tariff as replaceable alone would permit two bank mandates or remove the old one before payment. Checkout guards remain unchanged in this draft.
+Changing only classification and the allowed replacement statuses is insufficient. Checkout guards remain unchanged in this draft.
 
-A safe implementation needs a durable server-owned replacement intent, exclusivity for competing checkouts/webhooks, and an idempotent post-payment cancellation state machine. Provider cancellation cannot be atomic with PostgreSQL; unknown bank outcomes must hold rather than retry. A failed/unpaid new checkout must leave the old mandate and paid access intact. This is a material extension of the current flow and requires scope confirmation under the instruction to create nothing new. An official read-only Lovable architecture check is pending.
+The requested alternative (cancel the old bank mandate first while preserving paid access if the new checkout fails) can reuse the existing flow: remove the premature browser superseded write and validate confirmed cancellation server-side, keeping the old local status/access intact until successful payment. However, the existing flow has no durable hold for an unknown cancellation or competing replacement requests. Repeating the button can dispatch another cancel, and parallel checkouts cannot guarantee a single mandate. A safe implementation therefore still needs server-owned durable exclusivity, an unknown-outcome hold and an audit. Provider cancellation cannot be atomic with PostgreSQL.
+
+Official read-only Lovable reviews confirmed these findings. The coordinator's reply on 2026-12-24 (agent-bridge job 348c263b1df2) directs completion of A as draft and keeps B blocked pending a separate decision on a durable replacement/cancel hold. No checkout or RLS check is weakened as a workaround. There is no migration SHA to approve yet.
 
 No migration has been prepared or applied. No merge, deployment, Publish, live checkout, cancellation, charge, replay or customer message is authorized by this draft. PR840 reminder text and the closed ZG27 gate/Vault hold remain unchanged.
