@@ -40,6 +40,7 @@ export type SendLifecycleArgs = {
   providerSubscriptionId?: string | null;
   installmentPaymentId?: string | null;
   transactionUid?: string | null;
+  failureNotificationWindow?: string;
   providerEventId?: string | null;
   productName?: string | null;
   tariffName?: string | null;
@@ -52,6 +53,7 @@ export type SendLifecycleArgs = {
 export type LifecycleDeliveryResult = {
   event: LifecycleEvent;
   gated: boolean;
+  deferred?: boolean;
   gate_reason?: string;
   claimed: { telegram: number; email: number };
   sent: { telegram: number; email: number };
@@ -74,9 +76,9 @@ function isGated(event: LifecycleEvent, policy: ReturnType<typeof resolveChargeN
   }
 }
 
-function buildIdempotencyKey(args: SendLifecycleArgs, channel: ChargeChannel): string {
+export function buildIdempotencyKey(args: SendLifecycleArgs, channel: ChargeChannel): string {
   const subject = args.installmentPaymentId || args.subscriptionV2Id;
-  const evidence = args.transactionUid || args.providerEventId || "no-evidence";
+  const evidence = (args.failureNotificationWindow ? `day:${args.failureNotificationWindow}` : null) || args.transactionUid || args.providerEventId || "no-evidence";
   switch (args.event) {
     case "installment_charge_failed":
       return `installment_charge_failed:${subject}:${evidence}:${channel}`;
@@ -277,6 +279,7 @@ export async function sendChargeLifecycleNotification(
     if (telegramChatId && botToken) {
       const key = buildIdempotencyKey(args, "telegram");
       const claim = await claimSlot(supabase, args.userId, "telegram", messageType, key, commonMeta);
+      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         const text = renderTelegram(args);
@@ -343,6 +346,7 @@ export async function sendChargeLifecycleNotification(
         ...commonMeta,
         blocked_reason_hint: "link_bot_token_unavailable",
       });
+      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         result.telegram_error = "link_bot_token_unavailable";
@@ -360,6 +364,7 @@ export async function sendChargeLifecycleNotification(
     if (email) {
       const key = buildIdempotencyKey(args, "email");
       const claim = await claimSlot(supabase, args.userId, "email", messageType, key, commonMeta);
+      if (["claim_error","in_progress"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.email = 1;
         const rendered = renderEmail(args);

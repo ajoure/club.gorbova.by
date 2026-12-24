@@ -1,3 +1,4 @@
+import {handleBepaidFailedAttempt} from '../_shared/bepaid-failed-attempt.ts';
 import { grantForPersistedPayment, classifySubscriptionGrant } from './subscription-payment-grant.ts';
 import { isIsolatedZg27SandboxNotification } from './zg27-sandbox-notification.ts';
 import { requireZg27ActivatedSubscription } from '../_shared/zg27-subscription.ts';
@@ -1712,6 +1713,7 @@ Deno.serve(async (req) => {
       
       const now = new Date();
       
+      if(subscriptionState==='failed_attempt')return await handleBepaidFailedAttempt(supabase,subV2,String(subscriptionId),transaction,corsHeaders);
       // Handle based on subscription state
       if (subscriptionState === 'active' && (transaction?.status === 'successful' || !transaction)) {
         console.log('[WEBHOOK-SUBSCRIPTION] Processing ACTIVE subscription');
