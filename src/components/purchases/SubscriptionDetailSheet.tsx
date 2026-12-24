@@ -457,7 +457,7 @@ export function SubscriptionDetailSheet({
             </Button>
           )}
 
-          {canShowBepaidCancellation({ status: subscription.status, isExpired: Boolean(isExpired), isCanceled, isStripe: isStripeSubscription }) && (
+          {isStripeSubscription === false && canShowBepaidCancellation({ status: subscription.status, isExpired: Boolean(isExpired), isCanceled, isStripe: isStripeSubscription }) && (
             <Button
               variant="ghost"
               className="w-full gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
