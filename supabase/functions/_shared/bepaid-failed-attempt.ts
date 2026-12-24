@@ -9,13 +9,16 @@ export function guardFailedAttemptRecovery(query:any,sub:any,patch:any){
 export async function handleBepaidFailedAttempt(db:any, sub:any, providerId:string, transaction:any, headers:Record<string,string>) {
  const uid=String(transaction?.uid||transaction?.id||'');
  const at=transaction?.created_at||transaction?.paid_at;
+ const amountKnown=transaction?.amount!=null;
+ const numeric=typeof transaction?.amount==='number'||(typeof transaction?.amount==='string'&&/^\d+$/.test(transaction.amount));
+ const amount=amountKnown?(numeric?Number(transaction.amount):NaN):0;
  const reply=(value:any,status=200)=>new Response(JSON.stringify(value),{status,headers:{...headers,'Content-Type':'application/json'}});
- if(!uid||transaction?.status!=='failed'||!at||!Number.isFinite(Date.parse(at))||!Number.isSafeInteger(transaction.amount)||transaction.amount<0)return reply({ok:false,status:'failure_evidence_requires_review'},202);
- const result=await db.rpc('record_bepaid_failed_attempt_v1',{p_sub:sub.id,p_provider:providerId,p_uid:uid,p_amount:transaction.amount,p_currency:transaction.currency,p_at:new Date(at).toISOString(),p_error:String(transaction.message||'charge_failed')});
- if(result.error||!result.data?.success)return reply({ok:false,status:'failure_write_requires_review'},result.error?.code==='P0001'?202:503);
+ if(!uid||transaction?.status!=='failed'||!at||!Number.isFinite(Date.parse(at))||!Number.isSafeInteger(amount)||amount<0||['refund','void','chargeback'].includes(String(transaction?.type||'').toLowerCase()))return reply({ok:false,status:'failure_evidence_requires_review'},202);
+ const result=await db.rpc('record_bepaid_failed_attempt_v1',{p_sub:sub.id,p_provider:providerId,p_uid:uid,p_amount:amount,p_amount_known:amountKnown,p_currency:transaction.currency,p_at:new Date(at).toISOString(),p_error:String(transaction.message||'charge_failed')});
+ if(result.error||!result.data?.success)return reply({ok:false,status:'failure_write_requires_review'},(result.error?.code==='P0001'||String(result.error?.code||'').startsWith('22'))?202:503);
  let deliveryReview=false;
  if(!result.data.stale){
-  const delivery=await sendChargeLifecycleNotification({supabase:db,event:sub.meta?.model==='bepaid_finite_subscription'||sub.meta?.installment?.model==='bepaid_finite_subscription'?'installment_charge_failed':'subscription_charge_failed',userId:sub.user_id,subscriptionV2Id:sub.id,providerSubscriptionId:providerId,transactionUid:uid,failureNotificationWindow:result.data.notification_day,productName:sub.products_v2?.name,tariffName:sub.tariffs?.name,amount:transaction.amount/100,currency:transaction.currency,errorMessage:transaction.message});
+  const delivery=await sendChargeLifecycleNotification({supabase:db,event:result.data.finite?'installment_charge_failed':'subscription_charge_failed',userId:sub.user_id,subscriptionV2Id:sub.id,providerSubscriptionId:providerId,transactionUid:uid,failureNotificationWindow:result.data.notification_day,productName:sub.products_v2?.name,tariffName:sub.tariffs?.name,amount:amount/100,currency:transaction.currency,errorMessage:transaction.message});
   deliveryReview=delivery.delivery_requires_review===true;
   if(delivery.deferred||delivery.telegram_error||delivery.email_error)return reply({ok:false,status:'failure_notification_retry'},503);
  }

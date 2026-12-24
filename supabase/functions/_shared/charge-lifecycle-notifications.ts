@@ -197,7 +197,7 @@ async function markSent(supabase: any, key: string, patch: Record<string, unknow
 async function markFailed(supabase: any, key: string, reason: string): Promise<void> {
   await supabase
     .from("notification_outbox")
-    .update({ status: "failed", blocked_reason: reason.slice(0, 500), last_attempt_at: new Date().toISOString() })
+    .update({ status: reason === "notification_sent_ack_uncertain" ? "sending" : "failed", blocked_reason: reason.slice(0, 500), last_attempt_at: new Date().toISOString() })
     .eq("idempotency_key", key);
 }
 

@@ -1713,7 +1713,7 @@ Deno.serve(async (req) => {
       
       const now = new Date();
       
-      if(subscriptionState==='failed_attempt')return await handleBepaidFailedAttempt(supabase,subV2,String(subscriptionId),transaction,corsHeaders);
+      if(subscriptionState==='failed_attempt')return await handleBepaidFailedAttempt(supabase,subV2,String(subscriptionId),{...transaction,currency:transaction?.currency||body.plan?.currency,message:transaction?.message||(body as any)?.message||transaction?.gateway_recurring_reason?.message},corsHeaders);
       // Handle based on subscription state
       if (subscriptionState === 'active' && (transaction?.status === 'successful' || !transaction)) {
         console.log('[WEBHOOK-SUBSCRIPTION] Processing ACTIVE subscription');

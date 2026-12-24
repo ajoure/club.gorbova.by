@@ -28,7 +28,12 @@ try{
  await one`INSERT INTO payments_v2(order_id,user_id,amount,currency,status,provider,provider_payment_id,paid_at,meta) VALUES(${historical},${ids.user},250,'BYN','succeeded','bepaid','later-success',${successAt},'{"bepaid_subscription_id":"synthetic-provider"}'::jsonb)`;
  await one`UPDATE subscriptions_v2 SET status='active' WHERE id=${sub}`;
  assert.equal((await call(one,'historical-failure'))[0].result.stale,true);assert.equal((await one`SELECT status FROM subscriptions_v2 WHERE id=${sub}`)[0].status,'active');
+ assert.equal((await call(one,'failed-1',new Date().toISOString()))[0].result.stale,true);
  await assert.rejects(call(one,'later-success'),/uid_conflict/);
+ await one`UPDATE subscriptions_v2 SET meta=meta||'{"installment_count":2}'::jsonb WHERE id=${sub}`;
+ const unknown=(await one`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider','unknown-amount',0,'BYN',${failureAt},'declined',false) result`)[0].result;
+ assert.equal(unknown.finite,true);
+ assert.equal((await one`SELECT meta->>'attempted_amount_unknown' flag FROM payments_v2 WHERE id=${unknown.payment_id}`)[0].flag,'true');
  for(const role of ['anon','authenticated'])await assert.rejects(one.begin(async db=>{await db.unsafe('SET LOCAL ROLE '+role);await call(db);}),/permission denied/);
  await assert.rejects(call(one,'future',new Date(Date.now()+86400000).toISOString()),/invalid_failure_fact/);
  await one`DELETE FROM payments_v2 WHERE provider_payment_id='later-success'`;await one`UPDATE provider_subscriptions SET state='failed'`;assert.equal((await call(one,'terminal-late'))[0].result.stale,true);
