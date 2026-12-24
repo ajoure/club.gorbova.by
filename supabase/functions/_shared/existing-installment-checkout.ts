@@ -47,23 +47,23 @@ export async function createExistingInstallmentCheckout(input: {
   }
   const schedule = Array.isArray(repayment.schedule_minor) ? repayment.schedule_minor.map(Number) : [];
   if (!schedule.length || schedule.some(n => !Number.isSafeInteger(n) || n < 100)
-      || schedule[0] !== Number(link.amount)) throw new RepaymentPlanError('invalid_repayment_schedule');
+      || schedule[0] !== Number(link.amount) || (repayment.payment_type === 'one_time' && schedule.length !== 1)) throw new RepaymentPlanError('invalid_repayment_schedule');
   if (repayment.payment_type === 'subscription'
       && (schedule.length < 2 || schedule.some(n => n !== schedule[0]))) {
     throw new RepaymentPlanError('autopay_requires_equal_remaining_payments');
   }
 
-  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor,state,provider_subscription_id').eq('link_id',link.id).maybeSingle();
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor,state,provider_subscription_id,interval_days,checkout_attempt_id,checkout_url,checkout_created_at').eq('link_id',link.id).maybeSingle();
   if(ownership.error)throw new RepaymentPlanError('repayment_ownership_unavailable');
   const isReplacement=!!ownership.data;
   if(repayment.replacement_v1||isReplacement){
     const owned=ownership;
-    if(owned.error||owned.data?.state!=='ready'||owned.data?.order_id!==repayment.original_order_id||Number(owned.data.remaining_minor)!==Number(repayment.remaining_minor)||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(schedule))throw new RepaymentPlanError('repayment_ownership_unproven');
+    if(owned.error||owned.data?.state!=='ready'||owned.data?.order_id!==repayment.original_order_id||Number(owned.data.remaining_minor)!==Number(repayment.remaining_minor)||Number(owned.data.interval_days)!==Number(repayment.interval_days)||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(schedule))throw new RepaymentPlanError('repayment_ownership_unproven');
   }
   const context = await loadInstallmentRepaymentContext(supabase, String(repayment.original_order_id));
   if(context.agreement.model==='schedule_backed_installment_v1'&&!isReplacement)throw new RepaymentPlanError('repayment_ownership_unproven');
   if ((context.agreement.model === 'historical_manual_installment') !== (repayment.agreement_model === 'historical_manual_installment')
-      || (context.agreement.model === 'historical_manual_installment' && (repayment.payment_type !== 'one_time' || schedule.length !== 1))
+      || (!isReplacement && context.agreement.model === 'historical_manual_installment' && (repayment.payment_type !== 'one_time' || schedule.length !== 1))
       || context.order.user_id !== link.user_id || context.sub.id !== repayment.subscription_v2_id
       || (!isReplacement && context.fingerprint !== repayment.fingerprint) || context.balance.remainingMinor !== Number(repayment.remaining_minor)
       || schedule.reduce((sum, n) => sum + n, 0) !== context.balance.remainingMinor) {
@@ -71,10 +71,15 @@ export async function createExistingInstallmentCheckout(input: {
   }
 
   if(isReplacement&&ownership.data?.provider_subscription_id&&!reusable)throw new RepaymentPlanError('repayment_checkout_requires_review');
+  if(isReplacement&&reusable&&(ownership.data.checkout_url!==reusable||Date.parse(ownership.data.checkout_created_at)!==Date.parse(repayment.checkout_created_at)))throw new RepaymentPlanError('repayment_checkout_requires_review');
   if (reusable) return { success: true, redirect_url: reusable, reused: true };
 
   const attemptId = crypto.randomUUID();
   const expectedClaim = checkoutClaimState({...link,meta:{...link.meta,repayment:{...repayment,replacement_v1:isReplacement}}});
+  if(isReplacement){
+    const reserved=await supabase.from('installment_replacement_links').update({state:'checkout_pending',checkout_attempt_id:attemptId}).eq('link_id',link.id).eq('state','ready').is('checkout_attempt_id',null).select('link_id');
+    if(reserved.error||reserved.data?.length!==1)throw new RepaymentPlanError('repayment_checkout_requires_review');
+  }
   const creatingMeta = {
     ...(link.meta || {}),
     repayment: { ...repayment, checkout_state: 'creating', checkout_attempt_id: attemptId, checkout_started_at: new Date().toISOString() },
@@ -168,7 +173,7 @@ export async function createExistingInstallmentCheckout(input: {
   const checkoutToken = repayment.payment_type === 'one_time' ? String(result?.checkout?.token || '') : null;
   if (!response.ok || !/^https:\/\/checkout\.bepaid\.by\//.test(redirectUrl)
       || (repayment.payment_type === 'subscription' && !providerSubscriptionId)
-      || (repayment.agreement_model === 'historical_manual_installment' && !checkoutToken)) {
+      || (repayment.payment_type === 'one_time' && (isReplacement || repayment.agreement_model === 'historical_manual_installment') && !checkoutToken)) {
     await supabase.from('payment_links').update({ meta: { ...creatingMeta, repayment: { ...creatingMeta.repayment,
       checkout_state: repayment.agreement_model === 'historical_manual_installment'
         && (response.ok || response.status >= 500 || [408,409,429].includes(response.status)) ? 'unknown' : 'failed',
@@ -177,7 +182,7 @@ export async function createExistingInstallmentCheckout(input: {
   }
 
   if(isReplacement&&providerSubscriptionId){
-    const binding=await supabase.from('installment_replacement_links').update({provider_subscription_id:providerSubscriptionId}).eq('link_id',link.id).eq('state','ready').is('provider_subscription_id',null).select('link_id');
+    const binding=await supabase.from('installment_replacement_links').update({provider_subscription_id:providerSubscriptionId}).eq('link_id',link.id).eq('state','checkout_pending').is('provider_subscription_id',null).select('link_id');
     if(binding.error||binding.data?.length!==1)throw new RepaymentPlanError('repayment_provider_binding_failed');
   }
   if (providerSubscriptionId) {
@@ -228,7 +233,7 @@ export async function createExistingInstallmentCheckout(input: {
         method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ cancel_reason: 'Repayment checkout state could not be persisted' }),
       }).catch(() => null);
-      await supabase.from('provider_subscriptions').update({ state: 'canceled', next_charge_at: null })
+      await supabase.from('provider_subscriptions').update({ state: isReplacement ? 'unknown' : 'canceled', next_charge_at: null })
         .eq('provider', 'bepaid').eq('provider_subscription_id', providerSubscriptionId);
     }
     await supabase.from('payment_links').update({ meta: { ...creatingMeta, repayment: { ...creatingMeta.repayment,
@@ -236,6 +241,10 @@ export async function createExistingInstallmentCheckout(input: {
       orphan_provider_subscription_id: providerSubscriptionId } } }).eq('id', link.id)
       .filter('meta->repayment->>checkout_attempt_id', 'eq', attemptId);
     throw new RepaymentPlanError('repayment_checkout_persist_failed');
+  }
+  if(isReplacement){
+    const activated=await supabase.from('installment_replacement_links').update({state:'ready',checkout_url:redirectUrl,checkout_created_at:readyMeta.repayment.checkout_created_at}).eq('link_id',link.id).eq('state','checkout_pending').eq('checkout_attempt_id',attemptId).select('link_id');
+    if(activated.error||activated.data?.length!==1)throw new RepaymentPlanError('repayment_checkout_requires_review');
   }
   await supabase.from('audit_logs').insert({ actor_type: 'system', actor_label: 'existing-installment-checkout',
     action: 'installment.repayment_checkout_created', target_user_id: context.order.user_id,

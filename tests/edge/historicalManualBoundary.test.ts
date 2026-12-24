@@ -52,7 +52,7 @@ describe('historical manual repayment boundaries',()=>{
     expect(quoteInstallmentRepayment(c,{payment_type:'one_time',count:1})).toMatchObject({agreement_model:agreement.model,
       original_order_id:id,subscription_v2_id:'sub',total_minor:265000,paid_minor:132500,remaining_minor:132500,
       schedule_minor:[132500],changes_access:false,replaces_live_mandate:false});
-    expect(quoteInstallmentRepayment(c,{payment_type:'subscription',count:2}).schedule_minor).toEqual([66250,66250]);
+    expect(()=>quoteInstallmentRepayment(c,{payment_type:'subscription',count:2})).toThrow('repayment_schedule_cannot_grow');
     expect(quoteInstallmentRepayment(c,{payment_type:'one_time',count:2}).schedule_minor).toEqual([132500]);
     expect(f.effect).not.toHaveBeenCalled();
   });

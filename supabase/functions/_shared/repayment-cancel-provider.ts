@@ -18,6 +18,9 @@ export async function cancelReplacementProviders(db:any,linkId:string,providers:
   const saved=await db.from('provider_subscriptions').update({state,next_charge_at:null}).eq('id',row.id).eq('provider_subscription_id',row.provider_subscription_id).select('id');
   if(saved.error||saved.data?.length!==1)throw Error('repayment_cancel_unknown');
  }
+ // A terminal mandate does not prove its last charge has been reconciled.
+ // Keep this draft path closed until an independently reviewed recovery flow exists.
+ if(providers.length)throw Error('repayment_cancel_requires_reconciliation');
  const ready=await db.rpc('finish_installment_replacement_cancel_v1',{p_link:linkId});
  if(ready.error||ready.data!==true)throw Error('repayment_cancel_unknown');
 }

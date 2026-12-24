@@ -111,7 +111,10 @@ const loadActiveRepaymentLink = async (
 const ERROR_MESSAGES: Record<string, string> = {
   autopay_requires_equal_remaining_payments:
     "Для автоплатежей остаток должен делиться на равные платежи.",
-  repayment_cancel_provider_first: "Сначала подтвердите отмену прежнего автосписания у провайдера.",
+  repayment_cancel_requires_review: "Результат отмены автосписания требует проверки. Не создавайте новую ссылку повторно.",
+  repayment_uncertain_replacement_hold: "Предыдущая ссылка требует сверки. Повторная замена заблокирована.",
+  repayment_uncertain_charge_hold: "Есть незавершённое или неопределённое списание. Сначала нужна сверка платежа.",
+  repayment_schedule_cannot_grow: "Количество платежей не может превышать оставшийся график.",
   repayment_below_minimum: "Один платёж не может быть меньше 1 BYN.",
   repayment_quote_changed:
     "Баланс рассрочки изменился. Закройте окно, обновите карточку и рассчитайте график заново.",
@@ -140,11 +143,12 @@ export function ExistingInstallmentRepaymentDialog({
     1,
     Math.ceil(plan.remainingTotal / Math.max(plan.perPayment, 1)),
   );
-  const manual = false; // Replacement supports both one-time and exact finite autopay for every agreement.
+  const maximumCount = Math.max(1, plan.totalCycles - plan.paidCycles);
+  const singleRemaining = maximumCount < 2;
   const defaultCount = Math.max(2, naturalRemainingCount);
   const [open, setOpen] = useState(false);
   const [paymentType, setPaymentType] = useState<"one_time" | "subscription">(
-    !manual && naturalRemainingCount >= 2 ? "subscription" : "one_time",
+    !singleRemaining && naturalRemainingCount >= 2 ? "subscription" : "one_time",
   );
   const [count, setCount] = useState(defaultCount);
   const [reason, setReason] = useState(
@@ -347,7 +351,7 @@ export function ExistingInstallmentRepaymentDialog({
     }
   };
 
-  const isCountValid = Number.isInteger(count) && count >= 2 && count <= 60;
+  const isCountValid = Number.isInteger(count) && count >= 2 && count <= Math.min(60, maximumCount);
   const canCreate =
     Boolean(quote) &&
     !busyAction &&
@@ -465,7 +469,7 @@ export function ExistingInstallmentRepaymentDialog({
                 <RadioGroup
                   value={paymentType}
                   onValueChange={(value) => {
-                    if (manual && value !== "one_time") return;
+                    if (singleRemaining && value !== "one_time") return;
                     const nextType = value as typeof paymentType;
                     setPaymentType(nextType);
                     if (nextType === "subscription" && count < 2) setCount(defaultCount);
@@ -495,7 +499,7 @@ export function ExistingInstallmentRepaymentDialog({
                       paymentType === "subscription" && "border-primary bg-primary/[0.05] ring-1 ring-primary",
                     )}
                   >
-                    <RadioGroupItem value="subscription" className="mt-0.5" disabled={manual} />
+                    <RadioGroupItem value="subscription" className="mt-0.5" disabled={singleRemaining} />
                     <span>
                       <span className="flex items-center gap-2 font-medium">
                         <RefreshCw className="h-4 w-4" /> Автоплатежи
@@ -514,7 +518,7 @@ export function ExistingInstallmentRepaymentDialog({
                       id="repayment-count"
                       type="number"
                       min={2}
-                      max={60}
+                      max={Math.min(60, maximumCount)}
                       value={count}
                       onChange={(event) => {
                         setCount(Number(event.target.value));

@@ -54,8 +54,7 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
   }
   if (!/^[0-9a-f-]{36}$/i.test(input.request_id || '')) throw new RepaymentPlanError('repayment_request_id_required');
   if (!(input.reason || '').trim() || input.reason!.length > 1000) throw new RepaymentPlanError('repayment_reason_required');
-  const { data: payments, error: paymentsError } = await db.from('payments_v2').select('id,updated_at').eq('order_id', context.order.id);
-  if (paymentsError) throw new RepaymentPlanError('repayment_read_failed');
+  const payments=context.payments.map(p=>({id:p.id,updated_at:p.updated_at}));
   // Re-read the whole context: a payment between quote and the timestamp snapshot
   // must not be accepted with the earlier monetary balance.
   const fresh = await loadInstallmentRepaymentContext(db, input.order_id);

@@ -55,7 +55,11 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
       || Number(saved.total_byn) !== Number(agreement.effective_total_byn)
       || Number(saved.per_payment_byn) !== Number(agreement.per_payment_byn)
       || saved.first_payment_id !== agreement.first_payment_id || saved.interval_days !== agreement.interval_days
-      || agreement.billing_cycles !== 2 || providers?.length) throw new RepaymentPlanError('historical_manual_agreement_mismatch');
+      || agreement.billing_cycles !== 2) throw new RepaymentPlanError('historical_manual_agreement_mismatch');
+    if(providers?.length){
+      const owned=await db.from('installment_replacement_links').select('order_id,provider_subscription_id').eq('order_id',order.id);
+      if(owned.error||providers.some(p=>!p.provider_subscription_id||!owned.data?.some(x=>x.order_id===order.id&&x.provider_subscription_id===p.provider_subscription_id)))throw new RepaymentPlanError('historical_manual_agreement_mismatch');
+    }
   } else if (!scheduleBacked && !providers?.length) throw new RepaymentPlanError('installment_provider_missing');
   if (providers.some(p => p.provider !== 'bepaid' || p.user_id !== order.user_id || p.order_id !== order.id)) {
     throw new RepaymentPlanError('installment_provider_identity_mismatch');
@@ -77,7 +81,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
     payments: payments.map(p => [p.id, p.order_id, p.updated_at, p.status, p.amount, p.refunded_amount, p.is_deleted]).sort() });
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprintInput));
   const fingerprint = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-  return { order, sub, providers, liveProviders, agreement, balance, fingerprint, graph };
+  return { order, sub, providers, liveProviders, agreement, balance, fingerprint, graph, payments };
 }
 
 export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loadInstallmentRepaymentContext>>, input: {
@@ -88,6 +92,8 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
   const perPayment = moneyMinor(context.agreement.per_payment_byn);
   if (perPayment <= 0) throw new RepaymentPlanError('invalid_installment_amount');
   const count = input.payment_type==='one_time' ? 1 : input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
+  const remainingCycles = Math.max(1, context.agreement.billing_cycles-context.balance.paidCount);
+  if(count>remainingCycles)throw new RepaymentPlanError('repayment_schedule_cannot_grow');
   const scheduleMinor = splitRemainingDebt(context.balance.remainingMinor, count);
   const intervalDays = input.interval_days ?? context.agreement.interval_days ?? 30;
   if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 366) throw new RepaymentPlanError('invalid_repayment_interval');

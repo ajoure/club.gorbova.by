@@ -89,7 +89,7 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   // рассрочка клиента. Такие записи видны только в диагностике автоплатежей.
   if (!hasLedgerPayment && !lineageError && paidCycles <= 0 && factualPaid <= 0) return null;
 
-  let nextChargeAt = canonical.model === 'historical_manual_installment' && remainingTotal > 0
+  let nextChargeAt = !factualProgress && canonical.model === 'historical_manual_installment' && remainingTotal > 0
     ? canonical.second_due_at ?? null : progress?.next_charge_at ?? (Array.isArray(graph) ? graph.filter((x:any)=>['pending','failed'].includes(x.status)).sort((a:any,b:any)=>Date.parse(a.due_date)-Date.parse(b.due_date))[0]?.due_date : null) ?? null;
   if (Array.isArray(order.provider_subscriptions)) {
     type ProviderSchedule = { state: string; provider: string; order_id: string | null; user_id: string | null; next_charge_at?: string | null };

@@ -46,7 +46,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
   if(ownership.data){
     if(!['successful','settled'].includes(transactionStatus))return response({ok:true,status:'waiting'},200,corsHeaders);
     if(isRefund||!['payment','capture'].includes(transactionType))return response({ok:false,status:'manual_review'},202,corsHeaders);
-    const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:transactionUid,p_amount:transaction.amount,p_currency:transaction.currency,p_paid_at:transaction.paid_at,p_provider_subscription:subscriptionId||null});
+    const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:transactionUid,p_amount:transaction.amount,p_currency:transaction.currency,p_paid_at:transaction.paid_at,p_provider_subscription:subscriptionId||null,p_next_charge_at:body?.renew_at||subscription?.renew_at||null});
     return response(result.error?{ok:false,status:'manual_review',reason:'replacement_receipt_requires_review'}:{ok:true,...result.data},result.error?202:200,corsHeaders);
   }
   const manual = repayment.agreement_model === 'historical_manual_installment' && !repayment.replacement_v1;
