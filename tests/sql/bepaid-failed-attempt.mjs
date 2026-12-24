@@ -13,15 +13,18 @@ try{
  const sub=(await one`INSERT INTO subscriptions_v2(order_id,user_id,product_id,tariff_id,status) VALUES(${ids.order},${ids.user},${ids.product},${ids.tariff},'active') RETURNING id`)[0].id;
  await one`INSERT INTO provider_subscriptions(order_id,subscription_v2_id,user_id,state,provider_subscription_id) VALUES(${ids.order},${sub},${ids.user},'active','synthetic-provider')`;
  await one.unsafe(readFileSync('supabase/migrations/20261224100000_record_bepaid_failed_attempt.sql','utf8'));
- const call=(db,uid='failed-1',at='2026-12-24T06:00:00Z')=>db`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider',${uid},25000,'BYN',${at},'declined') result`;
+ const failureAt=new Date(Date.now()-3600000).toISOString(),successAt=new Date(Date.now()-1800000).toISOString();
+ const call=(db,uid='failed-1',at=failureAt)=>db`SELECT record_bepaid_failed_attempt_v1(${sub},'synthetic-provider',${uid},25000,'BYN',${at},'declined') result`;
  await Promise.all([call(one),call(two)]);
  assert.equal((await one`SELECT count(*)::int n FROM payments_v2 WHERE provider_payment_id='failed-1'`)[0].n,1);
  assert.equal((await one`SELECT status FROM subscriptions_v2 WHERE id=${sub}`)[0].status,'past_due');
  assert.equal((await one`SELECT state FROM provider_subscriptions`)[0].state,'failed_attempt');
- await one`INSERT INTO payments_v2(order_id,user_id,amount,currency,status,provider,provider_payment_id,paid_at) VALUES(${ids.order},${ids.user},250,'BYN','succeeded','bepaid','later-success','2026-12-24T07:00:00Z')`;
+ await one`INSERT INTO payments_v2(order_id,user_id,amount,currency,status,provider,provider_payment_id,paid_at) VALUES(${ids.order},${ids.user},250,'BYN','succeeded','bepaid','later-success',${successAt})`;
  await one`UPDATE subscriptions_v2 SET status='active' WHERE id=${sub}`;
  assert.equal((await call(one,'historical-failure'))[0].result.stale,true);assert.equal((await one`SELECT status FROM subscriptions_v2 WHERE id=${sub}`)[0].status,'active');
  await assert.rejects(call(one,'later-success'),/uid_conflict/);
  for(const role of ['anon','authenticated'])await assert.rejects(one.begin(async db=>{await db.unsafe('SET LOCAL ROLE '+role);await call(db);}),/permission denied/);
+ await assert.rejects(call(one,'future',new Date(Date.now()+86400000).toISOString()),/invalid_failure_fact/);
+ await one`DELETE FROM payments_v2 WHERE provider_payment_id='later-success'`;await one`UPDATE provider_subscriptions SET state='failed'`;assert.equal((await call(one,'terminal-late'))[0].result.stale,true);
  console.log('PASS concurrent UID dedup, past_due, provider failure, historical stale success guard, settled UID conflict, browser ACL');
 }finally{await one?.end();await two?.end();if(started)execFileSync(join(bin,'pg_ctl'),['-D',join(dir,'db'),'-m','fast','-w','stop']);rmSync(dir,{recursive:true,force:true});}
