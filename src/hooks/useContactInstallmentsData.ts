@@ -90,7 +90,7 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   if (!hasLedgerPayment && !lineageError && paidCycles <= 0 && factualPaid <= 0) return null;
 
   let nextChargeAt = canonical.model === 'historical_manual_installment' && remainingTotal > 0
-    ? canonical.second_due_at ?? null : progress?.next_charge_at ?? null;
+    ? canonical.second_due_at ?? null : progress?.next_charge_at ?? (Array.isArray(graph) ? graph.filter((x:any)=>['pending','failed'].includes(x.status)).sort((a:any,b:any)=>Date.parse(a.due_date)-Date.parse(b.due_date))[0]?.due_date : null) ?? null;
   if (Array.isArray(order.provider_subscriptions)) {
     type ProviderSchedule = { state: string; provider: string; order_id: string | null; user_id: string | null; next_charge_at?: string | null };
     const terminal = new Set(['canceled', 'cancelled', 'failed', 'expired', 'completed', 'terminated']);
@@ -102,7 +102,7 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
       nextChargeAt = null;
     } else {
       const value = providers[0]?.next_charge_at;
-      if (canonical.model !== 'historical_manual_installment') nextChargeAt = typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+      if (canonical.model !== 'historical_manual_installment' && providers.length) nextChargeAt = typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
     }
   }
   // Verified receipts remain visible during review. Disputed agreement terms

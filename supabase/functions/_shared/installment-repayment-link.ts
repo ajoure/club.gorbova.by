@@ -24,6 +24,8 @@ export async function handleInstallmentRepaymentLink(db: SupabaseClient, actorId
     const now = Date.now();
     const active = (links || []).find(link => !link.expires_at || Date.parse(link.expires_at) > now);
     if (!active) return { success: true, active_link: null };
+    const owned=await db.from('installment_replacement_links').select('state').eq('link_id',active.id).maybeSingle();
+    if(owned.error||(owned.data&&owned.data.state!=='ready'))throw new RepaymentPlanError('repayment_cancel_requires_review');
     const repayment = (active.meta as Record<string, any> | null)?.repayment as Record<string, any> | undefined;
     if (!repayment || repayment.contract_version !== 1
       || repayment.original_order_id !== context.order.id

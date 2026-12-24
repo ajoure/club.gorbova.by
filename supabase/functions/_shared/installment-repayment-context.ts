@@ -36,6 +36,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   if (subError) throw new RepaymentPlanError('repayment_read_failed');
   if (subs?.length !== 1) throw new RepaymentPlanError('installment_subscription_ambiguous');
   const sub = subs[0];
+  if(scheduleBacked&&graph?.some((x:any)=>x.subscription_id!==sub.id))throw new RepaymentPlanError('installment_snapshot_mismatch');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy JSON agreement is validated field by field below
   const subAgreement = (sub.meta as Record<string, any>)?.installment;
   if (!manual && !scheduleBacked) for (const field of ['model', 'infinite', 'original_order_id', 'billing_cycles', 'per_payment_byn', 'effective_total_byn']) {
@@ -88,7 +89,7 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
   if (perPayment <= 0) throw new RepaymentPlanError('invalid_installment_amount');
   const count = input.payment_type==='one_time' ? 1 : input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
   const scheduleMinor = splitRemainingDebt(context.balance.remainingMinor, count);
-  const intervalDays = context.agreement.model === 'historical_manual_installment' ? 1 : input.interval_days ?? context.agreement.interval_days ?? 30;
+  const intervalDays = input.interval_days ?? context.agreement.interval_days ?? 30;
   if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 366) throw new RepaymentPlanError('invalid_repayment_interval');
   const uniform = scheduleMinor.every(n => n === scheduleMinor[0]);
   if (input.payment_type === 'subscription' && (count < 2 || !uniform)) {

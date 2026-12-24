@@ -17,7 +17,8 @@ try{
  const order=(await one`SELECT updated_at FROM orders_v2 WHERE id=${ids.order}`)[0];const payments=await one`SELECT id,updated_at FROM payments_v2`;
  const graph=await one`SELECT * FROM installment_payments`;
  const quote={expected_schedule:[...graph],replacement_v1:true,contract_version:1,agreement_model:'schedule_backed_installment_v1',original_order_id:ids.order,subscription_v2_id:sub.id,paid_minor:29667,remaining_minor:59333,schedule_minor:[59333],payment_type:'one_time',fingerprint:'synthetic',preserves_purchase:true,changes_access:false};
- const call=(db,req=ids.request,q=quote)=>db`SELECT create_existing_installment_payment_link_v1(${ids.actor},${ids.order},${sub.id},${order.updated_at},${sub.updated_at},${db.json([...payments])}::jsonb,'[]'::jsonb,${db.json(q)}::jsonb,${'a'.repeat(48)},${req},'synthetic confirmation',true) result`;
+ let providers=[];
+ const call=(db,req=ids.request,q=quote)=>db`SELECT create_existing_installment_payment_link_v1(${ids.actor},${ids.order},${sub.id},${order.updated_at},${sub.updated_at},${db.json([...payments])}::jsonb,${db.json(providers)}::jsonb,${db.json(q)}::jsonb,${'a'.repeat(48)},${req},'synthetic confirmation',true) result`;
  await one`INSERT INTO zg27_charge_claims VALUES(${ids.order},'unknown')`;
  await assert.rejects(call(one),/repayment_uncertain_charge_hold/);assert.equal((await one`SELECT count(*)::int n FROM payment_links`)[0].n,0);
  await one`TRUNCATE zg27_charge_claims`;
@@ -29,5 +30,16 @@ try{
  const settled=await Promise.all([receipt(one),receipt(two)]);assert.equal(settled[0][0].result.payment_id,settled[1][0].result.payment_id);
  assert.equal(Number((await one`SELECT paid_amount FROM orders_v2 WHERE id=${ids.order}`)[0].paid_amount),890);
  assert.equal((await one`SELECT count(*)::int n FROM orders_v2`)[0].n,1);
+ await one.unsafe("TRUNCATE installment_replacement_links,payment_links;DELETE FROM payments_v2 WHERE provider_payment_id='synthetic-receipt';UPDATE orders_v2 SET paid_amount=296.67,status='partial';UPDATE installment_payments SET status='pending',error_message=NULL;");
+ await one`INSERT INTO provider_subscriptions(order_id,subscription_v2_id,state) VALUES(${ids.order},${sub.id},'active')`;
+ providers=[...(await one`SELECT id,updated_at FROM provider_subscriptions`)];
+ const staged=(await call(one))[0].result.payment_link_id;
+ assert.equal((await one`SELECT state FROM installment_replacement_links WHERE link_id=${staged}`)[0].state,'cancel_pending');
+ assert.equal((await one`SELECT finish_installment_replacement_cancel_v1(${staged}) ok`)[0].ok,false);
+ await assert.rejects(one`SELECT record_installment_replacement_receipt_v1(${staged},'early-uid',59333,'BYN',now(),NULL)`,/ownership_unproven/);
+ await one`UPDATE provider_subscriptions SET state='canceled'`;
+ assert.equal((await one`SELECT finish_installment_replacement_cancel_v1(${staged}) ok`)[0].ok,true);
+ assert.equal((await one`SELECT state FROM installment_replacement_links WHERE link_id=${staged}`)[0].state,'ready');
+ console.log('PASS staged provider activation refuses active mandate and early receipt; terminal provider required');
  console.log('PASS atomic cancel+link, unknown claim hold, unequal cents rejection, concurrent create/receipt idempotency, same original order paid');
 }finally{await one?.end();await two?.end();if(started)execFileSync(join(bin,'pg_ctl'),['-D',join(dir,'db'),'-m','fast','-w','stop']);rmSync(dir,{recursive:true,force:true});}

@@ -53,7 +53,7 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('autopay_requires_equal_remaining_payments');
   }
 
-  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor,state').eq('link_id',link.id).maybeSingle();
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor,state,provider_subscription_id').eq('link_id',link.id).maybeSingle();
   if(ownership.error)throw new RepaymentPlanError('repayment_ownership_unavailable');
   const isReplacement=!!ownership.data;
   if(repayment.replacement_v1||isReplacement){
@@ -70,6 +70,7 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('repayment_quote_changed');
   }
 
+  if(isReplacement&&ownership.data?.provider_subscription_id&&!reusable)throw new RepaymentPlanError('repayment_checkout_requires_review');
   if (reusable) return { success: true, redirect_url: reusable, reused: true };
 
   const attemptId = crypto.randomUUID();
@@ -175,6 +176,10 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('repayment_provider_rejected');
   }
 
+  if(isReplacement&&providerSubscriptionId){
+    const binding=await supabase.from('installment_replacement_links').update({provider_subscription_id:providerSubscriptionId}).eq('link_id',link.id).eq('state','ready').is('provider_subscription_id',null).select('link_id');
+    if(binding.error||binding.data?.length!==1)throw new RepaymentPlanError('repayment_provider_binding_failed');
+  }
   if (providerSubscriptionId) {
     const oldProvider = context.liveProviders[0] || null;
     const providerMeta = {

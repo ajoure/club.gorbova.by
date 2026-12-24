@@ -1,6 +1,6 @@
 CREATE TABLE public.installment_replacement_links (
  link_id uuid PRIMARY KEY REFERENCES public.payment_links(id),order_id uuid NOT NULL REFERENCES public.orders_v2(id),
- request_id uuid NOT NULL UNIQUE,state text NOT NULL DEFAULT 'ready' CHECK(state IN ('ready','cancel_pending','unknown')),remaining_minor bigint NOT NULL CHECK(remaining_minor>0),schedule_minor jsonb NOT NULL,
+ request_id uuid NOT NULL UNIQUE,state text NOT NULL DEFAULT 'ready' CHECK(state IN ('ready','cancel_pending','unknown')),remaining_minor bigint NOT NULL CHECK(remaining_minor>0),schedule_minor jsonb NOT NULL,provider_subscription_id text,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.installment_replacement_links ENABLE ROW LEVEL SECURITY;
@@ -156,7 +156,7 @@ BEGIN
  SELECT * INTO l FROM public.payment_links WHERE id=p_link FOR UPDATE;
  IF l.user_id IS DISTINCT FROM o.user_id OR coalesce(o.is_deleted,false) OR o.status::text IN ('canceled','refunded')
  OR p_currency IS DISTINCT FROM 'BYN' OR p_amount IS NULL OR p_amount<=0 OR p_paid_at IS NULL OR coalesce(p_uid,'')='' THEN RAISE EXCEPTION 'replacement_receipt_identity'; END IF;
- IF (l.meta->'repayment'->>'payment_type'='subscription' AND (p_provider_subscription IS NULL OR l.meta->'repayment'->>'provider_subscription_id' IS DISTINCT FROM p_provider_subscription))
+ IF (jsonb_array_length(own.schedule_minor)>1 AND (p_provider_subscription IS NULL OR own.provider_subscription_id IS NULL OR own.provider_subscription_id IS DISTINCT FROM p_provider_subscription))
  OR p_amount IS DISTINCT FROM (own.schedule_minor->>0)::bigint THEN RAISE EXCEPTION 'replacement_receipt_amount'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('replacement-receipt:'||p_uid,0));
  SELECT * INTO prior FROM public.payments_v2 WHERE provider='bepaid' AND provider_payment_id=p_uid LIMIT 1 FOR UPDATE;
