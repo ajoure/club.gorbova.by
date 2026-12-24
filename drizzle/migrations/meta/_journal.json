@@ -386,6 +386,13 @@
       "when": 1798109728771,
       "tag": "0054_record_bepaid_failed_attempt",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798116858231,
+      "tag": "0055_replace_unfulfilled_installment_schedule",
+      "breakpoints": true
     }
   ]
 }

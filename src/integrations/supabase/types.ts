@@ -11675,6 +11675,77 @@ export type Database = {
         }
         Relationships: []
       }
+      installment_checkout_recovery_cases: {
+        Row: {
+          approved: boolean
+          checkout_attempt_id: string | null
+          consumed: boolean
+          created_at: string
+          evidence_reference: string
+          expected_provider_id: string | null
+          first_actor: string
+          id: string
+          link_id: string
+          order_id: string
+          proof_kind: string
+          recovery_version: number
+          second_actor: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          approved?: boolean
+          checkout_attempt_id?: string | null
+          consumed?: boolean
+          created_at?: string
+          evidence_reference: string
+          expected_provider_id?: string | null
+          first_actor: string
+          id?: string
+          link_id: string
+          order_id: string
+          proof_kind: string
+          recovery_version: number
+          second_actor?: string | null
+        }
+        Update: {
+          approved?: boolean
+          checkout_attempt_id?: string | null
+          consumed?: boolean
+          created_at?: string
+          evidence_reference?: string
+          expected_provider_id?: string | null
+          first_actor?: string
+          id?: string
+          link_id?: string
+          order_id?: string
+          proof_kind?: string
+          recovery_version?: number
+          second_actor?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "installment_checkout_recovery_cases_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "payment_links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_checkout_recovery_cases_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "payment_links_enriched_v"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_checkout_recovery_cases_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders_v2"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       installment_payments: {
         Row: {
           amount: number
@@ -11774,6 +11845,156 @@ export type Database = {
             columns: ["subscription_id"]
             isOneToOne: false
             referencedRelation: "subscriptions_v2_safe"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      installment_replacement_links: {
+        Row: {
+          checkout_attempt_id: string | null
+          checkout_created_at: string | null
+          checkout_url: string | null
+          created_at: string
+          failure_previous_status: string | null
+          interval_days: number
+          last_failure_at: string | null
+          last_failure_uid: string | null
+          link_id: string
+          order_id: string
+          provider_dispatched_at: string | null
+          provider_subscription_id: string | null
+          recovery_version: number
+          remaining_minor: number
+          request_id: string
+          schedule_minor: NonNullable<Json>
+          state: string
+          subscription_v2_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          checkout_attempt_id?: string | null
+          checkout_created_at?: string | null
+          checkout_url?: string | null
+          created_at?: string
+          failure_previous_status?: string | null
+          interval_days: number
+          last_failure_at?: string | null
+          last_failure_uid?: string | null
+          link_id: string
+          order_id: string
+          provider_dispatched_at?: string | null
+          provider_subscription_id?: string | null
+          recovery_version?: number
+          remaining_minor: number
+          request_id: string
+          schedule_minor: NonNullable<Json>
+          state?: string
+          subscription_v2_id: string
+        }
+        Update: {
+          checkout_attempt_id?: string | null
+          checkout_created_at?: string | null
+          checkout_url?: string | null
+          created_at?: string
+          failure_previous_status?: string | null
+          interval_days?: number
+          last_failure_at?: string | null
+          last_failure_uid?: string | null
+          link_id?: string
+          order_id?: string
+          provider_dispatched_at?: string | null
+          provider_subscription_id?: string | null
+          recovery_version?: number
+          remaining_minor?: number
+          request_id?: string
+          schedule_minor?: NonNullable<Json>
+          state?: string
+          subscription_v2_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "installment_replacement_links_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: true
+            referencedRelation: "payment_links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_replacement_links_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: true
+            referencedRelation: "payment_links_enriched_v"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_replacement_links_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders_v2"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_replacement_links_subscription_v2_id_fkey"
+            columns: ["subscription_v2_id"]
+            isOneToOne: false
+            referencedRelation: "subscriptions_v2"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_replacement_links_subscription_v2_id_fkey"
+            columns: ["subscription_v2_id"]
+            isOneToOne: false
+            referencedRelation: "subscriptions_v2_safe"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      installment_rounding_adjustments: {
+        Row: {
+          actor_id: string
+          created_at: string
+          link_id: string
+          minor: number
+          order_id: string
+          reason: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id: string
+          created_at?: string
+          link_id: string
+          minor: number
+          order_id: string
+          reason: string
+        }
+        Update: {
+          actor_id?: string
+          created_at?: string
+          link_id?: string
+          minor?: number
+          order_id?: string
+          reason?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "installment_rounding_adjustments_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "payment_links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_rounding_adjustments_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "payment_links_enriched_v"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "installment_rounding_adjustments_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders_v2"
             referencedColumns: ["id"]
           },
         ]
@@ -28223,6 +28444,10 @@ export type Database = {
           user_id: string
         }[]
       }
+      finish_installment_replacement_cancel_v1: {
+        Args: { p_link: string }
+        Returns: boolean
+      }
       generate_admin_catalog_public_id: {
         Args: { _prefix: string }
         Returns: string
@@ -29096,6 +29321,14 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      installment_replacement_family_read_v1: {
+        Args: { p_root: string }
+        Returns: string[]
+      }
+      installment_replacement_family_v1: {
+        Args: { p_root: string }
+        Returns: string[]
+      }
       inv20_paid_orders_actionable: {
         Args: { p_limit?: number; p_since?: string }
         Returns: Json
@@ -29456,6 +29689,34 @@ export type Database = {
         }
         Returns: Json
       }
+      record_installment_replacement_failure_v1: {
+        Args: {
+          p_amount: number
+          p_amount_known: boolean
+          p_at: string
+          p_attempt: string
+          p_currency: string
+          p_error: string
+          p_link: string
+          p_provider: string
+          p_sub: string
+          p_uid: string
+        }
+        Returns: Json
+      }
+      record_installment_replacement_receipt_v1: {
+        Args: {
+          p_amount: number
+          p_attempt?: string
+          p_currency: string
+          p_link: string
+          p_next_charge_at?: string
+          p_paid_at: string
+          p_provider_subscription?: string
+          p_uid: string
+        }
+        Returns: Json
+      }
       record_refund_atomic: {
         Args: {
           p_actor_user_id: string
@@ -29491,6 +29752,16 @@ export type Database = {
       record_site_questionnaire_confirmation: {
         Args: { p_block_id: string; p_page_id: string; p_user_id: string }
         Returns: undefined
+      }
+      recover_installment_replacement_v1: {
+        Args: {
+          p_actor: string
+          p_evidence?: string
+          p_link: string
+          p_mode: string
+          p_proof?: Json
+        }
+        Returns: Json
       }
       referral_admin_attach_historical_profile: {
         Args: {
