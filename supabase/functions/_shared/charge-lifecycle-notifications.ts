@@ -40,6 +40,7 @@ export type SendLifecycleArgs = {
   providerSubscriptionId?: string | null;
   installmentPaymentId?: string | null;
   transactionUid?: string | null;
+  failureNotificationWindow?: string;
   providerEventId?: string | null;
   productName?: string | null;
   tariffName?: string | null;
@@ -52,6 +53,8 @@ export type SendLifecycleArgs = {
 export type LifecycleDeliveryResult = {
   event: LifecycleEvent;
   gated: boolean;
+  deferred?: boolean;
+  delivery_requires_review?: boolean;
   gate_reason?: string;
   claimed: { telegram: number; email: number };
   sent: { telegram: number; email: number };
@@ -74,7 +77,7 @@ function isGated(event: LifecycleEvent, policy: ReturnType<typeof resolveChargeN
   }
 }
 
-function buildIdempotencyKey(args: SendLifecycleArgs, channel: ChargeChannel): string {
+export function buildIdempotencyKey(args: SendLifecycleArgs, channel: ChargeChannel): string {
   const subject = args.installmentPaymentId || args.subscriptionV2Id;
   const evidence = args.transactionUid || args.providerEventId || "no-evidence";
   switch (args.event) {
@@ -119,7 +122,7 @@ function renderTelegram(args: SendLifecycleArgs): string {
   switch (args.event) {
     case "installment_charge_failed":
     case "subscription_charge_failed":
-      return `❌ *Не удалось списать платёж*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n⚠️ Причина: ${err}\n\nМы повторим попытку автоматически. При необходимости обновите платёжную карту в личном кабинете.`;
+      return `❌ *Не удалось списать платёж*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n⚠️ Причина: ${err}\n\nПожалуйста, свяжитесь с поддержкой для уточнения дальнейшей оплаты.`;
     case "installment_charge_retry_exhausted":
       return `⛔️ *Попытки списания исчерпаны*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n\nРассрочка приостановлена. Пожалуйста, свяжитесь с поддержкой или обновите платёжный метод.`;
     case "subscription_charge_retry_exhausted":
@@ -139,7 +142,7 @@ function renderEmail(args: SendLifecycleArgs): { subject: string; html: string }
     case "subscription_charge_failed":
       return {
         subject: `Не удалось списать платёж — ${productPlain}`,
-        html: `<p>К сожалению, автоматическое списание не прошло.</p><p><b>Продукт:</b> ${product}${amt ? `<br/><b>Сумма:</b> ${amt}` : ""}<br/><b>Причина:</b> ${err}</p><p>Мы повторим попытку автоматически. При необходимости обновите платёжную карту в личном кабинете.</p>`,
+        html: `<p>К сожалению, автоматическое списание не прошло.</p><p><b>Продукт:</b> ${product}${amt ? `<br/><b>Сумма:</b> ${amt}` : ""}<br/><b>Причина:</b> ${err}</p><p>Пожалуйста, свяжитесь с поддержкой для уточнения дальнейшей оплаты.</p>`,
       };
     case "installment_charge_retry_exhausted":
     case "subscription_charge_retry_exhausted":
@@ -153,6 +156,10 @@ function renderEmail(args: SendLifecycleArgs): { subject: string; html: string }
         html: `<p>Все платежи по рассрочке успешно завершены.</p><p><b>Продукт:</b> ${product}</p><p>Спасибо, что были с нами!</p>`,
       };
   }
+}
+
+function dailySlotKey(event:string,meta:Record<string,unknown>,channel:string){
+ return `${event}:${meta.installment_payment_id||meta.subscription_v2_id}:day:${meta.failure_notification_window}:${channel}`;
 }
 
 async function claimSlot(
@@ -176,20 +183,51 @@ async function claimSlot(
     return { claimed: false, reason: "claim_error" };
   }
   const row = Array.isArray(data) ? data[0] : data;
+  let guardedMeta=meta;
+  if(row?.claimed===true&&Number(row.attempt_count)!==1&&['subscription_charge_failed','installment_charge_failed'].includes(messageType)){
+    const prior=await supabase.from('notification_outbox').select('meta').eq('idempotency_key',idempotencyKey).maybeSingle();
+    if(prior.error)return {claimed:false,reason:'claim_error'};
+    if(prior.data?.meta?.failure_notification_window)guardedMeta=prior.data.meta;
+    if(prior.data?.meta?.delivery_decision==='daily_rate_limited'){
+      await supabase.from('notification_outbox').update({status:'blocked',blocked_reason:'daily_rate_limited'}).eq('idempotency_key',idempotencyKey);
+      return {claimed:false,reason:'daily_rate_limited'};
+    }
+  }
+  if(guardedMeta.failure_notification_window&&row?.claimed===true&&Number(row.attempt_count)!==1){
+    await supabase.from('notification_outbox').update({status:'failed',blocked_reason:'delivery_requires_review_no_automatic_resend'}).eq('idempotency_key',idempotencyKey);
+    return {claimed:false,reason:'delivery_requires_review'};
+  }
+  if(meta.failure_notification_window&&row?.claimed===true){
+    const dayKey=dailySlotKey(messageType,meta,channel);
+    const daily=await supabase.rpc('claim_notification_outbox_slot',{p_user_id:userId,p_channel:channel,p_message_type:messageType,p_idempotency_key:dayKey,p_source:'bepaid-webhook-lifecycle',p_meta:{...meta,rate_limit_gate:true}});
+    if(daily.error)return {claimed:false,reason:'claim_error'};
+    const gate=Array.isArray(daily.data)?daily.data[0]:daily.data;
+    if(!gate?.claimed){
+      if(!['already_sent','in_progress'].includes(String(gate?.reason)))return {claimed:false,reason:'claim_error'};
+      await supabase.from('notification_outbox').update({status:'blocked',blocked_reason:'daily_rate_limited',meta:{...meta,delivery_decision:'daily_rate_limited'}}).eq('idempotency_key',idempotencyKey);
+      return {claimed:false,reason:'daily_rate_limited'};
+    }
+    if(Number(gate.attempt_count)!==1){
+      await supabase.from('notification_outbox').update({status:'failed',blocked_reason:'daily_delivery_requires_review'}).eq('idempotency_key',idempotencyKey);
+      return {claimed:false,reason:'delivery_requires_review'};
+    }
+  }
   return { claimed: row?.claimed === true, reason: String(row?.reason ?? "unknown") };
 }
 
 async function markSent(supabase: any, key: string, patch: Record<string, unknown>): Promise<void> {
-  await supabase
+  const saved = await supabase
     .from("notification_outbox")
     .update({ status: "sent", sent_at: new Date().toISOString(), blocked_reason: null, last_attempt_at: new Date().toISOString(), meta: patch })
     .eq("idempotency_key", key);
+  if(saved.error && patch.failure_notification_window) throw Error("notification_sent_ack_uncertain");
+  if(patch.failure_notification_window)await supabase.from('notification_outbox').update({status:'sent',sent_at:new Date().toISOString(),blocked_reason:null}).eq('idempotency_key',dailySlotKey(String(patch.event),patch,key.split(':').at(-1)||''));
 }
 
 async function markFailed(supabase: any, key: string, reason: string): Promise<void> {
   await supabase
     .from("notification_outbox")
-    .update({ status: "failed", blocked_reason: reason.slice(0, 500), last_attempt_at: new Date().toISOString() })
+    .update({ status: reason === "notification_sent_ack_uncertain" ? "sending" : "failed", blocked_reason: reason.slice(0, 500), last_attempt_at: new Date().toISOString() })
     .eq("idempotency_key", key);
 }
 
@@ -261,6 +299,7 @@ export async function sendChargeLifecycleNotification(
       provider_subscription_id: args.providerSubscriptionId ?? null,
       installment_payment_id: args.installmentPaymentId ?? null,
       transaction_uid: args.transactionUid ?? null,
+      ...(args.failureNotificationWindow?{failure_notification_window:args.failureNotificationWindow}:{}),
       provider_event_id: args.providerEventId ?? null,
       amount: args.amount ?? null,
       currency: args.currency ?? null,
@@ -277,6 +316,8 @@ export async function sendChargeLifecycleNotification(
     if (telegramChatId && botToken) {
       const key = buildIdempotencyKey(args, "telegram");
       const claim = await claimSlot(supabase, args.userId, "telegram", messageType, key, commonMeta);
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         const text = renderTelegram(args);
@@ -343,6 +384,8 @@ export async function sendChargeLifecycleNotification(
         ...commonMeta,
         blocked_reason_hint: "link_bot_token_unavailable",
       });
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.telegram = 1;
         result.telegram_error = "link_bot_token_unavailable";
@@ -360,6 +403,8 @@ export async function sendChargeLifecycleNotification(
     if (email) {
       const key = buildIdempotencyKey(args, "email");
       const claim = await claimSlot(supabase, args.userId, "email", messageType, key, commonMeta);
+      if (claim.reason === "delivery_requires_review") result.delivery_requires_review = true;
+      if (["claim_error","in_progress","unknown"].includes(claim.reason)) result.deferred = true;
       if (claim.claimed) {
         result.claimed.email = 1;
         const rendered = renderEmail(args);
@@ -388,6 +433,7 @@ export async function sendChargeLifecycleNotification(
       }
     }
   } catch (e) {
+    result.deferred = true;
     console.error("[lifecycle-notify] top-level exception:", e);
   }
 

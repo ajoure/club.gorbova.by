@@ -32,6 +32,9 @@ function mock(rows: {
           });
           return this;
         },
+        neq(col: string, val: any) {
+          this._filtered=this._filtered.filter((r:any)=>{const [base,key]=col.split('->>');return String((key?r[base]?.[key]:r[col])??'')!==String(val);});return this;
+        },
         in(col: string, vals: any[]) {
           this._filtered = this._filtered.filter((r: any) => vals.includes(r[col]));
           return this;

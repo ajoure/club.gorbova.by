@@ -29395,6 +29395,19 @@ export type Database = {
         Args: { _account_id: string }
         Returns: Json
       }
+      record_bepaid_failed_attempt_v1: {
+        Args: {
+          p_amount: number
+          p_amount_known?: boolean
+          p_at: string
+          p_currency: string
+          p_error: string
+          p_provider: string
+          p_sub: string
+          p_uid: string
+        }
+        Returns: Json
+      }
       record_club_paid_lesson_correction: {
         Args: {
           p_agreement_amount: number
