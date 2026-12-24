@@ -26,8 +26,6 @@ interface Row {
   access_end_at?: string | null;
   next_charge_at?: string | null;
   created_at?: string;
-  canceled_at?: string | null;
-  auto_renew?: boolean;
 }
 
 function makeMock(opts: {
@@ -254,54 +252,4 @@ Deno.test("orphan guard — terminal local without live provider state stays non
   });
   assertEquals(classified.status, "ok");
   if (classified.status === "ok") assertEquals(classified.decision, "no_existing");
-});
-
-// q5a6335: ordinary checkout after explicit self-cancellation; no replacement id.
-for (const state of ['canceled', 'terminated']) {
-  Deno.test(`ordinary same-tariff checkout after confirmed self-cancel (${state})`, async () => {
-    const db = makeMock({
-      subs: [{ id: 'old', status: 'past_due', tariff_id: TARIFF_A,
-        canceled_at: '2026-12-24T10:00:00Z', auto_renew: false }],
-      providerSubByV2: { old: { provider_subscription_id: 'sbs_old', state } },
-    });
-    assertEquals(await classifySameProductState(db, { user_id: USER, product_id: PRODUCT, tariff_id: TARIFF_A }),
-      { status: 'ok', decision: 'no_existing', existing: null });
-    assertEquals(await checkSubscriptionConflict(db, { user_id: USER, product_id: PRODUCT }),
-      { status: 'no_conflict' });
-  });
-}
-for (const state of ['active', 'failed_attempt', 'pending', 'processing']) {
-  Deno.test(`local cancellation flags cannot bypass live SBS (${state})`, async () => {
-    const db = makeMock({
-      subs: [{ id: 'old', status: 'past_due', tariff_id: TARIFF_A,
-        canceled_at: '2026-12-24T10:00:00Z', auto_renew: false }],
-      providerSubByV2: { old: { provider_subscription_id: 'sbs_old', state } },
-    });
-    const classified = await classifySameProductState(db, { user_id: USER, product_id: PRODUCT, tariff_id: TARIFF_A });
-    assertEquals(classified.status === 'ok' && classified.decision, 'extend_same_tariff');
-    assertEquals((await checkSubscriptionConflict(db, { user_id: USER, product_id: PRODUCT })).status, 'conflict');
-  });
-}
-Deno.test('self-canceled old purchase cannot hide a different live subscription', async () => {
-  const db = makeMock({
-    subs: [
-      { id: 'old', status: 'past_due', tariff_id: TARIFF_A, canceled_at: '2026-12-24T10:00:00Z', auto_renew: false },
-      { id: 'newer', status: 'active', tariff_id: TARIFF_A },
-    ],
-    providerSubByV2: {
-      old: { provider_subscription_id: 'sbs_old', state: 'canceled' },
-      newer: { provider_subscription_id: 'sbs_newer', state: 'active' },
-    },
-  });
-  const result = await classifySameProductState(db, { user_id: USER, product_id: PRODUCT, tariff_id: TARIFF_A });
-  assertEquals(result.status === 'ok' && result.existing?.subscription_v2_id, 'newer');
-  assertEquals((await checkSubscriptionConflict(db, { user_id: USER, product_id: PRODUCT })).status, 'conflict');
-});
-Deno.test('self-cancel flags do not authorize checkout on a provider read error', async () => {
-  const db = makeMock({
-    subs: [{ id: 'old', status: 'past_due', tariff_id: TARIFF_A, canceled_at: '2026-12-24T10:00:00Z', auto_renew: false }],
-    providerSubByV2: {}, providerError: true,
-  });
-  assertEquals((await classifySameProductState(db, { user_id: USER, product_id: PRODUCT, tariff_id: TARIFF_A })).status, 'error');
-  assertEquals((await checkSubscriptionConflict(db, { user_id: USER, product_id: PRODUCT })).status, 'error');
 });

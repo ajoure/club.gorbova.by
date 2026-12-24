@@ -175,7 +175,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Overdue cancellation targets only its own bank subscription
-        run: deno test --no-lock supabase/functions/subscription-actions/provider_cancellation_resolver_test.ts supabase/functions/_shared/subscription-conflict_test.ts
+        run: deno test --no-lock supabase/functions/subscription-actions/provider_cancellation_resolver_test.ts supabase/functions/_shared/subscription-conflict_test.ts tests/edge/subscription-self-cancel_test.ts
       - name: One-time duplicate and delete access guards
         run: deno test --no-lock --allow-read supabase/functions/grant-access-for-order/duplicate_equivalence_test.ts supabase/functions/grant-access-for-order/duplicate_replay_diagnosis_test.ts supabase/functions/subscription-admin-actions/delete-access-policy_test.ts
       - name: Copy AI streaming and provider isolation
