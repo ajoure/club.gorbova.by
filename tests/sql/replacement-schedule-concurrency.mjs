@@ -24,6 +24,10 @@ try{
  await installNativeAutomation(one,ids);
  await one.unsafe(readFileSync('supabase/migrations/20261224100000_record_bepaid_failed_attempt.sql','utf8'));
  await one.unsafe(readFileSync('supabase/migrations/20261224090000_replace_unfulfilled_installment_schedule.sql','utf8'));
+ await one.unsafe("ALTER TABLE provider_subscriptions DROP COLUMN last_error");
+ await one.unsafe(readFileSync('supabase/migrations/20261224160000_fix_installment_replacement_receipt_schema.sql','utf8'));
+ await one.unsafe(readFileSync('supabase/migrations/20261224160100_fix_bepaid_failed_attempt_schema.sql','utf8'));
+ assert.equal((await one`SELECT count(*)::int n FROM information_schema.columns WHERE table_schema='public' AND table_name='provider_subscriptions' AND column_name='last_error'`)[0].n,0);
  const order=(await one`SELECT updated_at FROM orders_v2 WHERE id=${ids.order}`)[0];const payments=await one`SELECT id,updated_at FROM payments_v2`;
  const graph=await one`SELECT * FROM installment_payments`;
  const quote={expected_schedule:[...graph],replacement_v1:true,contract_version:1,agreement_model:'schedule_backed_installment_v1',original_order_id:ids.order,subscription_v2_id:sub.id,paid_minor:29667,remaining_minor:59333,schedule_minor:[59333],payment_type:'one_time',fingerprint:'synthetic',preserves_purchase:true,changes_access:false};
