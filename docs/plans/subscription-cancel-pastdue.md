@@ -19,3 +19,9 @@ The requested alternative (cancel the old bank mandate first while preserving pa
 Official read-only Lovable reviews confirmed these findings. The coordinator's reply on 2026-12-24 (agent-bridge job 348c263b1df2) directs completion of A as draft and keeps B blocked pending a separate decision on a durable replacement/cancel hold. No checkout or RLS check is weakened as a workaround. There is no migration SHA to approve yet.
 
 No migration has been prepared or applied. No merge, deployment, Publish, live checkout, cancellation, charge, replay or customer message is authorized by this draft. PR840 reminder text and the closed ZG27 gate/Vault hold remain unchanged.
+
+## Updated decision: ordinary checkout after self-cancel
+
+The coordinator narrowed B: no replacement flow, migration or durable hold. The customer first explicitly cancels using A, waits for confirmed success, then starts ordinary checkout without replacement_of_subscription_v2_id. Existing server classifySameProductState/checkSubscriptionConflict already return no_existing/no_conflict once the linked provider row is terminal. They still block live failed_attempt/pending/processing and fail closed on provider-read errors, regardless of canceled_at/auto_renew flags. No production guard change is needed. Added regression tests prove this path with canceled_at set and auto_renew=false, and prove that another live subscription still blocks. PaymentDialog/PublicPayPage, the cancel-first helper, access dates/statuses and replacement validation remain unchanged. The earlier replacement design is superseded by this narrower decision; it is not part of PR841.
+
+No new guarantee is claimed about all concurrent ordinary checkouts; existing pending/claim guards remain in force. There is no old live mandate to overlap after confirmed self-cancellation. Rebase against the separate ZG27 task is required at eventual merge if main moved; do not touch its worktree.
