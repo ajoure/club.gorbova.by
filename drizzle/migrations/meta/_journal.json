@@ -379,6 +379,13 @@
       "when": 1798035125943,
       "tag": "0053_zg27_charge_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798109728771,
+      "tag": "0054_record_bepaid_failed_attempt",
+      "breakpoints": true
     }
   ]
 }
