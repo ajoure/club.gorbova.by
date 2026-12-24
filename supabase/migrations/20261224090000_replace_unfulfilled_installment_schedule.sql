@@ -1,6 +1,6 @@
 CREATE TABLE public.installment_replacement_links (
  link_id uuid PRIMARY KEY REFERENCES public.payment_links(id),order_id uuid NOT NULL REFERENCES public.orders_v2(id),
- request_id uuid NOT NULL UNIQUE,remaining_minor bigint NOT NULL CHECK(remaining_minor>0),schedule_minor jsonb NOT NULL,
+ request_id uuid NOT NULL UNIQUE,state text NOT NULL DEFAULT 'ready' CHECK(state IN ('ready','cancel_pending','unknown')),remaining_minor bigint NOT NULL CHECK(remaining_minor>0),schedule_minor jsonb NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.installment_replacement_links ENABLE ROW LEVEL SECURITY;
@@ -65,8 +65,6 @@ BEGIN
     OR EXISTS(SELECT 1 FROM public.installment_payments WHERE order_id=p_order_id AND status::text='processing')
     OR EXISTS(SELECT 1 FROM public.payments_v2 WHERE order_id=p_order_id AND NOT coalesce(is_deleted,false) AND status::text IN ('pending','processing')) THEN
     RAISE EXCEPTION 'repayment_uncertain_charge_hold'; END IF;
-  IF EXISTS(SELECT 1 FROM public.provider_subscriptions WHERE subscription_v2_id=p_sub_id AND state NOT IN ('canceled','cancelled','failed','expired','completed','terminated')) THEN
-    RAISE EXCEPTION 'repayment_cancel_provider_first'; END IF;
   IF v_order.updated_at IS DISTINCT FROM p_order_updated_at OR v_sub.updated_at IS DISTINCT FROM p_sub_updated_at THEN
     RAISE EXCEPTION 'repayment_quote_changed';
   END IF;
@@ -130,10 +128,10 @@ BEGIN
   VALUES (v_order.user_id,v_order.product_id,v_order.tariff_id,v_first,'BYN',p_quote->>'payment_type','bepaid','fixed',
     'active',p_token,'https://gorbova.by/pay/'||p_token,1,now()+interval '7 days',p_actor_id,v_order.responsible_user_id,
     'Доплата по существующей рассрочке',jsonb_build_object('allowed_payment_providers',jsonb_build_array('bepaid'),
-      'repayment',p_quote||jsonb_build_object('request_id',p_request_id,'reason',p_reason,'replace_mandate_confirmed',p_replace_confirmed,'checkout_state','draft')))
+      'repayment',p_quote||jsonb_build_object('request_id',p_request_id,'reason',p_reason,'replace_mandate_confirmed',p_replace_confirmed,'checkout_state',CASE WHEN EXISTS(SELECT 1 FROM public.provider_subscriptions WHERE subscription_v2_id=p_sub_id AND state NOT IN ('canceled','cancelled','failed','expired','completed','terminated')) THEN 'cancel_pending' ELSE 'draft' END)))
   RETURNING * INTO v_link;
-  INSERT INTO public.installment_replacement_links(link_id,order_id,request_id,remaining_minor,schedule_minor)
-  VALUES(v_link.id,p_order_id,p_request_id,v_schedule_total,p_quote->'schedule_minor');
+  INSERT INTO public.installment_replacement_links(link_id,order_id,request_id,remaining_minor,schedule_minor,state)
+  VALUES(v_link.id,p_order_id,p_request_id,v_schedule_total,p_quote->'schedule_minor',CASE WHEN v_link.meta->'repayment'->>'checkout_state'='cancel_pending' THEN 'cancel_pending' ELSE 'ready' END);
   UPDATE public.subscriptions_v2 SET next_charge_at=NULL WHERE id=p_sub_id;
   UPDATE public.installment_payments SET status='cancelled',error_message='replaced_by_payment_link:'||v_link.id::text||':'||left(p_reason,200)
     WHERE order_id=p_order_id AND payment_number>1 AND status::text IN ('pending','failed');
@@ -153,13 +151,14 @@ DECLARE own public.installment_replacement_links%ROWTYPE; o public.orders_v2%ROW
 BEGIN
  IF auth.role() IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'service_only'; END IF;
  SELECT * INTO own FROM public.installment_replacement_links WHERE link_id=p_link;
- IF NOT FOUND THEN RAISE EXCEPTION 'replacement_ownership_unproven'; END IF;
+ IF NOT FOUND OR own.state<>'ready' THEN RAISE EXCEPTION 'replacement_ownership_unproven'; END IF;
  SELECT * INTO o FROM public.orders_v2 WHERE id=own.order_id FOR UPDATE;
  SELECT * INTO l FROM public.payment_links WHERE id=p_link FOR UPDATE;
  IF l.user_id IS DISTINCT FROM o.user_id OR coalesce(o.is_deleted,false) OR o.status::text IN ('canceled','refunded')
  OR p_currency IS DISTINCT FROM 'BYN' OR p_amount IS NULL OR p_amount<=0 OR p_paid_at IS NULL OR coalesce(p_uid,'')='' THEN RAISE EXCEPTION 'replacement_receipt_identity'; END IF;
  IF (l.meta->'repayment'->>'payment_type'='subscription' AND (p_provider_subscription IS NULL OR l.meta->'repayment'->>'provider_subscription_id' IS DISTINCT FROM p_provider_subscription))
  OR p_amount IS DISTINCT FROM (own.schedule_minor->>0)::bigint THEN RAISE EXCEPTION 'replacement_receipt_amount'; END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('replacement-receipt:'||p_uid,0));
  SELECT * INTO prior FROM public.payments_v2 WHERE provider='bepaid' AND provider_payment_id=p_uid LIMIT 1 FOR UPDATE;
  IF FOUND THEN
  IF prior.order_id IS DISTINCT FROM o.id OR prior.user_id IS DISTINCT FROM o.user_id OR prior.status::text<>'succeeded' OR prior.amount*100<>p_amount OR prior.meta->>'payment_link_id' IS DISTINCT FROM p_link::text THEN RAISE EXCEPTION 'replacement_uid_conflict'; END IF;
@@ -178,3 +177,26 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.record_installment_replacement_receipt_v1(uuid,text,bigint,text,timestamptz,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.record_installment_replacement_receipt_v1(uuid,text,bigint,text,timestamptz,text) TO service_role;
+
+CREATE FUNCTION public.finish_installment_replacement_cancel_v1(p_link uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp SET lock_timeout='3s' AS $$
+DECLARE own public.installment_replacement_links%ROWTYPE; o public.orders_v2%ROWTYPE; l public.payment_links%ROWTYPE; paid numeric;
+BEGIN
+ IF auth.role() IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'service_only'; END IF;
+ SELECT * INTO own FROM public.installment_replacement_links WHERE link_id=p_link;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO o FROM public.orders_v2 WHERE id=own.order_id FOR UPDATE;
+ SELECT * INTO l FROM public.payment_links WHERE id=p_link FOR UPDATE;
+ IF l.meta->'repayment'->>'checkout_state' IS DISTINCT FROM 'cancel_pending' THEN RETURN false; END IF;
+ IF EXISTS(SELECT 1 FROM public.provider_subscriptions WHERE order_id=o.id AND state NOT IN ('canceled','cancelled','failed','expired','completed','terminated'))
+ OR EXISTS(SELECT 1 FROM public.payments_v2 WHERE order_id=o.id AND NOT coalesce(is_deleted,false) AND status::text IN ('pending','processing','refunded','partially_refunded')) THEN RETURN false; END IF;
+ SELECT coalesce(sum(amount),0) INTO paid FROM (SELECT DISTINCT ON(provider,coalesce(provider_payment_id,id::text)) amount FROM public.payments_v2 WHERE order_id=o.id AND status::text='succeeded' AND NOT coalesce(is_deleted,false) ORDER BY provider,coalesce(provider_payment_id,id::text),id) x;
+ IF round((o.final_price-paid)*100)<>own.remaining_minor THEN RETURN false; END IF;
+ UPDATE public.installment_replacement_links SET state='ready' WHERE link_id=p_link AND state='cancel_pending';
+ IF NOT FOUND THEN RETURN false; END IF;
+ UPDATE public.payment_links SET meta=jsonb_set(meta,'{repayment,checkout_state}','"draft"'::jsonb) WHERE id=p_link;
+ INSERT INTO public.audit_logs(actor_type,action,target_user_id,meta) VALUES('system','installment.replacement_provider_cancel_confirmed',o.user_id,jsonb_build_object('link_id',p_link,'order_id',o.id));
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.finish_installment_replacement_cancel_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_installment_replacement_cancel_v1(uuid) TO service_role;

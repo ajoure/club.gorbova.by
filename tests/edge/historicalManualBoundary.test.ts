@@ -32,9 +32,9 @@ describe('historical manual repayment boundaries',()=>{
       original_order_id:id,subscription_v2_id:'sub',fingerprint:'factual',remaining_minor:132500,schedule_minor:[132500],
       payment_type:'one_time',preserves_purchase:true,changes_access:false,checkout_state:'draft'}}};
     const updates:any[]=[];
-    const db={from(table:string){if(!['payment_links','profiles'].includes(table))throw Error('unrelated mutation');
+    const db={from(table:string){if(!['payment_links','profiles','installment_replacement_links'].includes(table))throw Error('unrelated mutation');
       return {select(){return this;},eq(){return this;},update(value:any){updates.push(value);link.meta=value.meta;return this;},
-        maybeSingle:async()=>({data:table==='profiles'?{id:'profile',email:'synthetic@example.invalid',full_name:'Test'}:{id:'link'},error:null})};}};
+        maybeSingle:async()=>({data:table==='installment_replacement_links'?null:table==='profiles'?{id:'profile',email:'synthetic@example.invalid',full_name:'Test'}:{id:'link'},error:null})};}};
     const h=load('supabase/functions/_shared/existing-installment-checkout.ts',{
       './payment-checkout-lifetime.ts':{isPaymentCheckoutAlive:()=>false,paymentCheckoutExpiresAt:()=> '2026-11-27T10:00:00Z'},
       './bepaid-credentials.ts':{getBepaidCredsStrict:async()=>({test_mode:true}),isBepaidCredsError:()=>false,createBepaidAuthHeader:()=> 'synthetic'},
@@ -52,8 +52,8 @@ describe('historical manual repayment boundaries',()=>{
     expect(quoteInstallmentRepayment(c,{payment_type:'one_time',count:1})).toMatchObject({agreement_model:agreement.model,
       original_order_id:id,subscription_v2_id:'sub',total_minor:265000,paid_minor:132500,remaining_minor:132500,
       schedule_minor:[132500],changes_access:false,replaces_live_mandate:false});
-    expect(()=>quoteInstallmentRepayment(c,{payment_type:'subscription',count:2})).toThrow('historical_manual_single_repayment_only');
-    expect(()=>quoteInstallmentRepayment(c,{payment_type:'one_time',count:2})).toThrow('historical_manual_single_repayment_only');
+    expect(quoteInstallmentRepayment(c,{payment_type:'subscription',count:2}).schedule_minor).toEqual([66250,66250]);
+    expect(quoteInstallmentRepayment(c,{payment_type:'one_time',count:2}).schedule_minor).toEqual([132500]);
     expect(f.effect).not.toHaveBeenCalled();
   });
   it('rejects a forged JSON marker, changed amount and a newly present provider',async()=>{
@@ -93,7 +93,7 @@ describe('historical manual repayment boundaries',()=>{
     const linkId='00000000-0000-4000-8000-000000000009';
     const rpc=vi.fn(async()=>({data:{success:true,reused:false,payment_id:'last'},error:null}));
     const upsert=vi.fn(()=>{throw Error('generic receipt mutation forbidden');});
-    const db={rpc,from:()=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:{id:linkId,user_id:'buyer',
+    const db={rpc,from:(table:string)=>({select(){return this;},eq(){return this;},maybeSingle:async()=>({data:table==='installment_replacement_links'?null:{id:linkId,user_id:'buyer',
       meta:{repayment:{contract_version:1,agreement_model:agreement.model,original_order_id:id,preserves_purchase:true,
         changes_access:false,payment_type:'one_time',schedule_minor:[132500]}}},error:null})})};
     const input={supabase:db as never,body:{},rawTrackingId:`repayment:${linkId}:order:${id}`,

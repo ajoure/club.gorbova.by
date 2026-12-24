@@ -140,7 +140,7 @@ export function ExistingInstallmentRepaymentDialog({
     1,
     Math.ceil(plan.remainingTotal / Math.max(plan.perPayment, 1)),
   );
-  const manual = plan.model === "historical_manual_installment";
+  const manual = false; // Replacement supports both one-time and exact finite autopay for every agreement.
   const defaultCount = Math.max(2, naturalRemainingCount);
   const [open, setOpen] = useState(false);
   const [paymentType, setPaymentType] = useState<"one_time" | "subscription">(
@@ -579,7 +579,7 @@ export function ExistingInstallmentRepaymentDialog({
                         className="mt-0.5"
                       />
                       <span className="leading-5">
-                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Банковское автосписание должно быть предварительно отменено.
+                        Подтверждаю закрытие старых неоплаченных строк графика и создание ссылки на остаток. Прежнее банковское автосписание будет отменено до активации новой ссылки.
                       </span>
                     </Label>
                   )}

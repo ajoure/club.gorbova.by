@@ -10,7 +10,7 @@
 
 ## Не завершено / не готово к выпуску
 
-- Живой внешний SBS сейчас безопасно отклоняется repayment_cancel_provider_first. Полный сценарий одной кнопки требует отдельной идемпотентной фазы GET/cancel/GET с durable unknown hold перед созданием ссылки. Сам факт локального canceled недостаточен. Эти API-вызовы в данном поручении не выполняются.
+- Двухфазный SBS подготовлен: atomic link+cancel_pending ownership+закрытый старый график; GET/cancel/GET и service-only finish RPC разрешают checkout только после терминального состояния. Ошибка сохраняет unknown и аудит, повтор POST на reused request запрещён. Нужна независимая ревизия race позднего старого provider receipt. Реальные API-вызовы здесь не выполняются.
 - Нужно независимо проверить все payment triggers на побочные уведомления и реплей/порядок успешных provider events. Нужны end-to-end мок-тесты фактического public-checkout/webhook для новой ownership-ветки; минимальный PostgreSQL-тест не заменяет их.
 - Требуются проверки повторного создания после истечения ссылки, UUID/ACL/forged meta, возвратов, переплаты, provider binding, полного/частичного N-циклового погашения, DOM desktop/mobile до отдельного разрешения Publish.
 - Флаг replacement_v1 в metadata не должен самостоятельно разрешать checkout: требуется ownership. Не использовать PR835 или новую продажу для суммы долга.

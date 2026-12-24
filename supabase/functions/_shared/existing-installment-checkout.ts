@@ -20,7 +20,7 @@ export function checkoutClaimState(link: PaymentLink): { state: string; attemptI
   const repayment = link?.meta?.repayment || {};
   const state = String(repayment.checkout_state || 'draft');
   const started = Date.parse(String(repayment.checkout_started_at || ''));
-  if (state === 'creating' && (repayment.agreement_model === 'historical_manual_installment'
+  if (state === 'creating' && (repayment.agreement_model === 'historical_manual_installment' || repayment.replacement_v1===true
       || (Number.isFinite(started) && Date.now() - started < 2 * 60_000))) {
     throw new RepaymentPlanError('repayment_checkout_in_progress');
   }
@@ -38,7 +38,7 @@ export async function createExistingInstallmentCheckout(input: {
   const { supabase, link, origin } = input;
   const repayment = (link?.meta?.repayment || {}) as Record<string, any>;
   const reusable = checkoutUrlFrom(link);
-  if (reusable && repayment.agreement_model !== 'historical_manual_installment') return { success: true, redirect_url: reusable, reused: true };
+
 
   if (!link?.id || !link.user_id || repayment.contract_version !== 1 || repayment.preserves_purchase !== true
       || repayment.changes_access !== false || repayment.original_order_id == null
@@ -53,12 +53,12 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('autopay_requires_equal_remaining_payments');
   }
 
-  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor').eq('link_id',link.id).maybeSingle();
+  const ownership=await supabase.from('installment_replacement_links').select('order_id,remaining_minor,schedule_minor,state').eq('link_id',link.id).maybeSingle();
   if(ownership.error)throw new RepaymentPlanError('repayment_ownership_unavailable');
   const isReplacement=!!ownership.data;
   if(repayment.replacement_v1||isReplacement){
     const owned=ownership;
-    if(owned.error||owned.data?.order_id!==repayment.original_order_id||Number(owned.data.remaining_minor)!==Number(repayment.remaining_minor)||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(schedule))throw new RepaymentPlanError('repayment_ownership_unproven');
+    if(owned.error||owned.data?.state!=='ready'||owned.data?.order_id!==repayment.original_order_id||Number(owned.data.remaining_minor)!==Number(repayment.remaining_minor)||JSON.stringify(owned.data.schedule_minor)!==JSON.stringify(schedule))throw new RepaymentPlanError('repayment_ownership_unproven');
   }
   const context = await loadInstallmentRepaymentContext(supabase, String(repayment.original_order_id));
   if(context.agreement.model==='schedule_backed_installment_v1'&&!isReplacement)throw new RepaymentPlanError('repayment_ownership_unproven');
@@ -73,7 +73,7 @@ export async function createExistingInstallmentCheckout(input: {
   if (reusable) return { success: true, redirect_url: reusable, reused: true };
 
   const attemptId = crypto.randomUUID();
-  const expectedClaim = checkoutClaimState(link);
+  const expectedClaim = checkoutClaimState({...link,meta:{...link.meta,repayment:{...repayment,replacement_v1:isReplacement}}});
   const creatingMeta = {
     ...(link.meta || {}),
     repayment: { ...repayment, checkout_state: 'creating', checkout_attempt_id: attemptId, checkout_started_at: new Date().toISOString() },
@@ -95,6 +95,7 @@ export async function createExistingInstallmentCheckout(input: {
     throw new RepaymentPlanError('repayment_checkout_in_progress');
   }
 
+  try {
   const creds = await getBepaidCredsStrict(supabase);
   if (isBepaidCredsError(creds)) {
     await supabase.from('payment_links').update({ meta: { ...creatingMeta, repayment: { ...creatingMeta.repayment,
@@ -236,4 +237,8 @@ export async function createExistingInstallmentCheckout(input: {
     meta: { payment_link_id: link.id, order_id: context.order.id, subscription_v2_id: context.sub.id,
       payment_type: repayment.payment_type, schedule_minor: schedule, new_orders: 0, new_subscriptions_v2: 0, changes_access: false } });
   return { success: true, redirect_url: redirectUrl, reused: false };
+  } catch(error) {
+    if(isReplacement)await supabase.from('installment_replacement_links').update({state:'unknown'}).eq('link_id',link.id);
+    throw error;
+  }
 }

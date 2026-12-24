@@ -83,7 +83,7 @@ export function quoteInstallmentRepayment(context: Awaited<ReturnType<typeof loa
   count?: number; payment_type: 'one_time' | 'subscription'; interval_days?: number;
 }) {
   if (!['one_time', 'subscription'].includes(input.payment_type)) throw new RepaymentPlanError('invalid_payment_type');
-  
+
   const perPayment = moneyMinor(context.agreement.per_payment_byn);
   if (perPayment <= 0) throw new RepaymentPlanError('invalid_installment_amount');
   const count = input.payment_type==='one_time' ? 1 : input.count ?? Math.max(1, Math.ceil(context.balance.remainingMinor / perPayment));
