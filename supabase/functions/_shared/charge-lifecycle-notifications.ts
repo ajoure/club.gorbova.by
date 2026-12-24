@@ -122,7 +122,7 @@ function renderTelegram(args: SendLifecycleArgs): string {
   switch (args.event) {
     case "installment_charge_failed":
     case "subscription_charge_failed":
-      return `❌ *Не удалось списать платёж*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n⚠️ Причина: ${err}\n\nМы повторим попытку автоматически. При необходимости обновите платёжную карту в личном кабинете.`;
+      return `❌ *Не удалось списать платёж*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n⚠️ Причина: ${err}\n\nПожалуйста, свяжитесь с поддержкой для уточнения дальнейшей оплаты.`;
     case "installment_charge_retry_exhausted":
       return `⛔️ *Попытки списания исчерпаны*\n\n📦 ${product}${amt ? `\n💳 Сумма: ${amt}` : ""}\n\nРассрочка приостановлена. Пожалуйста, свяжитесь с поддержкой или обновите платёжный метод.`;
     case "subscription_charge_retry_exhausted":
@@ -142,7 +142,7 @@ function renderEmail(args: SendLifecycleArgs): { subject: string; html: string }
     case "subscription_charge_failed":
       return {
         subject: `Не удалось списать платёж — ${productPlain}`,
-        html: `<p>К сожалению, автоматическое списание не прошло.</p><p><b>Продукт:</b> ${product}${amt ? `<br/><b>Сумма:</b> ${amt}` : ""}<br/><b>Причина:</b> ${err}</p><p>Мы повторим попытку автоматически. При необходимости обновите платёжную карту в личном кабинете.</p>`,
+        html: `<p>К сожалению, автоматическое списание не прошло.</p><p><b>Продукт:</b> ${product}${amt ? `<br/><b>Сумма:</b> ${amt}` : ""}<br/><b>Причина:</b> ${err}</p><p>Пожалуйста, свяжитесь с поддержкой для уточнения дальнейшей оплаты.</p>`,
       };
     case "installment_charge_retry_exhausted":
     case "subscription_charge_retry_exhausted":
