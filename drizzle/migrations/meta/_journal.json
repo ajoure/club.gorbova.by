@@ -407,6 +407,13 @@
       "when": 1798130303013,
       "tag": "0057_fix_bepaid_failed_attempt_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798197676279,
+      "tag": "0058_recovery_failed_terminal",
+      "breakpoints": true
     }
   ]
 }
