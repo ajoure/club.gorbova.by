@@ -1,3 +1,4 @@
+import { canShowBepaidCancellation } from "@/lib/subscriptionCancellation";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
 import { EffectiveProductAccessNote } from "./EffectiveProductAccessNote";
 import { useEffect, useState } from "react";
@@ -456,7 +457,7 @@ export function SubscriptionDetailSheet({
             </Button>
           )}
 
-          {isActive && !isCanceled && isStripeSubscription === false && (
+          {isStripeSubscription === false && canShowBepaidCancellation({ status: subscription.status, isExpired: Boolean(isExpired), isCanceled, isStripe: isStripeSubscription }) && (
             <Button
               variant="ghost"
               className="w-full gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"

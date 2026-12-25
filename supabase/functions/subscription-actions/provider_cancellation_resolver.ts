@@ -47,6 +47,8 @@ interface ResolutionInput {
   productId: string;
   billingType: string | null;
   candidates: ProviderCancellationCandidate[];
+  /** Overdue cards identify a single old purchase, not the current product chain. */
+  exactSubscriptionOnly?: boolean;
 }
 
 const normalized = (value: string | null | undefined) =>
@@ -63,7 +65,9 @@ const hasConflictingEvidence = (
  * superseded/expired local link: bePaid is the billing source of truth and a
  * live sbs must not survive merely because its local foreign key is stale.
  *
- * The resolver is fail-closed for provider-managed subscriptions.  A missing
+ * For an overdue purchase, exactSubscriptionOnly prevents this fallback from
+ * canceling a newer purchase of the same product. The resolver is fail-closed
+ * for provider-managed subscriptions. A missing
  * or contradictory link can never be reported as a successful local cancel.
  */
 export function resolveProviderCancellationTargets(
@@ -79,6 +83,7 @@ export function resolveProviderCancellationTargets(
 
   for (const row of live) {
     const direct = String(row.subscriptionV2Id || '') === String(input.subscriptionV2Id);
+    if (input.exactSubscriptionOnly && !direct) continue;
     const userEvidence = [row.userId, row.linkedUserId, row.orderUserId];
     const productEvidence = [row.linkedProductId, row.orderProductId];
 

@@ -319,14 +319,20 @@ export default function Purchases() {
       if (!data.success) throw new Error(data.error || "Failed to cancel");
 
       toast.success("Подписка отменена", {
-        description: `Доступ сохранится до ${format(new Date(data.cancel_at), "d MMMM yyyy", { locale: ru })}`,
+        description: data.cancel_at && new Date(data.cancel_at) > new Date()
+          ? `Доступ сохранится до ${format(new Date(data.cancel_at), "d MMMM yyyy", { locale: ru })}`
+          : data.cancel_at
+            ? "Автоматическое продление отключено. Оплаченный период завершён."
+            : "Автоматическое продление отключено.",
       });
       
       queryClient.invalidateQueries({ queryKey: ["user-subscriptions-v2"] });
       setDetailSheetOpen(false);
     } catch (error) {
       console.error("Cancel error:", error);
-      toast.error("Ошибка отмены подписки");
+      toast.error("Не удалось подтвердить отмену подписки", {
+        description: "Обратитесь в поддержку для проверки банковской подписки этой покупки.",
+      });
     } finally {
       setIsProcessing(false);
       setCancelDialogOpen(false);
@@ -743,10 +749,11 @@ export default function Purchases() {
                 <>
                   Подписка <strong>{subscriptionToCancel.products_v2?.code || "Подписка"}</strong> будет отменена.
                   <br />
-                  Доступ сохранится до окончания оплаченного периода
-                  {subscriptionToCancel.access_end_at && (
-                    <> — <strong>{format(new Date(subscriptionToCancel.access_end_at), "d MMMM yyyy", { locale: ru })}</strong></>
-                  )}.
+                  {subscriptionToCancel.access_end_at && new Date(subscriptionToCancel.access_end_at) > new Date()
+                    ? <>Доступ сохранится до окончания оплаченного периода — <strong>{format(new Date(subscriptionToCancel.access_end_at), "d MMMM yyyy", { locale: ru })}</strong>.</>
+                    : subscriptionToCancel.access_end_at
+                      ? <>Оплаченный период завершён. Отмена остановит дальнейшие попытки автоматического продления.</>
+                      : <>Отмена остановит дальнейшие попытки автоматического продления.</>}
                   <br /><br />
                   Автоматическое продление будет отключено.
                 </>
