@@ -10,12 +10,12 @@ describe('real scoped checkout entry guards', () => {
     for (const amount of [29667, 30000, 89000]) {
       const result = await h.exports.createPaymentCheckout({ supabase: db, user_id: 'user',
         product_id: policy.ZG27_PRODUCT_ID, tariff_id: policy.ZG27_TIERS.repeat.tariffId,
-        amount, payment_type: 'subscription', meta_extra: { installment: { billing_cycles: 'not-a-number' } } });
-      expect(result).toMatchObject({ success: false, error: 'zg27_requires_application_managed_installments' });
+        amount, payment_type: 'subscription', meta_extra: { installment: { model: 'bepaid_finite_subscription', billing_cycles: 'not-a-number' } } });
+      expect(result).toMatchObject({ success: false, error: 'zg27_finite_link_required' });
     }
     expect(h.effects).not.toHaveBeenCalled();
   });
-  it('actual public link writer refuses missing upfront consent without link/order/provider writes', async () => {
+  it('actual public link writer refuses explicitly declined consent without link/order/provider writes', async () => {
     const writes = vi.fn(() => { throw Error('unexpected write'); });
     const rows: Record<string, unknown> = {
       products_v2: { id: policy.ZG27_PRODUCT_ID, is_active: true },
@@ -28,7 +28,7 @@ describe('real scoped checkout entry guards', () => {
     } };
     const h = load('supabase/functions/public-create-installment-link/index.ts', {
       '../_shared/zg27-policy.ts': policy,
-      '../_shared/zg27-checkout-guard.ts': { assertZg27Checkout: async () => ({ applicable: true }), requireZg27Recipient: async () => {}, Zg27CheckoutError: class extends Error {} },
+      '../_shared/zg27-checkout-guard.ts': { assertZg27NewLinkHasNoDebt:async()=>{}, assertZg27Checkout: async () => ({ applicable: true }), requireZg27Recipient: async () => {}, Zg27CheckoutError: class extends Error {} },
       '../_shared/zg27-installments.ts': exact,
       '../_shared/zg27-hosted-installments.ts': { freezeZg27Consent: () => { throw Error('no-consent'); } },
       'npm:@supabase/supabase-js@2': { createClient: () => db },
@@ -37,7 +37,7 @@ describe('real scoped checkout entry guards', () => {
         errorResponse: (error: string, status: number) => new Response(JSON.stringify({ error }), { status }) },
     });
     const response = await h.handler(new Request('https://synthetic.invalid', { method: 'POST', headers: { authorization: 'Bearer synthetic' },
-      body: JSON.stringify({ product_id: policy.ZG27_PRODUCT_ID, tariff_id: policy.ZG27_TIERS.repeat.tariffId, offer_id: 'offer' }) }));
+      body: JSON.stringify({ product_id: policy.ZG27_PRODUCT_ID, tariff_id: policy.ZG27_TIERS.repeat.tariffId, offer_id: 'offer', zg27_consent:{accepted:false} }) }));
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: 'zg27_schedule_consent_required' });
     expect(writes).not.toHaveBeenCalled(); expect(h.effects).not.toHaveBeenCalled();

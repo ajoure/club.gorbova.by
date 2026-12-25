@@ -384,6 +384,17 @@ export function ExistingInstallmentRepaymentDialog({
     reason.trim().length > 0 &&
     replaceConfirmed && !quote?.replaces_live_mandate;
 
+  const recoveryPanel = (
+    <details className="rounded-xl border p-4 text-sm">
+                <summary className="cursor-pointer font-medium">Восстановить незавершённое оформление</summary>
+                <p className="mt-2 text-muted-foreground">До обращения в банк оформление можно восстановить сразу. Для созданной подписки сервер проверит её в банке. При неизвестном результате блокировка сохраняется: нужны подтверждение банка об отсутствии денег, живого мандата и незавершённых запросов по этой попытке и проверки двух разных сотрудников. Действующее списание восстановлением не отменяется.</p>
+                <Label htmlFor="repayment-bank-case">Номер подтверждения банка (только для неизвестной попытки)</Label>
+                <Input id="repayment-bank-case" value={bankEvidence} onChange={e=>{setBankEvidence(e.target.value);setBankEvidenceConfirmed(false);}} placeholder="BANKCASE:номер-обращения" maxLength={159}/>
+                <Label className="mt-2 flex items-start gap-2"><Checkbox checked={bankEvidenceConfirmed} onCheckedChange={v=>setBankEvidenceConfirmed(v===true)}/><span>Независимо проверил подтверждение банка по этой попытке: денег, живого мандата и отложенных запросов нет. Подтверждение сохранится в аудите.</span></Label>
+                <Button type="button" className="mt-2" variant="outline" disabled={Boolean(busyAction)||(Boolean(bankEvidence.trim())&&!bankEvidenceConfirmed)} onClick={recoverCheckout}>Проверить и восстановить оформление</Button>
+              </details>
+  );
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
@@ -430,6 +441,7 @@ export function ExistingInstallmentRepaymentDialog({
               isSendingTelegram={busyAction === "send"}
               onSendTelegram={sendCreatedLink}
             />
+            <div className="mt-4">{recoveryPanel}</div>
             <Button
               type="button"
               variant="ghost"
@@ -490,14 +502,7 @@ export function ExistingInstallmentRepaymentDialog({
                 </div>
               </div>
 
-              <details className="rounded-xl border p-4 text-sm">
-                <summary className="cursor-pointer font-medium">Восстановить незавершённое оформление</summary>
-                <p className="mt-2 text-muted-foreground">До обращения в банк оформление можно восстановить сразу. Для созданной подписки сервер проверит её в банке. При неизвестном результате блокировка сохраняется: нужны подтверждение банка об отсутствии денег, живого мандата и незавершённых запросов по этой попытке и проверки двух разных сотрудников. Действующее списание восстановлением не отменяется.</p>
-                <Label htmlFor="repayment-bank-case">Номер подтверждения банка (только для неизвестной попытки)</Label>
-                <Input id="repayment-bank-case" value={bankEvidence} onChange={e=>{setBankEvidence(e.target.value);setBankEvidenceConfirmed(false);}} placeholder="BANKCASE:номер-обращения" maxLength={159}/>
-                <Label className="mt-2 flex items-start gap-2"><Checkbox checked={bankEvidenceConfirmed} onCheckedChange={v=>setBankEvidenceConfirmed(v===true)}/><span>Независимо проверил подтверждение банка по этой попытке: денег, живого мандата и отложенных запросов нет. Подтверждение сохранится в аудите.</span></Label>
-                <Button type="button" className="mt-2" variant="outline" disabled={Boolean(busyAction)||(Boolean(bankEvidence.trim())&&!bankEvidenceConfirmed)} onClick={recoverCheckout}>Проверить и восстановить оформление</Button>
-              </details>
+              {recoveryPanel}
               <div className="rounded-xl border bg-card p-4 space-y-3">
                 <Label>Как принять остаток</Label>
                 <RadioGroup

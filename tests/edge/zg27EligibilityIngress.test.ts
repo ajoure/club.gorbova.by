@@ -17,7 +17,7 @@ function fixture() {
   const db = { auth: { getUser: async () => ({ data: { user: { id: state.actor } }, error: null }), admin: { listUsers: effect } },
     rpc: async () => ({ data: { eligible: true, category: 'repeat', policy_version: 'zg27-v1' }, error: null }),
     from: (table: string) => {
-      const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: table === 'payment_links' ? link : state.offer, error: null }), insert: effect, update: effect };
+      const q: any = { select: () => q, eq: () => q, in:()=>q,limit:()=>q,maybeSingle: async () => ({ data: table === 'payment_links' ? link : table==='tariff_offers'?state.offer:table==='products_v2'?{id:policy.ZG27_PRODUCT_ID,is_active:true}:table==='tariffs'?{id:state.offer.tariff_id,product_id:policy.ZG27_PRODUCT_ID,is_active:true}:null, error: null }), insert: effect, update: effect };
       return q;
     } };
   return { db, state, link, effect };
@@ -45,7 +45,7 @@ describe('actual new-sale eligibility boundaries', () => {
   ] as const) it(`actual public handler rejects ${name}`, async () => {
     const f = fixture(); f.state.actor = actor;
     const h = load('supabase/functions/public-checkout/index.ts', {
-      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-checkout-guard.ts': guard,
+      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-policy.ts':policy,'../_shared/zg27-checkout-guard.ts': guard,
       '../_shared/cors.ts': cors,
     });
     const r = await h.handler(new Request('https://synthetic.invalid', { method: 'POST',
@@ -94,7 +94,7 @@ describe('invoice offers cannot cross other new-sale ingress', () => {
   it('actual public payment-link handler refuses an invoice offer even with a forged opt-in body', async () => {
     const f = fixture(); Object.assign(f.state.offer, { offer_type: 'invoice', payment_method: 'bank_transfer' });
     const h = load('supabase/functions/public-checkout/index.ts', {
-      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-checkout-guard.ts': guard,
+      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-policy.ts':policy,'../_shared/zg27-checkout-guard.ts': guard,
       '../_shared/cors.ts': cors });
     const response = await h.handler(new Request('https://synthetic.invalid', { method: 'POST',
       headers: { Authorization: 'Bearer synthetic' }, body: JSON.stringify({ url_token: 'synthetic', allowAdminInvoice: true }) }));
@@ -119,7 +119,7 @@ for (const endpoint of ['bepaid-create-token', 'public-create-installment-link']
     f.db.auth.getUser = async () => ({ data: { user: { id: 'recipient', email: 'synthetic@example.invalid' } }, error: null });
     const h = load(`supabase/functions/${endpoint}/index.ts`, {
       './diagnostics.ts': checkoutDiagnostics,
-      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-checkout-guard.ts': guard,
+      'npm:@supabase/supabase-js@2': { createClient: () => f.db }, '../_shared/zg27-policy.ts':policy,'../_shared/zg27-checkout-guard.ts': guard,
       '../_shared/cors.ts': cors,
       '../_shared/sales-runtime/checkout-auth.ts': { cbAlumniOfferAllowed: async () => true },
       '../_shared/resolve-composable-checkout.ts': { ComposableCheckoutError: class extends Error {}, resolveComposableCheckout: async () => ({

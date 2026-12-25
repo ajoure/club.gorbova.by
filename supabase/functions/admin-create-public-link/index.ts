@@ -1,3 +1,5 @@
+import { assertZg27NewLinkHasNoDebt, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
+import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { adminInstallmentLinkError } from './installment-validation.ts';
 import { consultationBillingPolicy } from "../_shared/consultation-billing-policy.ts";
 /**
@@ -143,6 +145,7 @@ Deno.serve(async (req) => {
       business_stream: rawBusinessStream = null,
       composable_quote: rawComposableQuote = null,
     } = body;
+    if (product_id === ZG27_PRODUCT_ID) await assertZg27NewLinkHasNoDebt(supabase,user_id);
     let payment_type: 'one_time' | 'subscription' = rawPaymentType;
     const providerMode: 'fixed' | 'customer_choice' =
       rawProviderMode === 'customer_choice' ? 'customer_choice' : 'fixed';
@@ -369,6 +372,7 @@ Deno.serve(async (req) => {
         plan = calculateInstallmentPlan({
           total_amount_kopecks: amount,
           selected_cycles: sel,
+          ...(product_id === ZG27_PRODUCT_ID ? {rounding_policy: "floor_to_kopeck" as const} : {}),
         });
       } catch (e) {
         if (e instanceof InstallmentPlanError) {
@@ -523,6 +527,7 @@ Deno.serve(async (req) => {
         offer_id: resolvedOffer.id,
         public_cycles: sourceOfferPublicCycles,
         selected_cycles: sel,
+          ...(product_id === ZG27_PRODUCT_ID ? {rounding_policy: "floor_to_kopeck" as const} : {}),
         public_amount_byn: offerAmountByn,
         selected_amount_byn: totalByn,
         rounding_delta_byn: roundingDeltaByn,
@@ -1061,6 +1066,7 @@ Deno.serve(async (req) => {
       row: link,
     });
   } catch (e) {
+    if (e instanceof Zg27CheckoutError) return errorResponse(e.code,e.status);
     if (e instanceof RepaymentPlanError) return errorResponse(e.code, 409);
     if (e instanceof SalesManagerSelectionError) {
       return errorResponse(e.code, e.status);

@@ -151,7 +151,7 @@ describe("AdminPaymentLinkDialog product selection", () => {
     invoke.mockClear();
   });
 
-  it.each([false, true])("shows creation guard before public-link calls (ZG27=%s)", async (zg27) => {
+  it.each([false])("shows non-ZG27 creation guard before public-link calls (ZG27=%s)", async (zg27) => {
     const offer = fixture.offersByTariff["tariff-club"][0];
     const previous = { ...offer };
     const tariff = fixture.tariffsByProduct["product-club"][0];

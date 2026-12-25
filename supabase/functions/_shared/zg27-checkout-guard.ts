@@ -1,3 +1,4 @@
+import { calculateInstallmentPlan } from './calculate-installment-plan.ts';
 import { checkZg27NewSale, ZG27_ACCESS_END_EXCLUSIVE, ZG27_PRODUCT_ID, ZG27_TIERS, type Zg27Category } from './zg27-policy.ts';
 
 type Db = { from: (name: string) => any; rpc: (name: string, args: Record<string, unknown>) => PromiseLike<any>; auth?: { getUser: (token: string) => Promise<any> } };
@@ -63,6 +64,8 @@ export async function assertZg27Checkout(input: {
    * keep the canonical price/eligibility gate. (Sergey 09.12.2026)
    */
   adminAmountOverride?: boolean;
+  /** Internal caller only: reloaded server-side; never a boolean from a public body. */
+  serverPaymentLinkId?: string;
 }): Promise<Zg27CheckoutQuote> {
   const { db } = input;
   const knownTariff = [ZG27_TIERS.first.tariffId, ZG27_TIERS.repeat.tariffId].includes(input.tariffId as any);
@@ -81,6 +84,11 @@ export async function assertZg27Checkout(input: {
   if (tariff.is_active !== true || tariff.products_v2?.id !== tariff.product_id
     || tariff.products_v2?.is_active !== true || tariff.products_v2?.status !== 'active') throw new Zg27CheckoutError('zg27_offer_inactive');
   if (!input.userId) throw new Zg27CheckoutError('zg27_login_required', 401);
+  if (input.serverPaymentLinkId && offer.offer_type === 'invoice') throw new Zg27CheckoutError('zg27_invoice_unavailable',409);
+  if (input.serverPaymentLinkId) {
+    const linked = await persistedLinkQuote(input, offer);
+    if (linked) return linked; // legacy hosted links retain their original contract below
+  }
   if (input.adminAmountOverride === true) return adminOverrideQuote(input, offer);
   const { data: eligibility, error } = await db.rpc('zg27_purchase_eligibility_v1', {
     p_user_id: input.userId, p_product_id: ZG27_PRODUCT_ID,
@@ -159,4 +167,78 @@ function adminOverrideQuote(input: {
     pageSlug: ZG27_TIERS[tier].page, policyVersion: 'zg27-v1',
     ...(isInvoice ? { invoiceAccess: zg27InvoiceDocumentPeriod({ policy_version: 'zg27-v1',
       access_end_exclusive: ZG27_ACCESS_END_EXCLUSIVE, service_period_from: null, service_period_to: lastDay }) } : {}) };
+}
+
+/** The persisted link supplies the staff amount; all derived fields are recalculated. */
+async function persistedLinkQuote(input: Parameters<typeof assertZg27Checkout>[0], offer: any): Promise<Zg27CheckoutQuote | null> {
+  const {data: link, error} = await input.db.from('payment_links')
+    .select('id,user_id,created_by,product_id,tariff_id,offer_id,amount,currency,payment_type,status,expires_at,meta')
+    .eq('id', input.serverPaymentLinkId).maybeSingle();
+  if (error || !link || link.status !== 'active' || link.product_id !== input.productId
+    || link.tariff_id !== input.tariffId || link.offer_id !== input.offerId || link.currency !== 'BYN'
+    || input.currency !== 'BYN' || link.amount !== input.amountMinor
+    || (link.user_id && link.user_id !== input.userId)
+    || (link.expires_at && Date.parse(link.expires_at) <= (input.now ?? new Date()).getTime())) {
+    throw new Zg27CheckoutError('zg27_link_identity_mismatch');
+  }
+  if (link.meta?.zg27_installment) return null;
+  await assertZg27NewLinkHasNoDebt(input.db, input.userId);
+  let staff = false;
+  if (link.created_by && link.user_id) {
+    const role = await input.db.rpc('has_admin_section_access', {
+      _user_id: link.created_by, _section_code: 'payments', _min_level: 'edit',
+    });
+    if (role.error) throw new Zg27CheckoutError('zg27_link_authority_unavailable', 503);
+    staff = role.data === true;
+  }
+  const block = link.meta?.installment;
+  const finite = link.payment_type === 'subscription' && block?.model === 'bepaid_finite_subscription'
+    && block?.provider === 'bepaid' && block?.infinite === false && block?.as_finite_subscription === true;
+  const totalMinor = finite ? Math.round(Number(block.requested_total_byn) * 100) : Number(link.amount);
+  const count = finite ? Number(block.selected_installment_months) : 1;
+  if (!Number.isSafeInteger(totalMinor) || totalMinor < 100 || !Number.isInteger(count) || count < 1 || count > 3
+    || (!finite && link.payment_type !== 'one_time') || (finite && offer.payment_method !== 'internal_installment')) {
+    throw new Zg27CheckoutError('zg27_offer_plan_mismatch');
+  }
+  // Re-run the existing gate without link resolution. Only a proven payments editor
+  // can override amount/category; buyers must still match the live canonical offer.
+  const base = await assertZg27Checkout({...input, serverPaymentLinkId: undefined,
+    amountMinor: totalMinor, amountKind: 'total', installmentCount: staff ? undefined : count,
+    adminAmountOverride: staff});
+  if (!base.applicable) throw new Zg27CheckoutError('zg27_offer_invalid');
+  if (finite) {
+    const plan = calculateInstallmentPlan({total_amount_kopecks: totalMinor, selected_cycles: count, rounding_policy: 'floor_to_kopeck'});
+    if (Number(link.amount) !== plan.per_payment_kopecks
+      || ['per_payment_byn','per_payment_amount','per_payment_amount_byn'].some(k => Math.round(Number(block[k])*100) !== plan.per_payment_kopecks)
+      || Math.round(Number(block.total_amount)*100) !== totalMinor
+      || Math.round(Number(block.total_installment_amount)*100) !== plan.effective_total_kopecks
+      || Number(block.billing_cycles) !== count
+      || block.rounding_mode !== plan.rounding_mode
+      || Math.round(Number(block.effective_total_byn) * 100) !== plan.effective_total_kopecks
+      || Math.round(Number(block.rounding_delta_byn) * 100) !== plan.rounding_delta_kopecks
+      || Number(block.interval_days) !== 30 || Number(block.first_payment_delay_days) !== 0) {
+      throw new Zg27CheckoutError('zg27_checkout_amount_mismatch');
+    }
+    return {...base, totalMinor, amounts: Array(count).fill(plan.per_payment_kopecks / 100)};
+  }
+  return {...base, totalMinor, amounts: [totalMinor / 100]};
+}
+
+/** A new sale cannot impersonate repayment while an old agreement still owns debt. */
+export async function assertZg27NewLinkHasNoDebt(db: Db, userId: string | null | undefined): Promise<void> {
+  if(!userId) return; // Unbound links are checked against the authenticated recipient at checkout.
+  const partial=await db.from('orders_v2').select('id').eq('user_id',userId).eq('product_id',ZG27_PRODUCT_ID)
+    .eq('is_deleted',false).eq('status','partial').limit(1).maybeSingle();
+  if(partial.error) throw new Zg27CheckoutError('zg27_debt_check_unavailable',503);
+  if(partial.data) throw new Zg27CheckoutError('zg27_existing_debt_requires_owned_link',409);
+  for(const [table,column,states] of [
+    ['installment_payments','status',['pending','failed','processing']],
+    ['zg27_charge_claims','state',['reserved','dispatched','unknown']],
+  ] as const) {
+    const result=await db.from(table).select('id,orders_v2!inner(user_id,product_id,is_deleted)')
+      .eq('orders_v2.user_id',userId).eq('orders_v2.product_id',ZG27_PRODUCT_ID).eq('orders_v2.is_deleted',false)
+      .in(column,[...states]).limit(1).maybeSingle();
+    if(result.error) throw new Zg27CheckoutError('zg27_debt_check_unavailable',503);
+    if(result.data) throw new Zg27CheckoutError('zg27_existing_debt_requires_owned_link',409);
+  }
 }
