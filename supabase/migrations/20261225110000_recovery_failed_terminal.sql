@@ -45,6 +45,7 @@ BEGIN
    IF own.state='ready' AND own.checkout_attempt_id IS NULL AND own.provider_dispatched_at IS NULL AND own.provider_subscription_id IS NULL AND own.checkout_url IS NULL AND l.expires_at>now() THEN RETURN jsonb_build_object('success',true,'recovery','already_ready'); END IF;
    IF own.provider_dispatched_at IS NOT NULL OR own.provider_subscription_id IS NOT NULL OR own.checkout_url IS NOT NULL THEN RAISE EXCEPTION 'repayment_recovery_bank_proof_required'; END IF;
  ELSIF p_mode='bank_terminal' THEN
+   IF NOT EXISTS(SELECT 1 FROM public.provider_subscriptions WHERE provider='bepaid' AND provider_subscription_id=own.provider_subscription_id AND order_id=o.id AND user_id=o.user_id AND subscription_v2_id=own.subscription_v2_id) THEN RAISE EXCEPTION 'repayment_recovery_provider_binding_requires_review'; END IF;
    IF proof_state IS NULL OR proof_state NOT IN ('canceled','cancelled','expired','failed') THEN RAISE EXCEPTION 'repayment_recovery_bank_proof'; END IF;
  ELSIF p_mode='bank_document' THEN
    IF own.provider_subscription_id IS NOT NULL OR p_evidence !~ '^BANKCASE:[A-Za-z0-9._:-]{3,150}$' THEN RAISE EXCEPTION 'repayment_recovery_bank_proof_required'; END IF;

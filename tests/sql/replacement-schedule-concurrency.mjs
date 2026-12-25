@@ -103,6 +103,9 @@ try{
    await tx`INSERT INTO payment_reconcile_queue(tracking_id,status,status_normalized) VALUES(${proof.tracking_id},'processed','authorized')`;
    await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'})),/uncertain_charge_hold/);
    await tx`DELETE FROM payment_reconcile_queue WHERE tracking_id=${proof.tracking_id}`;
+   await tx`UPDATE provider_subscriptions SET user_id='00000000-0000-0000-0000-000000000099' WHERE provider_subscription_id='sbs_synthetic'`;
+   await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'})),/provider_binding_requires_review/);
+   await tx`UPDATE provider_subscriptions SET user_id=${ids.user} WHERE provider_subscription_id='sbs_synthetic'`;
    assert.equal((await recovery(tx,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'}))[0].result.recovery,'checkout_reset');
    assert.equal((await tx`SELECT provider_subscription_id FROM installment_replacement_links WHERE link_id=${link}`)[0].provider_subscription_id,null);
    assert.equal((await tx`SELECT state FROM provider_subscriptions WHERE provider_subscription_id='sbs_synthetic'`)[0].state,'failed');
