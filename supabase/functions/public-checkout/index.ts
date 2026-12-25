@@ -205,10 +205,18 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.auth.getUser(bearer[1]);
       if (!error) zg27ActorId = data?.user?.id ?? null;
     }
+    if (link.product_id === ZG27_PRODUCT_ID) await requireZg27Recipient(req,supabase,link.user_id || zg27ActorId);
     const zg27Quote = await assertZg27Checkout({ db: supabase,
       userId: zg27ActorId, productId: link.product_id, tariffId: link.tariff_id,
-      offerId: link.offer_id, amountMinor: link.amount, currency: link.currency });
+      offerId: link.offer_id, amountMinor: link.amount, currency: link.currency, serverPaymentLinkId: link.id });
     if (zg27Quote.applicable) await requireZg27Recipient(req, supabase, link.user_id || zg27ActorId);
+    const finiteConsentRequired = zg27Quote.applicable && !link.meta?.zg27_installment
+      && link.meta?.installment?.model === 'bepaid_finite_subscription';
+    if (finiteConsentRequired && body.finite_consent !== true) return errorResponse('zg27_schedule_consent_required', 403);
+    const finiteConsent = finiteConsentRequired ? {accepted:true,accepted_at:new Date().toISOString(),
+      user_id:zg27ActorId,payment_link_id:link.id,model:'bepaid_finite_subscription',
+      amounts_minor:zg27Quote.applicable ? zg27Quote.amounts.map(n=>Math.round(n*100)) : [],interval_days:30} : undefined;
+
 
     // ── Phase 5-C — Provider choice resolution ──
     // Source of truth:
@@ -421,6 +429,7 @@ Deno.serve(async (req) => {
       replacement_of_subscription_v2_id: replacement_of_subscription_v2_id || undefined,
       meta_extra: {
         payment_link_id: link.id,
+        ...(finiteConsent ? {finite_schedule_consent: finiteConsent} : {}),
         ...(linkMeta.zg27_installment ? { zg27_installment: validateZg27HostedMeta(linkMeta, link.product_id, link.tariff_id, userId),
           zg27_schedule_consent: linkMeta.zg27_schedule_consent, installment_count: linkMeta.zg27_installment.amounts_minor.length } : {}),
         ...installmentMetaExtra,
@@ -518,6 +527,7 @@ Deno.serve(async (req) => {
       } catch (groupError) {
         console.error('[public-checkout] composable group materialization failed', {
           payment_link_id: link.id,
+        ...(finiteConsent ? {finite_schedule_consent: finiteConsent} : {}),
         ...(linkMeta.zg27_installment ? { zg27_installment: validateZg27HostedMeta(linkMeta, link.product_id, link.tariff_id, userId),
           zg27_schedule_consent: linkMeta.zg27_schedule_consent, installment_count: linkMeta.zg27_installment.amounts_minor.length } : {}),
           order_id: result.order_id,
@@ -536,6 +546,7 @@ Deno.serve(async (req) => {
       target_user_id: userId,
       meta: {
         payment_link_id: link.id,
+        ...(finiteConsent ? {finite_schedule_consent: finiteConsent} : {}),
         ...(linkMeta.zg27_installment ? { zg27_installment: validateZg27HostedMeta(linkMeta, link.product_id, link.tariff_id, userId),
           zg27_schedule_consent: linkMeta.zg27_schedule_consent, installment_count: linkMeta.zg27_installment.amounts_minor.length } : {}),
         order_id: result.order_id,

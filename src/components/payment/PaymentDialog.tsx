@@ -1624,6 +1624,7 @@ function LegacyPaymentDialog({
                   plan = calculateInstallmentPlan({
                     total_amount_kopecks: installmentTotalKopecks,
                     selected_cycles: N,
+                    ...(productId === "e71c0dbb-baf2-4b6c-a950-bf0f728708af" ? {rounding_policy: "floor_to_kopeck" as const} : {}),
                   });
                 } catch {
                   plan = null;
@@ -1639,19 +1640,19 @@ function LegacyPaymentDialog({
                       <p className="text-muted-foreground">
                         Один платёж:{' '}
                         <span className="font-medium text-foreground">
-                          {kopecksToDecimal(plan.per_payment_kopecks).toFixed(0)} {displayCurrency}
+                          {kopecksToDecimal(plan.per_payment_kopecks).toFixed(productId === "e71c0dbb-baf2-4b6c-a950-bf0f728708af" ? 2 : 0)} {displayCurrency}
                         </span>
                       </p>
                       <p className="text-muted-foreground">
                         Итоговая сумма:{' '}
                         <span className="font-medium text-foreground">
-                          {kopecksToDecimal(plan.effective_total_kopecks).toFixed(0)} {displayCurrency}
+                          {kopecksToDecimal(plan.effective_total_kopecks).toFixed(productId === "e71c0dbb-baf2-4b6c-a950-bf0f728708af" ? 2 : 0)} {displayCurrency}
                         </span>
                       </p>
                       {plan.rounding_delta_kopecks !== 0 && (
                         <p className="text-xs text-muted-foreground/80">
-                          Разница из-за округления вверх до целых {displayCurrency}: +
-                          {kopecksToDecimal(plan.rounding_delta_kopecks).toFixed(0)} {displayCurrency}
+                          {plan.rounding_mode === "floor_to_kopeck" ? "Списание округления после последнего платежа:" : "Разница из-за округления вверх:"}
+                          {Math.abs(kopecksToDecimal(plan.rounding_delta_kopecks)).toFixed(2)} {displayCurrency}
                         </p>
                       )}
                     </>

@@ -178,3 +178,31 @@ export function buildVirtualInstallmentPayment(ps: any, subV2: any): any | null 
     virtual: true,
   };
 }
+
+/** Existing finite-plan audit only; never creates a payment, debt row or grant. */
+export async function recordFiniteInstallmentRounding(db: any, input: {
+  orderId: string; productId: string; block: Record<string, any>;
+  paidMinor: number; paidCount: number; paymentUid: string;
+}): Promise<void> {
+  const b = input.block;
+  if (input.productId !== 'e71c0dbb-baf2-4b6c-a950-bf0f728708af' || b.rounding_mode !== 'floor_to_kopeck') return;
+  const cycles = Number(b.billing_cycles), per = Math.round(Number(b.per_payment_byn) * 100);
+  const effective = Math.round(Number(b.effective_total_byn) * 100);
+  const concession = -Math.round(Number(b.rounding_delta_byn) * 100);
+  if (b.model !== 'bepaid_finite_subscription' || !Number.isInteger(cycles) || cycles < 2 || cycles > 3
+    || !Number.isSafeInteger(per) || per < 100 || effective !== per * cycles
+    || !Number.isSafeInteger(concession) || concession < 0 || concession >= cycles) throw Error('finite_rounding_contract_invalid');
+  if (!concession || input.paidMinor !== effective || input.paidCount !== cycles) return;
+  if (!input.paymentUid) throw Error('finite_rounding_uid_required');
+  // Stable primary key makes concurrent/replayed final receipts one audit fact.
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`finite-rounding:${input.orderId}`)));
+  hash[6]=(hash[6]&15)|80; hash[8]=(hash[8]&63)|128;
+  const hex=[...hash.slice(0,16)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const id=`${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+  const {error}=await db.from('audit_logs').upsert({id,actor_type:'system',actor_label:'bepaid-webhook',
+    action:'installment.rounding_written_off',meta:{original_order_id:input.orderId,
+      model:'bepaid_finite_subscription',requested_minor:effective+concession,paid_minor:input.paidMinor,
+      rounding_minor:concession,billing_cycles:cycles,last_provider_payment_uid:input.paymentUid,
+      decision:'q13a89e',source:'finite_plan_rounding'}}, {onConflict:'id',ignoreDuplicates:true});
+  if(error) throw Error('finite_rounding_audit_failed');
+}

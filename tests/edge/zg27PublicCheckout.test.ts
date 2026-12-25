@@ -1,3 +1,4 @@
+import * as plan from '../../supabase/functions/_shared/calculate-installment-plan';
 import { describe, expect, it, vi } from 'vitest';
 import { load } from './zg27-ingress-harness';
 import * as guard from '../../supabase/functions/_shared/zg27-checkout-guard';
@@ -26,7 +27,7 @@ function fixture(category: 'first' | 'repeat' = 'repeat') {
     } };
   function handler(name: string) {
     return load(`supabase/functions/${name}/index.ts`, { 'npm:@supabase/supabase-js@2': { createClient: () => db },
-      '../_shared/zg27-checkout-guard.ts': guard, '../_shared/zg27-policy.ts': policy, '../_shared/cors.ts': cors });
+      '../_shared/calculate-installment-plan.ts': plan, '../_shared/zg27-checkout-guard.ts': guard, '../_shared/zg27-policy.ts': policy, '../_shared/cors.ts': cors });
   }
   const request = (body: any = {}, auth = true, method = 'POST') => new Request('https://synthetic.invalid', {
     method, headers: auth ? { Authorization: 'Bearer synthetic' } : {}, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
@@ -53,7 +54,7 @@ describe('authenticated ZG27 quotes and hosted full-payment links', () => {
     const response = await h.handler(f.request({ page_slug: f.tier.page, user_id: 'forged' }));
     expect(response.status).toBe(200); expect(response.headers.get('Cache-Control')).toBe('no-store');
     const body = await response.json(); expect(body.category).toBe(category);
-    expect(body.offers.map((o: any) => o.amounts_minor)).toEqual(category === 'repeat' ? [[89000],[44500,44500],[29667,29667,29666]] : [[129000],[64500,64500],[43000,43000,43000]]);
+    expect(body.offers.map((o: any) => o.amounts_minor)).toEqual(category === 'repeat' ? [[89000],[44500,44500],[29666,29666,29666]] : [[129000],[64500,64500],[43000,43000,43000]]);
     expect(JSON.stringify(body)).not.toContain('owned-user'); expect(f.writes).toEqual([]); expect(h.effects).not.toHaveBeenCalled();
     expect(f.db.rpc.mock.calls[0][1]).toMatchObject({ p_user_id: 'owned-user' });
   });

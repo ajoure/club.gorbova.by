@@ -1,3 +1,4 @@
+import { calculateInstallmentPlan } from '../_shared/calculate-installment-plan.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { handleCorsPreflightRequest, jsonResponse, errorResponse, corsHeaders } from '../_shared/cors.ts';
 import { assertZg27Checkout, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
@@ -43,7 +44,7 @@ export async function handleZg27Quote(req: Request, db: any): Promise<Response> 
         tariffId: tier.tariffId, offerId: offer.id, pageSlug: body.page_slug });
       if (!quote.applicable) throw new Zg27CheckoutError('zg27_configuration_unavailable', 503);
       quotes.push({ offer_id: offer.id, tariff_id: tier.tariffId, total_minor: quote.totalMinor,
-        amounts_minor: quote.amounts.map((amount: number) => Math.round(amount * 100)), interval_days: 30 });
+        amounts_minor: quote.amounts.length > 1 ? Array(quote.amounts.length).fill(calculateInstallmentPlan({total_amount_kopecks: quote.totalMinor, selected_cycles: quote.amounts.length, rounding_policy: 'floor_to_kopeck'}).per_payment_kopecks) : [quote.totalMinor], interval_days: 30 });
     }
     quotes.sort((a, b) => a.amounts_minor.length - b.amounts_minor.length);
     if (quotes.length !== 3 || quotes.some((quote, i) => quote.amounts_minor.length !== i + 1)) throw new Zg27CheckoutError('zg27_configuration_unavailable', 503);

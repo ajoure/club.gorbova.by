@@ -7,7 +7,9 @@ export function adminInstallmentLinkError(input: {
 }): string | null {
   if (!input.installment) return null;
   if (input.productId === ZG27_PRODUCT_ID || Object.values(ZG27_TIERS).some(t => t.tariffId === input.tariffId)) {
-    return 'Остаток ZG27 берётся не общей ссылкой. Общая ссылка для рассрочки ZG27 не поддерживается.';
+    // Current ZG27 offer policy authorizes N2/N3 only; fail before creating a dead link.
+    if (Number.isInteger(input.cycles) && (input.cycles < 2 || input.cycles > 3)) return 'Для ЗГ27 доступны 2 или 3 платежа.';
+    return null;
   }
   const { totalMinor, offerTotalMinor, cycles } = input;
   // Leave malformed values to the existing amount/count validators.

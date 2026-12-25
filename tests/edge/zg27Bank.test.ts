@@ -1,3 +1,4 @@
+import * as finitePlan from '../../supabase/functions/_shared/calculate-installment-plan';
 import { describe, expect, it, vi } from 'vitest';
 import { assertZg27BankOptions, freezeZg27BankSnapshot } from '../../supabase/functions/_shared/zg27-bank-checkout';
 import * as guard from '../../supabase/functions/_shared/zg27-checkout-guard';
@@ -33,7 +34,7 @@ describe('actual server bank quote alongside three existing plans',()=>{
     const cfg=ZG27_TIERS[tier];
     const offers=[1,2,3,0].map(n=>({id:`offer-${n}`,tariff_id:cfg.tariffId,offer_type:n===0?'bank_installment':'pay_now',payment_method:n>1?'internal_installment':'full_payment',installment_count:n||1,amount:cfg.totalMinor/100,is_active:true,meta:n===0?{bank_installment:{rr_runtime:{enabled:true,provider:'rr'}}}:{},tariffs:{id:cfg.tariffId,product_id:ZG27_PRODUCT_ID,is_active:true,products_v2:{id:ZG27_PRODUCT_ID,is_active:true,status:'active'}}}));
     const db:any={auth:{getUser:async()=>({data:{user:{id:'user'}}})},rpc:async()=>({data:{eligible:true,category:tier,policy_version:'zg27-v1'}}),from:()=>{let id:string|undefined;const q:any={select:()=>q,eq:(k:string,v:string)=>{if(k==='id')id=v;return q},maybeSingle:async()=>({data:offers.find(o=>o.id===id)}),then:(ok:any)=>Promise.resolve({data:offers}).then(ok)};return q}};
-    const h=load('supabase/functions/zg27-public-quote/index.ts',{'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/zg27-checkout-guard.ts':guard,'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID,ZG27_TIERS,ZG27_ACCESS_END_EXCLUSIVE:'2027-04-30T21:00:00.000Z'},'../_shared/cors.ts':{jsonResponse:(b:any)=>Response.json(b),errorResponse:(error:string,status:number)=>Response.json({error},{status})}});
+    const h=load('supabase/functions/zg27-public-quote/index.ts',{'npm:@supabase/supabase-js@2':{createClient:()=>db},'../_shared/calculate-installment-plan.ts':finitePlan,'../_shared/zg27-checkout-guard.ts':guard,'../_shared/zg27-policy.ts':{ZG27_PRODUCT_ID,ZG27_TIERS,ZG27_ACCESS_END_EXCLUSIVE:'2027-04-30T21:00:00.000Z'},'../_shared/cors.ts':{jsonResponse:(b:any)=>Response.json(b),errorResponse:(error:string,status:number)=>Response.json({error},{status})}});
     const response=await h.exports.handleZg27Quote(new Request('https://synthetic.invalid',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({page_slug:cfg.page})}),db);
     expect(response.status).toBe(200);const result=await response.json();expect(result.offers).toHaveLength(3);expect(result.offers.map((o:any)=>o.amounts_minor.length)).toEqual([1,2,3]);expect(result.bank_offer).toEqual({offer_id:'offer-0',tariff_id:cfg.tariffId,total_minor:cfg.totalMinor,provider:'rr'});expect(h.effects).not.toHaveBeenCalled();
   });

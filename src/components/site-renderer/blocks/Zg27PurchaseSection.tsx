@@ -97,10 +97,10 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
         headers: { Authorization: `Bearer ${session.access_token}` },
         body: { product_id: quote.product_id, tariff_id: selected.tariff_id, offer_id: selected.offer_id, page_slug: quote.category==='first'?'zg27pervoe':'zg27povtor',
           ...(installment ? { zg27_consent: { accepted: true, policy_version: quote.policy_version,
-            amounts_minor: selected.amounts_minor, interval_days: selected.interval_days, total_minor: selected.total_minor } } : {}) },
+            amounts_minor: selected.amounts_minor, interval_days: selected.interval_days, total_minor: selected.amounts_minor.reduce((a,b)=>a+b,0) } } : {}) },
       });
       if (scopeRef.current.generation !== attemptGeneration) return;
-      if (error || !data?.success || !/^[0-9a-f-]{36}$/i.test(data?.url_token || '')) {
+      if (error || !data?.success || !/^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/i.test(data?.url_token || '')) {
         let code = data?.error;
         if (!code && error?.context instanceof Response) code = (await error.context.json().catch(() => ({}))).error;
         throw new Error(code || 'zg27_link_creation_failed');
@@ -117,7 +117,7 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
         <InlineAuthForm defaultTab="login" contextNote="Войдите в аккаунт участника ЦБ" onAuthenticated={async()=>{await query.refetch()}}/>
       </> : query.isError ? <div role="alert" className="space-y-3"><p>{messageFor(query.error.message)}</p><Button variant="outline" onClick={() => query.refetch()}>Повторить проверку</Button></div>
       : query.data?.status === 'wrong_page' ? <p role="status">Проверяем доступные вам условия…</p> : quote && bankMode ? <><p>Заявка на банковскую рассрочку. Стоимость участия: {money(quote.category==='first'?129000:89000)}.</p>{quote.bank_offer ? <Button onClick={()=>setBankOpen(true)}>Перейти к заявке в банк</Button> : <p role="alert">Банковская рассрочка временно недоступна. Обратитесь в поддержку.</p>}</> : quote && selected ? <>
-        <p className="text-xl font-medium">{quote.category === 'repeat' ? 'Повторное участие' : 'Первое участие'}: {money(selected.total_minor)}</p>
+        <p className="text-xl font-medium">{quote.category === 'repeat' ? 'Повторное участие' : 'Первое участие'}: {money(selected.amounts_minor.reduce((a,b)=>a+b,0))}</p>
         <RadioGroup aria-label="Выберите способ оплаты" value={selected.offer_id} disabled={busy||!!preparedToken}
           onValueChange={(value)=>{setSelectedId(value);setConsent(false);setCheckoutError('')}}>
           {quote.offers.map(offer=><label key={offer.offer_id} className="flex cursor-pointer items-start gap-3 rounded-xl border p-4">
@@ -129,7 +129,7 @@ export function Zg27PurchaseSection({ content, pageId }: { content: Record<strin
         </RadioGroup>
         {selected.amounts_minor.length > 1 && <label className="flex items-start gap-3 text-sm">
           <Checkbox checked={validConsent} disabled={busy} onCheckedChange={value=>{setConsentScope(currentScope);setConsent(value===true)}} aria-label="Согласие на автоматические платежи"/>
-          <span>Оформляю подписку на {selected.amounts_minor.length} автоматических платежа и разрешаю списания по графику: {selected.amounts_minor.map(money).join(' + ')}, всего {money(selected.total_minor)}. Первый платёж сейчас, следующие — каждые 30 дней. После последнего платежа списания прекращаются.</span>
+          <span>Оформляю подписку на {selected.amounts_minor.length} автоматических платежа и разрешаю списания по графику: {selected.amounts_minor.map(money).join(' + ')}, всего {money(selected.amounts_minor.reduce((a,b)=>a+b,0))}. Первый платёж сейчас, следующие — каждые 30 дней. После последнего платежа списания прекращаются.</span>
         </label>}
         {checkoutError && <p role="alert" className="text-destructive">{checkoutError}</p>}
         <Button className="w-full sm:w-auto whitespace-normal h-auto min-h-11" onClick={prepareCheckout} disabled={busy || (selected.amounts_minor.length > 1 && !validConsent)}>
