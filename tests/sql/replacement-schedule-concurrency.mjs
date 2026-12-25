@@ -24,6 +24,7 @@ try{
  await installNativeAutomation(one,ids);
  await one.unsafe(readFileSync('supabase/migrations/20261224100000_record_bepaid_failed_attempt.sql','utf8'));
  await one.unsafe(readFileSync('supabase/migrations/20261224090000_replace_unfulfilled_installment_schedule.sql','utf8'));
+ await one.unsafe(readFileSync('supabase/migrations/20261225110000_recovery_failed_terminal.sql','utf8'));
  await one.unsafe("ALTER TABLE provider_subscriptions DROP COLUMN last_error");
  await one.unsafe(readFileSync('supabase/migrations/20261224160000_fix_installment_replacement_receipt_schema.sql','utf8'));
  await one.unsafe(readFileSync('supabase/migrations/20261224160100_fix_bepaid_failed_attempt_schema.sql','utf8'));
@@ -96,9 +97,18 @@ try{
    assert.equal((await recovery(tx,link,'bank_pending',ids.actor,'',proof))[0].result.recovery,'provider_pending_reused');
    assert.equal((await tx`SELECT provider_subscription_id FROM installment_replacement_links WHERE link_id=${link}`)[0].provider_subscription_id,'sbs_synthetic');
    await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'active'})),/bank_proof/);
-   assert.equal((await recovery(tx,link,'bank_terminal',ids.actor,'',{...proof,state:'canceled'}))[0].result.recovery,'checkout_reset');
+   for(const delta of [{zero_paid:false},{id:'sbs_foreign'},{tracking_id:'foreign'},{state:'failed_attempt'}]) {
+     await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'failed',...delta})),/bank_proof/);
+   }
+   await tx`INSERT INTO payment_reconcile_queue(tracking_id,status,status_normalized) VALUES(${proof.tracking_id},'processed','authorized')`;
+   await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'})),/uncertain_charge_hold/);
+   await tx`DELETE FROM payment_reconcile_queue WHERE tracking_id=${proof.tracking_id}`;
+   await tx`UPDATE provider_subscriptions SET user_id='00000000-0000-0000-0000-000000000099' WHERE provider_subscription_id='sbs_synthetic'`;
+   await assert.rejects(tx.savepoint(sp=>recovery(sp,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'})),/provider_binding_requires_review/);
+   await tx`UPDATE provider_subscriptions SET user_id=${ids.user} WHERE provider_subscription_id='sbs_synthetic'`;
+   assert.equal((await recovery(tx,link,'bank_terminal',ids.actor,'',{...proof,state:'failed'}))[0].result.recovery,'checkout_reset');
    assert.equal((await tx`SELECT provider_subscription_id FROM installment_replacement_links WHERE link_id=${link}`)[0].provider_subscription_id,null);
-   assert.equal((await tx`SELECT state FROM provider_subscriptions WHERE provider_subscription_id='sbs_synthetic'`)[0].state,'canceled');
+   assert.equal((await tx`SELECT state FROM provider_subscriptions WHERE provider_subscription_id='sbs_synthetic'`)[0].state,'failed');
    throw Error('provider_recovery_rollback');
  }),/provider_recovery_rollback/);
  // Failed-attempt integration retains PR840 idempotency and calendar access.

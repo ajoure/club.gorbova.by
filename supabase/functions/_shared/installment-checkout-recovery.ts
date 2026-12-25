@@ -21,7 +21,7 @@ export async function inspectReplacementProvider(db:any, link:any, owned:any) {
     ||!Number.isSafeInteger(amount)||amount!==Number(owned.schedule_minor?.[0])||remote.plan?.currency!=='BYN'
     ||remote.plan?.infinite!==false||Number(remote.plan?.billing_cycles)!==owned.schedule_minor?.length
     ||Number(cadence?.interval)!==Number(owned.interval_days)||cadence?.interval_unit!=='day'
-    ||!['pending','redirecting','canceled','cancelled','expired'].includes(state))throw new RepaymentPlanError('repayment_recovery_bank_proof_required');
+    ||!['pending','redirecting','canceled','cancelled','expired','failed'].includes(state))throw new RepaymentPlanError('repayment_recovery_bank_proof_required');
   if(['pending','redirecting'].includes(state)&&(!/^https:\/\/checkout\.bepaid\.by\//.test(url)||(owned.checkout_url&&url!==owned.checkout_url)))throw new RepaymentPlanError('repayment_recovery_bank_proof_required');
   return {id,state,tracking_id:remote.tracking_id,amount,currency:'BYN',zero_paid:true,checkout_url:url,billing_cycles:remote.plan.billing_cycles,interval_days:Number(cadence.interval),infinite:false};
 }
