@@ -42,3 +42,20 @@ it('terminal proof uses the same bank identity and guarded reset instead of crea
  const f=fixture({...remote,state:'canceled'});await f.helper.recoverInstallmentCheckout(f.db,'admin','order');expect(f.rpc.mock.calls[0][1]).toMatchObject({p_mode:'bank_terminal',p_proof:{id:'sbs_synthetic',state:'canceled',zero_paid:true}});
  expect(f.fetch).toHaveBeenCalledOnce();
 });
+
+it('failed is terminal only after exact zero-paid bank proof',async()=>{
+ const f=fixture({...remote,state:'failed',last_transaction:{status:'failed'}});
+ await f.helper.recoverInstallmentCheckout(f.db,'admin','order');
+ expect(f.rpc.mock.calls[0][1]).toMatchObject({p_mode:'bank_terminal',p_proof:{state:'failed',zero_paid:true}});
+ expect(f.fetch).toHaveBeenCalledOnce();
+});
+it.each([
+ {paid_billing_cycles:1}, {paid_billing_cycles:null},
+ {last_transaction:{status:'successful'}}, {last_transaction:{status:'settled'}},
+ {last_transaction:{status:'authorized'}}, {id:'sbs_foreign'}, {tracking_id:'foreign'},
+ {state:'failed_attempt'}, {state:'processing'}, {state:'error'},
+])('failed never bypasses money, identity or nonterminal-state holds',async delta=>{
+ const f=fixture({...remote,state:'failed',...delta});
+ await expect(f.helper.recoverInstallmentCheckout(f.db,'admin','order')).rejects.toThrow('bank_proof_required');
+ expect(f.rpc).not.toHaveBeenCalled();
+});
