@@ -340,6 +340,7 @@ Deno.serve(async (req) => {
         // An explicit checkout order is an initial receipt, never a new REBILL.
         if (/^subv2:/i.test(item.tracking_id || '') && /statement|bepaid_csv/.test(item.source || '')) {
           const receipt = await settleSubv2StatementReceipt(supabase, item, dryRun);
+          if (!receipt) throw new Error('subv2_receipt_missing_result');
           if (!dryRun) {
             const { error } = await supabase.from('payment_reconcile_queue').update({
               status: 'completed', matched_order_id: receipt.order_id, processed_at: new Date().toISOString(),
