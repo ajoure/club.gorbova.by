@@ -1,3 +1,4 @@
+import { settleSubv2StatementReceipt } from '../_shared/bepaid-subv2-receipt.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import { queueProviderSubscriptionId } from "../_shared/bepaid-canonical-recovery.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -336,6 +337,18 @@ Deno.serve(async (req) => {
       try {
         if(isRepaymentQueueItem(item)){results.needs_review++;results.errors.push(item.id+': repayment_route_only');continue;}
         if(item.bepaid_uid){const receipt=await supabase.from('payments_v2').select('meta').eq('provider','bepaid').eq('provider_payment_id',item.bepaid_uid).maybeSingle();if(receipt.error)throw new Error('repayment_guard_lookup_failed');if(receipt.data?.meta?.replacement_receipt===true){results.needs_review++;results.errors.push(item.id+': repayment_route_only');continue;}}
+        // An explicit checkout order is an initial receipt, never a new REBILL.
+        if (/^subv2:/i.test(item.tracking_id || '') && /statement|bepaid_csv/.test(item.source || '')) {
+          const receipt = await settleSubv2StatementReceipt(supabase, item, dryRun);
+          if (!dryRun) {
+            const { error } = await supabase.from('payment_reconcile_queue').update({
+              status: 'completed', matched_order_id: receipt.order_id, processed_at: new Date().toISOString(),
+            }).eq('id', item.id).eq('updated_at', item.updated_at);
+            if (error) throw new Error('subv2_receipt_queue_completion_failed');
+          }
+          results.orders_reconciled++;
+          continue;
+        }
         // Recurring payments must resolve the provider-linked canonical graph
         // before any legacy/fuzzy profile or order matching below.
         if (queueProviderSubscriptionId(item) || item.tracking_id?.startsWith("subv2:")) {

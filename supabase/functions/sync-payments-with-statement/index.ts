@@ -1,3 +1,4 @@
+import { settleSubv2StatementReceipt } from '../_shared/bepaid-subv2-receipt.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { ensureExistingBepaidPaymentQueued } from "../_shared/bepaid-reconcile-queue.ts";
 
@@ -40,6 +41,7 @@ interface SyncChange {
   payment_data?: any;
   contact?: { id: string; name: string; email: string };
   is_dangerous: boolean;
+  exact_receipt_preflight?: unknown;
 }
 
 interface DetailedStats {
@@ -742,6 +744,17 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Read-only exact receipt preview. A refusal never becomes a generic insert.
+    for (const change of changes) {
+      if (!String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) continue;
+      try {
+        change.exact_receipt_preflight = await settleSubv2StatementReceipt(supabaseAdmin, change.statement_data, true);
+      } catch (error) {
+        change.is_dangerous = true;
+        change.exact_receipt_preflight = { blocked: true, reason: error instanceof Error ? error.message : 'subv2_receipt_blocked' };
+      }
+    }
+
     // Calculate detailed statistics
     const statementStats = calculateDetailedStats(statementRows || [], true);
     const paymentsStats = calculateDetailedStats(payments || [], false);
@@ -781,9 +794,14 @@ Deno.serve(async (req) => {
         }
         
         try {
+        if (String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) {
+          await settleSubv2StatementReceipt(supabaseAdmin, change.statement_data, false);
+          stats.applied++;
+          continue;
+        }
         if (change.action === 'create') {
             const stmt = change.statement_data;
-            
+
             // Determine if ERIP payment
             const isErip = isEripPayment(stmt.card_masked, stmt.payment_method);
             const card_brand = isErip ? 'erip' : extractCardBrand(stmt.card_masked);
