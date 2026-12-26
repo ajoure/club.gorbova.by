@@ -340,15 +340,16 @@ Deno.serve(async (req) => {
         // An explicit checkout order is an initial receipt, never a new REBILL.
         if (/^subv2:/i.test(item.tracking_id || '') && /statement|bepaid_csv/.test(item.source || '')) {
           const receipt = await settleSubv2StatementReceipt(supabase, item, dryRun);
-          if (!receipt) throw new Error('subv2_receipt_missing_result');
+          if (receipt) {
           if (!dryRun) {
-            const { error } = await supabase.from('payment_reconcile_queue').update({
+            const { data: completed, error } = await supabase.from('payment_reconcile_queue').update({
               status: 'completed', matched_order_id: receipt.order_id, processed_at: new Date().toISOString(),
-            }).eq('id', item.id).eq('updated_at', item.updated_at);
-            if (error) throw new Error('subv2_receipt_queue_completion_failed');
+            }).eq('id', item.id).eq('updated_at', item.updated_at).select('id').maybeSingle();
+            if (error || !completed) throw new Error('subv2_receipt_queue_completion_failed');
           }
           results.orders_reconciled++;
           continue;
+          }
         }
         // Recurring payments must resolve the provider-linked canonical graph
         // before any legacy/fuzzy profile or order matching below.

@@ -27,6 +27,8 @@ BEGIN
     OR s.status::text NOT IN ('pending','past_due','active','trial')
     OR coalesce(o.is_deleted,false) OR o.meta->>'do_not_grant_access'='true'
     OR o.meta->>'refund_candidate'='true' OR o.meta ? 'installment' OR o.meta ? 'zg27_installment'
+    OR to_jsonb(o)->>'payment_plan_id' IS NOT NULL
+    OR coalesce((to_jsonb(o)->>'installment_count')::integer,1)>1 OR o.meta->>'flow'='rr_installment'
     OR (p_payment->>'amount')::numeric IS DISTINCT FROM o.final_price
     OR upper(p_payment->>'currency') IS DISTINCT FROM upper(o.currency) THEN
     RAISE EXCEPTION 'initial_receipt_identity_or_money_mismatch';
@@ -46,7 +48,7 @@ BEGIN
   END IF;
   SELECT * INTO receipt FROM public.payments_v2
     WHERE provider='bepaid' AND provider_payment_id=uid FOR UPDATE;
-  IF receipt.id IS NOT NULL AND receipt.order_id=o.id AND receipt.status::text='succeeded'
+  IF o.status::text='paid' AND receipt.id IS NOT NULL AND receipt.order_id=o.id AND receipt.status::text='succeeded'
     AND receipt.amount=o.final_price AND upper(receipt.currency)=upper(o.currency)
     AND receipt.user_id=o.user_id AND receipt.profile_id=o.profile_id
     AND NOT coalesce(receipt.is_deleted,false) AND coalesce(receipt.refunded_amount,0)=0 THEN
@@ -69,7 +71,8 @@ BEGIN
       OR coalesce(receipt.is_deleted,false) THEN
       RAISE EXCEPTION 'initial_receipt_uid_conflict';
     END IF;
-    UPDATE public.payments_v2 SET order_id=o.id,user_id=o.user_id,profile_id=o.profile_id
+    UPDATE public.payments_v2 SET order_id=o.id,user_id=o.user_id,profile_id=o.profile_id,
+      meta=coalesce(meta,'{}'::jsonb)||coalesce(p_payment->'meta','{}'::jsonb),origin='statement_sync'
       WHERE id=receipt.id;
     UPDATE public.orders_v2 SET provider='bepaid',provider_payment_id=uid WHERE id=o.id;
     PERFORM public.crm_refresh_paid_purchase(o.id);

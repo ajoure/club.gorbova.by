@@ -22,7 +22,7 @@ test('exact receipt wrapper: PostgreSQL locks, idempotency, foreign identity and
  create table orders_v2(id uuid primary key,user_id uuid,profile_id uuid,product_id uuid,tariff_id uuid,status text,paid_amount numeric,final_price numeric,currency text,is_deleted boolean,meta jsonb,provider text,provider_payment_id text);
  create table subscriptions_v2(id uuid primary key,order_id uuid,user_id uuid,profile_id uuid,product_id uuid,tariff_id uuid,status text);
  create table provider_subscriptions(id uuid primary key default gen_random_uuid(),provider text,subscription_v2_id uuid,order_id uuid,user_id uuid,state text,meta jsonb);
- create table payments_v2(id uuid primary key default gen_random_uuid(),order_id uuid,user_id uuid,profile_id uuid,provider text,provider_payment_id text,status text,amount numeric,currency text,paid_at timestamptz,refunded_amount numeric,is_deleted boolean,meta jsonb,unique(provider,provider_payment_id));
+ create table payments_v2(id uuid primary key default gen_random_uuid(),order_id uuid,user_id uuid,profile_id uuid,provider text,provider_payment_id text,status text,amount numeric,currency text,paid_at timestamptz,refunded_amount numeric,is_deleted boolean,meta jsonb,origin text,unique(provider,provider_payment_id));
  create table audit_logs(actor_type text,action text,entity_type text,entity_id text,meta jsonb);
  -- Downstream settlement stub: this suite exercises the NEW wrapper's real SQL and locks.
  create function crm_refresh_paid_purchase(uuid) returns void language sql as $$update orders_v2 set status='paid',paid_amount=final_price where id=$1$$;

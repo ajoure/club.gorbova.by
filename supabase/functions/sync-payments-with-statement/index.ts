@@ -503,6 +503,7 @@ Deno.serve(async (req) => {
           uid,
           action: 'create',
           statement_data: {
+            uid, tracking_id: stmt.tracking_id,
             amount: stmt.amount,
             status: stmt.status,
             transaction_type: stmt.transaction_type,
@@ -746,7 +747,7 @@ Deno.serve(async (req) => {
 
     // Read-only exact receipt preview. A refusal never becomes a generic insert.
     for (const change of changes) {
-      if (!String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) continue;
+      if (change.action !== 'create' || !String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) continue;
       try {
         change.exact_receipt_preflight = await settleSubv2StatementReceipt(supabaseAdmin, change.statement_data, true);
       } catch (error) {
@@ -794,10 +795,9 @@ Deno.serve(async (req) => {
         }
         
         try {
-        if (String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) {
-          await settleSubv2StatementReceipt(supabaseAdmin, change.statement_data, false);
-          stats.applied++;
-          continue;
+        if (change.action === 'create' && String(change.statement_data?.tracking_id || '').toLowerCase().startsWith('subv2:')) {
+          const receipt = await settleSubv2StatementReceipt(supabaseAdmin, change.statement_data, false);
+          if (receipt) { stats.applied++; continue; }
         }
         if (change.action === 'create') {
             const stmt = change.statement_data;
