@@ -414,6 +414,13 @@
       "when": 1798197676279,
       "tag": "0058_recovery_failed_terminal",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798290328408,
+      "tag": "0059_bepaid_initial_tracking_receipt",
+      "breakpoints": true
     }
   ]
 }

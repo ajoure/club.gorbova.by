@@ -30674,6 +30674,10 @@ export type Database = {
         }
         Returns: Json
       }
+      settle_bepaid_initial_tracking_receipt_v1: {
+        Args: { p_order_id: string; p_payment: Json; p_subscription_id: string }
+        Returns: Json
+      }
       settle_composable_order_group: {
         Args: { _payment_id: string; _primary_order_id: string }
         Returns: Json
