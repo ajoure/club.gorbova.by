@@ -1,0 +1,32 @@
+name: bePaid initial tracking receipt
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'tests/edge/bepaidSubv2Statement.test.ts'
+      - 'scripts/tests/bepaid-initial-tracking-postgres.test.mjs'
+      - '.github/workflows/bepaid-initial-tracking.yml'
+jobs:
+  initial-receipt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx vitest run tests/edge/bepaidSubv2Statement.test.ts tests/edge/bepaidCanonicalRecovery.test.ts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "ALTER USER postgres PASSWORD 'local-test-only';"
+          sudo -u postgres createdb initial_receipt_test
+      - run: node --test scripts/tests/bepaid-initial-tracking-postgres.test.mjs
+        env:
+          BEPAID_INITIAL_NATIVE_TEST: '1'
+          PGHOST: '127.0.0.1'
+          PGPORT: '5432'
+          PGDATABASE: initial_receipt_test
+          PGUSER: postgres
+          PGPASSWORD: local-test-only
