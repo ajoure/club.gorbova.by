@@ -1,6 +1,7 @@
 {
   "nodeModulesDir": "auto",
   "imports": {
+    "npm:@supabase/supabase-js@2": "./fixtures/client.ts",
     "npm:@supabase/supabase-js@2.49.1": "./fixtures/client.ts",
     "npm:@react-email/components@0.0.22": "./fixtures/render.ts",
     "../../supabase/functions/_shared/yandex-smtp-sender.ts": "./fixtures/smtp.ts",

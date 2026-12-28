@@ -6,7 +6,7 @@
  * Three steps:
  *   email    → user types email, "Продолжить"
  *   details  → ONLY for new users: name/surname/phone + "Получить код"
- *   sent     → 6-digit OTP + "Подтвердить"
+ *   sent     → 6- or 8-digit OTP + "Подтвердить"
  *
  * `onAuthenticated` is invoked ONLY after `verifyOtp` returns a session.
  * No new tab, no /dashboard redirect.
@@ -88,6 +88,7 @@ export function InlineEmailOtpForm({
 
   const handleVerify = async (e?: FormEvent) => {
     if (e) e.preventDefault();
+    if (!/^(?:[0-9]{6}|[0-9]{8})$/.test(code) || isBusy) return;
     const result = await auth.verifyCode(code);
     if (result) {
       if (requirePrivacyConsent && privacyConsent) {
@@ -118,14 +119,7 @@ export function InlineEmailOtpForm({
     }
   };
 
-  // Auto-submit once all 6 digits are entered (paste + AutoFill).
-  useEffect(() => {
-    if (auth.step === "sent" && code.length === 6 && !auth.isVerifying && !externalLoading) {
-      handleVerify();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, auth.step]);
-
+  // Explicit submit: six digits may be the prefix of an eight-digit code.
   const handleChangeEmail = () => {
     auth.changeEmail();
     setCode("");
@@ -363,7 +357,7 @@ export function InlineEmailOtpForm({
       {auth.step === "sent" && (
         <form onSubmit={handleVerify} method="post" action="#" className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            Код отправлен на <strong>{auth.email}</strong>. Введите 6 цифр из письма.
+            Код отправлен на <strong>{auth.email}</strong>. Введите код из письма (6 или 8 цифр) и нажмите «Подтвердить».
           </p>
           <p className="text-xs text-muted-foreground">
             Если письма нет во «Входящих» — проверьте папку «Спам»/«Промоакции».
@@ -371,7 +365,7 @@ export function InlineEmailOtpForm({
 
           <div className="flex justify-center">
             <InputOTP
-              maxLength={6}
+              maxLength={8}
               value={code}
               onChange={setCode}
               autoFocus
@@ -383,20 +377,22 @@ export function InlineEmailOtpForm({
               id="one-time-code"
             >
               <InputOTPGroup>
-                <InputOTPSlot index={0} />
-                <InputOTPSlot index={1} />
-                <InputOTPSlot index={2} />
+                <InputOTPSlot index={0} className="w-8 sm:w-10" />
+                <InputOTPSlot index={1} className="w-8 sm:w-10" />
+                <InputOTPSlot index={2} className="w-8 sm:w-10" />
+                <InputOTPSlot index={3} className="w-8 sm:w-10" />
               </InputOTPGroup>
               <InputOTPSeparator />
               <InputOTPGroup>
-                <InputOTPSlot index={3} />
-                <InputOTPSlot index={4} />
-                <InputOTPSlot index={5} />
+                <InputOTPSlot index={4} className="w-8 sm:w-10" />
+                <InputOTPSlot index={5} className="w-8 sm:w-10" />
+                <InputOTPSlot index={6} className="w-8 sm:w-10" />
+                <InputOTPSlot index={7} className="w-8 sm:w-10" />
               </InputOTPGroup>
             </InputOTP>
           </div>
 
-          <Button type="submit" size="lg" className="w-full" disabled={isBusy || code.length !== 6}>
+          <Button type="submit" size="lg" className="w-full" disabled={isBusy || !/^(?:[0-9]{6}|[0-9]{8})$/.test(code)}>
             {auth.isVerifying || externalLoading ? (
               <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Проверка…</>
             ) : (

@@ -71,7 +71,7 @@ The repository's shared-source digest also changes. Deploy all existing
 consumers of that marker: `sales-runtime-worker`, `sales-runtime-control`,
 `telegram-webhook`, `telegram-media-worker`, and `instagram-monitor`. Their
 business source is unchanged; the deploy keeps their attestation consistent.
-No new migration, frontend change, or Publish is required by this patch.
+No migration is required. The six/eight digit frontend addition now requires Publish and published desktop/mobile verification during a separately authorized release.
 
 A future health notification needs privacy-safe aggregated denial counters,
 thresholds, freshness/error handling, and deduplication through the existing
@@ -96,3 +96,25 @@ Use `PG_TEST_BIN` when PostgreSQL binaries are in a different directory.
 All identities, credentials, URLs, and signatures in tests are local fixtures.
 Branch pushes skip the production webhook runtime workflow; its main,
 scheduled, release-workflow, and manual triggers keep their existing behavior.
+
+## Six/eight digit client compatibility
+
+Inline forms accept exactly six or eight ASCII digits and require explicit
+confirmation (button/Enter). Typing/pasting six digits never auto-submits an
+eight-digit prefix. Seven digits and malformed input are rejected before any
+verification call/attempt. The hook and verifier preserve all eight digits.
+The questionnaire uses the same hook and accepts both lengths too.
+
+`request-inline-otp` still generates its own six-digit code with
+`generateOtpCode`, stores its HMAC in `inline_otp_codes`, and mails via SMTP.
+`verify-inline-otp` consumes that custom code, then mints a `token_hash` with
+the admin API for a Supabase session exchange. The Supabase Auth email-code
+length setting does not change this custom generator. It is intentionally not
+changed here; eight-digit acceptance prepares the reader, without inventing
+or reconstructing codes absent from storage. Direct Supabase Auth codes are
+issued by GoTrue/Lovable instead. Their hosted settings remain unchanged.
+
+This addition changes frontend UI: a future authorized release needs frontend
+Publish and published desktop/mobile verification, as well as deployment of
+`verify-inline-otp` and the previously listed functions. None is performed as
+part of this PR preparation. Hook attachment/token rollback remain unproven.

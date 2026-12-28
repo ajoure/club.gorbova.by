@@ -231,11 +231,11 @@ export function QuestionnaireFirstForm({ content, pageId, blockId, isPreview, in
         ) : step === "otp" ? (
           <form className="space-y-4" onSubmit={e => { e.preventDefault(); void verifyAndSubmit(); }}>
             <h2 className="text-xl font-semibold">Подтвердите почту</h2>
-            <p>Отправили шестизначный код на {otp.email}. Введите его здесь — переходить по ссылкам не нужно.</p>
+            <p>Отправили код из 6 или 8 цифр на {otp.email}. Введите его здесь — переходить по ссылкам не нужно.</p>
             <p className="text-sm text-muted-foreground">{contactFirst ? "После подтверждения сохраним контакты и проверим подключение support-бота. Пароль создавать не нужно." : "Ваши ответы сохранены. После подтверждения проверим подключение support-бота."}</p>
             <Label htmlFor={`questionnaire-code-${blockId}`}>Код из письма</Label>
-            <Input id={`questionnaire-code-${blockId}`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))} disabled={pending} />
-            <Button type="submit" className="w-full" disabled={pending || code.length !== 6}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Подтвердить почту</Button>
+            <Input id={`questionnaire-code-${blockId}`} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))} disabled={pending} />
+            <Button type="submit" className="w-full" disabled={pending || !/^(?:[0-9]{6}|[0-9]{8})$/.test(code)}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Подтвердить почту</Button>
             <Button type="button" variant="outline" className="w-full" disabled={pending || otp.resendIn > 0} onClick={() => { void otp.resend(); }}>{otp.resendIn > 0 ? `Повторить через ${otp.resendIn} с` : "Отправить код ещё раз"}</Button>
             <Button type="button" variant="ghost" disabled={pending} onClick={() => { otp.changeEmail(); setCode(""); setStep(contactFirst ? "contacts" : "answers"); }}>Изменить email или ответы</Button>
           </form>

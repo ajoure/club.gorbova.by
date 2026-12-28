@@ -52,9 +52,9 @@ Deno.serve(async (req) => {
   }
 
   const email = (body.email || "").toString().trim().toLowerCase();
-  const code = (body.code || "").toString().replace(/\D/g, "").slice(0, 6);
+  const code = typeof body.code === "string" ? body.code.trim() : "";
   if (!EMAIL_RE.test(email)) return json({ error: "invalid_email" }, 400);
-  if (code.length !== 6) return json({ error: "invalid_code" }, 400);
+  if (!/^(?:[0-9]{6}|[0-9]{8})$/.test(code)) return json({ error: "invalid_code" }, 400);
 
   // Latest active row for this email
   const { data: row, error: selErr } = await supabase

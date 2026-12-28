@@ -60,7 +60,31 @@ describe("InlineEmailOtpForm", () => {
     expect(otpInput!.getAttribute("autocomplete")).toBe("one-time-code");
     expect(otpInput!.getAttribute("inputmode")).toBe("numeric");
     expect(otpInput!.getAttribute("name")).toBe("one-time-code");
-    expect(otpInput!.getAttribute("maxlength")).toBe("6");
+    expect(otpInput!.getAttribute("maxlength")).toBe("8");
+  });
+
+  it.each(["012345", "01234567"])("requires explicit submit and sends all digits of %s", async (code) => {
+    functionsInvoke.mockReset();
+    functionsInvoke.mockResolvedValueOnce({ data: { exists: true, hasPassword: true, profile_name: "Fixture" }, error: null });
+    functionsInvoke.mockResolvedValueOnce({ data: { success: true }, error: null });
+    functionsInvoke.mockResolvedValue({ data: { error: "invalid_code" }, error: null });
+    render(<InlineEmailOtpForm onAuthenticated={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "client@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Продолжить/i }));
+    await screen.findByText(/Код отправлен на/i);
+    const input = document.getElementById("one-time-code")!;
+    fireEvent.change(input, { target: { value: code.slice(0, 6) } });
+    expect(functionsInvoke.mock.calls.filter(c => c[0] === "verify-inline-otp")).toHaveLength(0);
+    if (code.length === 8) {
+      fireEvent.change(input, { target: { value: code.slice(0, 7) } });
+      expect((screen.getByRole("button", { name: "Подтвердить" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.submit(input.closest("form")!);
+      expect(functionsInvoke.mock.calls.filter(c => c[0] === "verify-inline-otp")).toHaveLength(0);
+      fireEvent.change(input, { target: { value: code } });
+    }
+    expect(functionsInvoke.mock.calls.filter(c => c[0] === "verify-inline-otp")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить" }));
+    await waitFor(() => expect(functionsInvoke).toHaveBeenCalledWith("verify-inline-otp", { body: { email: "client@example.test", code } }));
   });
 
   it("new user → requires matching passwords and exposes password visibility controls", async () => {

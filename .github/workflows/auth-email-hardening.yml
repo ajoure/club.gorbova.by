@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'supabase/functions/auth-actions/**'
+      - 'supabase/functions/verify-inline-otp/**'
       - 'supabase/functions/auth-email-hook/**'
       - 'supabase/functions/_shared/auth-email-*'
       - 'tests/auth-email/**'
@@ -25,7 +26,8 @@ jobs:
       - name: Handler, SDK signature and policy tests (no production access)
         run: >-
           deno test --no-lock --config tests/auth-email/deno.json
-          --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,YANDEX_SMTP_PASSWORD,NODE_ENV
+          --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,YANDEX_SMTP_PASSWORD,NODE_ENV,INLINE_OTP_PEPPER
+          tests/auth-email/verify-inline_test.ts
           tests/auth-email/actions_test.ts
           supabase/functions/_shared/auth-email-policy_test.ts
           supabase/functions/auth-email-hook/issuance-policy_test.ts
