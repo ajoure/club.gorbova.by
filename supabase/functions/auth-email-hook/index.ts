@@ -1,6 +1,8 @@
 import { isCopyRuntime, copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1'
+import { guardAuthEmailDefinitions } from './issuance-policy.ts'
 import { createAuthEmailHandler } from 'npm:@lovable.dev/email-js@0.1.0'
 import { SignupEmail } from '../_shared/email-templates/signup.tsx'
 import { InviteEmail } from '../_shared/email-templates/invite.tsx'
@@ -129,7 +131,7 @@ const handler = isCopyRuntime() ? null : createAuthEmailHandler({
   from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
   senderDomain: SENDER_DOMAIN,
   sendUrl: Deno.env.get('LOVABLE_SEND_URL'),
-  emails: {
+  emails: guardAuthEmailDefinitions({
     signup: {
       subject: 'Confirm your email',
       render: (data) =>
@@ -181,7 +183,9 @@ const handler = isCopyRuntime() ? null : createAuthEmailHandler({
       render: (data) =>
         React.createElement(ReauthenticationEmail, { token: data.token ?? '' }),
     },
-  },
+  }, createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  }), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!),
 })
 
 Deno.serve(async (req) => {
