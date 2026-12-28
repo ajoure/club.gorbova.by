@@ -1,6 +1,8 @@
 CREATE ROLE anon;
 CREATE ROLE authenticated;
 CREATE ROLE service_role;
+CREATE ROLE fixture_default_executor;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO fixture_default_executor;
 CREATE SCHEMA auth;
 CREATE SCHEMA cron;
 CREATE TABLE auth.users (

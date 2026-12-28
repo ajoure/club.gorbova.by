@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 const external = process.env.ADMIN_CLEANUP_NATIVE_TEST === '1';
 const bin = process.env.PG_BIN ?? '/opt/homebrew/opt/postgresql@17/bin';
 const dir = mkdtempSync(join(tmpdir(), 'admin-email-cleanup-'));
@@ -22,6 +22,28 @@ try {
  sql(readFileSync(new URL('./verify.sql',import.meta.url),'utf8'));
  const denied=run('psql',args,'SET ROLE authenticated; SELECT public.cleanup_admin_email_tokens_v1();');
  assert.notEqual(denied.status,0); assert.match(denied.stderr,/permission denied/);
+ // Hold an issuer transaction between the users update and token insert.
+ sql("UPDATE auth.users SET recovery_token='fixture-before-concurrency' WHERE id=(SELECT id FROM fixture_users WHERE n=2);");
+ const issuer = spawn(join(bin,'psql'),args,{stdio:['pipe','pipe','pipe']});
+ let issuerError=''; issuer.stderr.on('data',d=>issuerError+=d);
+ const locked = new Promise((resolve,reject)=>{
+  issuer.stdout.on('data',d=>{if(d.toString().includes('issuer-locked'))resolve();});
+  issuer.on('error',reject); issuer.on('exit',c=>{if(c!==0)reject(Error(issuerError));});
+ });
+ const issuerDone = new Promise((resolve,reject)=>issuer.on('exit',c=>c===0?resolve():reject(Error(issuerError))));
+ issuer.stdin.end(`BEGIN;
+ UPDATE auth.users SET recovery_token='fixture-concurrent' WHERE id=(SELECT id FROM fixture_users WHERE n=2);
+ SELECT 'issuer-locked'; SELECT pg_sleep(0.5);
+ INSERT INTO auth.one_time_tokens SELECT id,'recovery','fixture-concurrent' FROM fixture_users WHERE n=2;
+ COMMIT;`);
+ await locked;
+ const cleaner = spawn(join(bin,'psql'),args,{stdio:['pipe','pipe','pipe']});
+ let cleanerError='';cleaner.stderr.on('data',d=>cleanerError+=d);
+ const cleaned = new Promise((resolve,reject)=>cleaner.on('exit',c=>c===0?resolve():reject(Error(cleanerError))));
+ cleaner.stdin.end('SELECT public.cleanup_admin_email_tokens_v1();');
+ await Promise.all([issuerDone,cleaned]);
+ assert.equal(sql("SELECT count(*) FROM auth.one_time_tokens WHERE token_hash='fixture-concurrent';").trim(),'0');
+ assert.equal(sql("SELECT recovery_token FROM auth.users WHERE id=(SELECT id FROM fixture_users WHERE n=2);").trim(),'');
  // A conflicting named job must fail and roll back without replacement.
  sql("UPDATE cron.job SET schedule='0 * * * *';");
  const conflict=run('psql',[...args,'--single-transaction'],migration);
