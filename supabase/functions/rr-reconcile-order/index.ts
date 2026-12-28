@@ -54,7 +54,9 @@ const RR_STATUS_TERMINAL_REJECT = new Set<string>([
   "EXPIRED",
 ]);
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
@@ -232,4 +234,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
     http_status: status.status,
     correlation_id: correlationId,
   });
-}));
+})(req);
+});

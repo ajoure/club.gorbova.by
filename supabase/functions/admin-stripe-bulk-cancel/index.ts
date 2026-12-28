@@ -210,7 +210,9 @@ async function callSingleCancel(
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
@@ -395,4 +397,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       body_example: { batch_id: batchId, confirm: true, reason: '<свободный текст>' },
     },
   });
-}));
+})(req);
+});

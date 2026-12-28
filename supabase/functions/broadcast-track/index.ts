@@ -56,7 +56,9 @@ function pixelResponse(status = 200): Response {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (request) => {
+Deno.serve(async (request) => {
+if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405 });
@@ -129,4 +131,5 @@ Deno.serve(withAdminMfaGate(async (request) => {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
   }
-}));
+})(request);
+});

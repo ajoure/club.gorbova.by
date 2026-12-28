@@ -561,4 +561,9 @@ const handler = async (req: Request): Promise<Response> => {
   }
 };
 
-serve(withAdminMfaGate(handler));
+serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(handler)(req);
+});

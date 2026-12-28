@@ -49,7 +49,9 @@ async function fetchAvatar(apiKey: string, subscriberId: string): Promise<string
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, error: "method_not_allowed" }, 405);
 
@@ -123,4 +125,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     skipped,
     errors,
   });
-}));
+})(req);
+});

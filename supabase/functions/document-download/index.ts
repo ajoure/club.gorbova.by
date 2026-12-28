@@ -70,7 +70,11 @@ function buildContentDisposition(
   return `${disposition}; filename="${asciiName}"; filename*=UTF-8''${rfc5987(utf8Name)}`;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -263,4 +267,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[document-download] internal error", e);
     return errorResponse("internal_error", 500);
   }
-}));
+})(req);
+});

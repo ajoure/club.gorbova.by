@@ -34,7 +34,9 @@ async function readState(admin: any) {
   return { isMuted, isRemoved };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
   const log: any[] = [];
@@ -105,4 +107,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   return new Response(JSON.stringify({ proof: log }, null, 2), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}));
+})(req);
+});

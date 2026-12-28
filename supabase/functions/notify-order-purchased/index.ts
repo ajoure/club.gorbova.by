@@ -70,7 +70,9 @@ function fmtRuDate(iso: string | null | undefined): string | null {
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
@@ -624,4 +626,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   }
 
   return json({ success: true, ...results })
-}))
+})(req);
+})

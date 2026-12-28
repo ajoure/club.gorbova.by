@@ -18,7 +18,11 @@ interface AudienceInsight {
   relevance_score: number;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -367,7 +371,8 @@ ${messagesForAnalysis}
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});
 
 // Helper function to generate structured prompt from audience insights
 function generateAudienceInsightsPrompt(insights: AudienceInsight[], summary: string): string {

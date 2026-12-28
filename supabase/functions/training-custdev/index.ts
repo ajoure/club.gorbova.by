@@ -6,7 +6,11 @@ import { AI_MODEL } from "../_shared/custdev-workspace.ts";
 import { CUSTDEV_RELEASE, handleCustdev } from "./handler.ts";
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: {...corsHeaders,"X-Custdev-Release":CUSTDEV_RELEASE} });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: {...corsHeaders,"X-Custdev-Release":CUSTDEV_RELEASE} });
   }
@@ -80,4 +84,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
       }
     },
   });
-}));
+})(req);
+});

@@ -70,7 +70,9 @@ acts_recognized=true только если распознаны именно д�
   return parseActReconciliationExtraction(content);
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
   try {
@@ -126,4 +128,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     }
     return json({ error: "Не удалось сверить акты. Проверьте файлы и повторите анализ." }, 500);
   }
-}));
+})(req);
+});

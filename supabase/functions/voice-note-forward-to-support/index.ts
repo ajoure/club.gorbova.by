@@ -26,7 +26,9 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -169,4 +171,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[voice-note-forward-to-support] error:", msg);
     return jsonResponse({ error: msg }, 500);
   }
-}));
+})(req);
+});

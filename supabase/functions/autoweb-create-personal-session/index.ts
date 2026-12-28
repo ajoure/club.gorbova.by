@@ -40,7 +40,11 @@ function bucketStartIso(date: Date, bucketMinutes: number): string {
   return new Date(t).toISOString();
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -232,4 +236,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[autoweb-create-personal-session] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
-}));
+})(req);
+});

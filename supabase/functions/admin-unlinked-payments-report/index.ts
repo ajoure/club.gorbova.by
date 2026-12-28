@@ -26,7 +26,11 @@ const corsHeaders = {
  * }
  */
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -216,4 +220,5 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

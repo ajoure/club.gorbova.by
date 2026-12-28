@@ -25,7 +25,11 @@ const MAX_BATCH = 50;
 const MIN_AGE_MINUTES = 5;
 const MAX_AGE_HOURS = 48;
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -353,4 +357,5 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

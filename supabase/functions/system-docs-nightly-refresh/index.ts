@@ -208,7 +208,11 @@ function filterAndAggregateAudit(
   return lines.join("\n");
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -477,7 +481,8 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});
 
 // ─── SEED / REPAIR MODE ────────────────────────────────────────────
 

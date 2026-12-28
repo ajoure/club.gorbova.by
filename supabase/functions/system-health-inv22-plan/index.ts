@@ -73,7 +73,11 @@ interface PlanItem {
   rationale: string;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -255,4 +259,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       },
     );
   }
-}));
+})(req);
+});

@@ -232,7 +232,11 @@ async function getRecurringAmount(order: any, supabase: any): Promise<number> {
   return recurringAmount;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -2738,7 +2742,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});
 
 async function triggerOrderPurchasedNotification(orderId: string): Promise<void> {
   const notifyUrl = Deno.env.get('SUPABASE_URL');

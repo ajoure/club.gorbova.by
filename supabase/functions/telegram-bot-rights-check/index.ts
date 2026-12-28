@@ -58,7 +58,9 @@ async function writeAudit(
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -214,4 +216,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     JSON.stringify({ ok: true, missing: [], bot_id: botId, raw: cm.result }),
     { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
-}));
+})(req);
+});

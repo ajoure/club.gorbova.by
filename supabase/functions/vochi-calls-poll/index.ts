@@ -144,7 +144,9 @@ function matchCall(remote: any[], localStartedAt: string, phoneDigits: string): 
   return best?.cand ?? null;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const auth = req.headers.get("authorization") ?? "";
   if (!auth.startsWith("Bearer ")) return json({ error: "forbidden" }, 403);
@@ -257,4 +259,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   }
 
   return json({ ok: true, scanned: pending.length, updated, stale_failed: stale, no_match: missed });
-}));
+})(req);
+});

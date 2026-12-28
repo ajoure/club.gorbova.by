@@ -49,7 +49,11 @@ function normalizePhone(input: string): string | null {
   return null;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -350,4 +354,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       .eq("id", callRow.id);
     return json(502, { error: "vochi_fetch_failed", detail: errMsg, call_id: callRow.id });
   }
-}));
+})(req);
+});

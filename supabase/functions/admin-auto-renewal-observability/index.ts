@@ -83,7 +83,9 @@ type LegacyEmailOutcomeRow = {
   created_at: string;
 };
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -488,7 +490,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     requested: subscriptionIds.length,
     window_days: days,
   });
-}));
+})(req);
+});
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {

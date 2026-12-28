@@ -21,7 +21,11 @@ const corsHeaders = {
  * explicit live room lifecycle is not closed. Both checks are authoritative
  * on the server; the UI only decides when to request a join.
  */
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -187,7 +191,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[live-session-heartbeat] Error:', err);
     return jsonResponse({ status: 'error', message: 'Internal error' }, 500);
   }
-}));
+})(req);
+});
 
 function jsonResponse(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

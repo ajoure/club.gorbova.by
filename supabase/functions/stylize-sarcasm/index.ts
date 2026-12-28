@@ -24,7 +24,11 @@ interface StyleProfile {
   avg_length?: string;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -311,4 +315,5 @@ ${styleProfile.writing_guidelines?.map((g, i) => `${i + 1}. ${g}`).join('\n') ||
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});

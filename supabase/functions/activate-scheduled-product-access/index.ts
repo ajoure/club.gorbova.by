@@ -10,7 +10,9 @@ const respond = (status: number, body: unknown) =>
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return respond(405, { error: "method_not_allowed" });
 
@@ -149,4 +151,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   }
 
   return respond(200, { ok: true, processed: results.length, results });
-}));
+})(req);
+});

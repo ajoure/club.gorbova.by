@@ -228,7 +228,9 @@ async function loadFormFields(admin: any, formId: string): Promise<Array<FormFie
   return (bindings ?? []).map((b: any) => ({ ...b, field: byId.get(b.field_catalog_id) })).filter((x: any) => !!x.field);
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const url = Deno.env.get("SUPABASE_URL")!;
@@ -634,4 +636,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     }
     return json({ error: "internal_error" }, 500);
   }
-}));
+})(req);
+});

@@ -261,7 +261,12 @@ interface CsvFile {
   text: string;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+console.log(`[${BUILD_ID}] START admin-import-bepaid-statement-csv`);
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[${BUILD_ID}] START admin-import-bepaid-statement-csv`);
   
   if (req.method === 'OPTIONS') {
@@ -704,4 +709,5 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

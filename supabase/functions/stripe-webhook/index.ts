@@ -804,7 +804,9 @@ async function dispatch(event: StripeEvent, account_code: string): Promise<{ ord
   return { order_id: order_id_meta, note: 'no_handler_phase_2' };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') {
     return new Response('method_not_allowed', { status: 405, headers: corsHeaders });
@@ -929,4 +931,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

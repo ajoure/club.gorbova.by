@@ -63,7 +63,12 @@ function parseNumber(val: unknown): number | null {
   return null;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+console.log(`[${BUILD_ID}] START admin-backfill-bepaid-statement-fields`);
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[${BUILD_ID}] START admin-backfill-bepaid-statement-fields`);
   
   if (req.method === 'OPTIONS') {
@@ -317,4 +322,5 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

@@ -13,7 +13,9 @@ function json(data: Record<string, unknown>, status = 200) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (request) => {
+Deno.serve(async (request) => {
+if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -51,4 +53,5 @@ Deno.serve(withAdminMfaGate(async (request) => {
     console.error("[company-sheet-fetch]", error);
     return json({ error: error instanceof Error ? error.message : "Unable to fetch Google Sheet" }, 500);
   }
-}));
+})(request);
+});

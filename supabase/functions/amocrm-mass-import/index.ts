@@ -47,7 +47,11 @@ function cleanTelegramUsername(raw: string | undefined): string | undefined {
 // DELETE operations are strictly prohibited to prevent data loss.
 console.log('🔒 SAFETY: amocrm-mass-import function loaded. This function NEVER deletes data.');
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -456,4 +460,5 @@ serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-}));
+})(req);
+});

@@ -7,7 +7,9 @@ const json = (value: unknown, status=200) => new Response(JSON.stringify(value),
   status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
 });
 
-Deno.serve(withAdminMfaGate(async req => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({error:'method_not_allowed'},405);
   const actor = await getCallerUserId(req,'admin-historical-manual-installment');
@@ -47,4 +49,5 @@ Deno.serve(withAdminMfaGate(async req => {
   });
   if(error) return json({error:error.message},409);
   return json(data);
-}));
+})(req);
+});

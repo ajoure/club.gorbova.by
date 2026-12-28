@@ -178,7 +178,11 @@ async function logEmail(
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -413,4 +417,5 @@ Deno.serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

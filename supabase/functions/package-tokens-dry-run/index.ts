@@ -56,7 +56,9 @@ function unwrapInside(raw: string): string {
   return m ? m[1].trim() : raw.trim();
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return bad(405, 'method_not_allowed');
 
@@ -235,4 +237,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     }),
     { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
-}));
+})(req);
+});

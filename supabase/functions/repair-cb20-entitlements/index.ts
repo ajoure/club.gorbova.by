@@ -37,7 +37,11 @@ interface RepairEntry {
   planned_action: string;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -328,7 +332,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[repair-entitlements] Error:", err);
     return jsonRes({ error: String(err) }, 500);
   }
-}));
+})(req);
+});
 
 function jsonRes(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

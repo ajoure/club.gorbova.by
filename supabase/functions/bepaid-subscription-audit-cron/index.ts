@@ -16,7 +16,11 @@ const corsHeaders = {
  * 2. Disable auto_renew for subscriptions without valid payment methods
  * 3. Create support tickets for any issues found
  */
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -204,4 +208,5 @@ ${auditReport.external_audit.errors.length > 0 ? "- Проверить подк�
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

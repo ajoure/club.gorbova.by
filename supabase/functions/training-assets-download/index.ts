@@ -27,7 +27,11 @@ function isPathAllowed(path: string, bucket: string): boolean {
   return bucket === TRAINING_ASSETS_BUCKET && ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -206,4 +210,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
       }
     );
   }
-}));
+})(req);
+});

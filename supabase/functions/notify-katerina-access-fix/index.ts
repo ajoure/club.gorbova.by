@@ -40,7 +40,9 @@ const EMAIL_HTML = `<!DOCTYPE html>
   <p style="color: #6b7280; font-size: 14px; margin-top: 32px;">С уважением,<br>Команда Gorbova Club</p>
 </body></html>`;
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -118,4 +120,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   return new Response(JSON.stringify({ ok: true, result }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-}));
+})(req);
+});

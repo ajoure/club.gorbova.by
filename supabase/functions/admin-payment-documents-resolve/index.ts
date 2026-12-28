@@ -285,7 +285,9 @@ async function resolveParentOrderId(supabase: SupabaseClient, parentId: string |
 }
 
 // ── HTTP entrypoint ──────────────────────────────────────────────────────────
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'INVALID_REQUEST' }, 400);
 
@@ -388,7 +390,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
   } catch {
     return json({ error: 'INTERNAL_ERROR' }, 500);
   }
-}));
+})(req);
+});
 
 // Re-export helpers for tests.
 export { isExactStripeId };

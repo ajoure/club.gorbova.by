@@ -135,7 +135,9 @@ function isForbiddenRedirectUrl(url: string): boolean {
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let actor_user_id: string | null = null;
@@ -160,7 +162,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     const status = msg.startsWith('unauthorized') ? 401 : msg.startsWith('forbidden') ? 403 : 500;
     return json(status, { status: 'error', error: msg });
   }
-}));
+})(req);
+});
 
 // ---------- create ----------
 async function handleCreate(body: CreateBody, actor_user_id: string | null) {

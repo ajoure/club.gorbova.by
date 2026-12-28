@@ -39,7 +39,9 @@ function json(b: unknown, s = 200) {
   return new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -215,4 +217,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('canonical-deal-fields-update error:', e);
     return json({ error: e?.message || 'internal_error' }, 500);
   }
-}));
+})(req);
+});

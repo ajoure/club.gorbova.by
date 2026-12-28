@@ -20,7 +20,9 @@ type ProviderSubscriptionRow = {
   last_charge_at: string | null;
 };
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -203,7 +205,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     blocked,
     failed,
   }, failed.length > 0 ? 409 : 200);
-}));
+})(req);
+});
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {

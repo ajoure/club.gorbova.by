@@ -45,7 +45,9 @@ function json(b: unknown, s = 200) {
   return new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -212,4 +214,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   } catch (e: any) {
     return json({ error: e?.message || String(e) }, 500);
   }
-}));
+})(req);
+});

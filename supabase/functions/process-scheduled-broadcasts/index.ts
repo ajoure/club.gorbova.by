@@ -92,7 +92,11 @@ function jsonRes(payload: unknown, init?: ResponseInit) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -768,7 +772,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     skipped: totalSkipped,
     templates: perTemplateLog,
   });
-}));
+})(req);
+});
 
 /**
  * Advance template state after a run.

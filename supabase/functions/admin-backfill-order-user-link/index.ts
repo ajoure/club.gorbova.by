@@ -33,7 +33,9 @@ function json(body: unknown, status = 200) {
  * changes profiles, money, subscriptions, or entitlements directly; access is
  * still delegated to the canonical writer (grant-access-for-order).
  */
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -202,4 +204,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("admin-backfill-order-user-link failed", error);
     return json({ error: "internal_error" }, 500);
   }
-}));
+})(req);
+});

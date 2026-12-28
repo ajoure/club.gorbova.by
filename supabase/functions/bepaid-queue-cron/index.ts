@@ -40,7 +40,11 @@ const SOURCE_PRIORITY: Record<string, number> = {
   'file_import': 99,  // Lowest priority - excluded by default
 };
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -348,4 +352,5 @@ serve(withAdminMfaGate(async (req) => {
       }
     );
   }
-}));
+})(req);
+});

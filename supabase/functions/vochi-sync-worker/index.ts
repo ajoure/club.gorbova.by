@@ -133,7 +133,9 @@ async function processJob(job: any): Promise<void> {
     .eq("id", job.id);
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   // Защита: только service role (cron) или admin JWT. Простейший gate — Authorization header
@@ -174,4 +176,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   }
 
   return json({ ok: true, processed, scanned: jobs.length });
-}));
+})(req);
+});

@@ -136,7 +136,9 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let raw: unknown;
@@ -235,4 +237,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     candidate_count: candidates.length,
     summary,
   });
-}));
+})(req);
+});

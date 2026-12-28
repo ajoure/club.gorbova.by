@@ -411,7 +411,9 @@ function runInBackground(work: Promise<unknown>) {
   return false;
 }
 
-Deno.serve(withAdminMfaGate(async (req): Promise<Response> => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -564,4 +566,5 @@ Deno.serve(withAdminMfaGate(async (req): Promise<Response> => {
     console.error("[live-event-media]", message);
     return json({ error: "media_operation_failed", code: message.slice(0, 120) }, 500);
   }
-}));
+})(req);
+});

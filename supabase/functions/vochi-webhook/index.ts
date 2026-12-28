@@ -87,7 +87,9 @@ function mapEventToCallPatch(eventType: string, p: any) {
   };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -212,4 +214,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   );
 
   return json({ ok: true, call_id: callRow.id });
-}));
+})(req);
+});

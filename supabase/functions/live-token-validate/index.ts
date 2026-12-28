@@ -11,7 +11,11 @@ const PROOF_TTL_HOURS = 24;
 const SESSION_TTL_HOURS = 24;
 const DEFAULT_LINK_TTL_HOURS = 72;
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -59,7 +63,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[live-token-validate] Unexpected error:', err);
     return jsonResponse({ status: 'error', message: 'Internal error' }, 500);
   }
-}));
+})(req);
+});
 
 // ════════════════════════════════════════════════════════════
 // ACTION: CREATE

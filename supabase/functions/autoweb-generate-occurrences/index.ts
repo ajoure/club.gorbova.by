@@ -117,7 +117,11 @@ function rulesFromConfig(cfg: Record<string, any>): string[] {
   return [];
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -252,4 +256,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[autoweb-generate-occurrences] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
-}));
+})(req);
+});

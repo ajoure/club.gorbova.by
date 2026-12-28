@@ -20,7 +20,9 @@ function jsonResponse(body: unknown, status = 200): Response {
  * accepts an existing order only and forwards the caller's credentials to the
  * canonical, RBAC-protected getcourse-grant-access function.
  */
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ success: false, error: 'method_not_allowed' }, 405);
 
@@ -82,4 +84,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[test-getcourse-sync] Compatibility call failed:', message);
     return jsonResponse({ success: false, error: message }, 500);
   }
-}));
+})(req);
+});

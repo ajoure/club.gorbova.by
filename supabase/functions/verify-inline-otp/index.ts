@@ -32,7 +32,9 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -247,4 +249,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     user_id: userId,
     is_new: isNew,
   });
-}));
+})(req);
+});

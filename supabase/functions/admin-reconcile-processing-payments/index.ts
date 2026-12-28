@@ -12,7 +12,11 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -111,4 +115,5 @@ serve(withAdminMfaGate(async (req) => {
   } catch (error) {
     return new Response(JSON.stringify({ success: false, error: String(error) }), { status: 500, headers: corsHeaders });
   }
-}));
+})(req);
+});

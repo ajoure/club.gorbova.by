@@ -368,7 +368,9 @@ function fmtVal(v: any): string {
 const TEXT_DT = new Set(['string', 'text', 'email', 'phone']);
 const NUM_DT = new Set(['number', 'money', 'date', 'datetime']);
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -2582,4 +2584,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('canonical-document-generate-strict error:', e);
     return json({ error: e?.message || 'internal_error' }, 500);
   }
-}));
+})(req);
+});

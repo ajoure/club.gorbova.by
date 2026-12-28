@@ -33,7 +33,11 @@ const corsHeaders = {
 
 const PROBE_MARKER = "public-webhook-deploy-v1";
 
-Deno.serve(withAdminMfaGate((req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate((req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -49,4 +53,5 @@ Deno.serve(withAdminMfaGate((req: Request) => {
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-}));
+})(req);
+});

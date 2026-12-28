@@ -85,7 +85,9 @@ async function stripeGet(secret: string, path: string): Promise<{ ok: boolean; s
   return { ok: res.ok, status: res.status, data };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let admin: SupabaseClient | null = null;
@@ -437,7 +439,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[stripe-create-subscription-checkout] unhandled', msg);
     return json(status, { ok: false, error: msg });
   }
-}));
+})(req);
+});
 
 async function rollbackPending(
   admin: SupabaseClient,

@@ -18,7 +18,9 @@ const QA_USERS = [
 // so they cannot own any entitlement to it.
 const LOCKED_PRODUCT_ID = "11c9f1b8-0355-4753-bd74-40b42aa53616";
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const admin = createClient(
@@ -120,7 +122,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
   }
 
   return json({ ok: true, users: QA_USERS.map(u => ({ email: u.email, password: u.password, id: userIds[u.email] })), events: eventIds });
-}));
+})(req);
+});
 
 function json(x: unknown, status = 200) {
   return new Response(JSON.stringify(x), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });

@@ -37,7 +37,9 @@ interface PendingRow {
 
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
@@ -171,7 +173,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('[admin-cleanup-stale-pending] unhandled', e);
     return json({ error: 'internal', details: String((e as Error)?.message ?? e) }, 500);
   }
-}));
+})(req);
+});
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {

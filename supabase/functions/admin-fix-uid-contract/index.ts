@@ -34,7 +34,12 @@ interface FixResult {
   fixed_samples: Array<{ id: string; old_uid: string | null; new_uid: string; source: string }>;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+console.log(`[UID-Contract] START build=${BUILD_ID}`);
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[UID-Contract] START build=${BUILD_ID}`);
   
   if (req.method === "OPTIONS") {
@@ -335,4 +340,5 @@ serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});

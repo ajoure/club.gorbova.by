@@ -106,7 +106,11 @@ interface UserAction {
   window_anchor_source?: "sub_access_end_at" | "sub_access_start_at" | "sub_created_at" | "rule_duration_now" | null;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -299,7 +303,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("rules-retroapply error:", err);
     return jsonResp({ error: String(err) }, 500);
   }
-}));
+})(req);
+});
 
 function jsonResp(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

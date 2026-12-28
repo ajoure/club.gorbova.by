@@ -46,7 +46,9 @@ async function isAutoEnabled(supabase: any): Promise<boolean> {
   return data?.value === true;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   // Always 200 — never break payment caller.
@@ -170,4 +172,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     // Never break payment caller
     return ok({ status: 'error', reason: e?.message || 'internal' });
   }
-}));
+})(req);
+});

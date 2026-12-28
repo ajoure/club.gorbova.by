@@ -44,7 +44,9 @@ async function updateMeta(service: any, tableName: "contact_files" | "company_fi
   await service.from(tableName).update({ meta: { ...meta, ...patch } }).eq("id", fileId);
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
@@ -155,4 +157,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[voice-note-transcribe-summarize] error:", msg);
     return jsonResponse({ error: msg }, 500);
   }
-}));
+})(req);
+});

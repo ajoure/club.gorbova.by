@@ -39,7 +39,11 @@ const SERVICE_ROLE_ALLOWED_MESSAGE_TYPES = [
   'crm_pipeline_automation',
 ];
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -811,4 +815,5 @@ ${namePrefix}мы попытались проверить ${cardDisplay} для 
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

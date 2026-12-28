@@ -315,7 +315,11 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 // ============================================================
 // Main handler
 // ============================================================
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1425,4 +1429,5 @@ serve(withAdminMfaGate(async (req) => {
     console.error("[hosterby-api] Unhandled error:", msg);
     return jsonResp({ success: false, error: "Внутренняя ошибка сервера" }, 500);
   }
-}));
+})(req);
+});

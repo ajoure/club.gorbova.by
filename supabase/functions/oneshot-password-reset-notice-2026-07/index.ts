@@ -110,7 +110,9 @@ interface Req {
   dry_run?: boolean;
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -249,4 +251,5 @@ Deno.serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
       status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

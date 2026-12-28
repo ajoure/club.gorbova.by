@@ -67,7 +67,9 @@ function preClassify(meta: Record<string, any> | null, providerPaymentId: string
   return null;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -316,6 +318,7 @@ Deno.serve(withAdminMfaGate(async (req) => {
     JSON.stringify({ success: true, batch_id: BATCH_ID, duration_ms: durationMs, ...metrics }),
     { headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
-}));
+})(req);
+});
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }

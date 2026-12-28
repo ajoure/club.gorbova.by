@@ -47,7 +47,11 @@ interface RepairItem {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DANGEROUS_STATUSES = ['revoked', 'cancelled', 'manual_blocked'];
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -372,4 +376,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       status: 500,
     });
   }
-}));
+})(req);
+});

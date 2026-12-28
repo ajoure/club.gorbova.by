@@ -81,7 +81,11 @@ function isMimeAllowed(mime: string): boolean {
   return ALLOWED_MIME_PREFIXES.some((p) => m.startsWith(p));
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -192,4 +196,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

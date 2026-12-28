@@ -15,7 +15,11 @@ const EMAIL_TO_PROFILE_MAP: Record<string, { profileId: string; name: string }> 
   "marinastaravoitova@mail.ru": { profileId: "532e7039-7ffb-4ffc-a9f8-96a8951e9be2", name: "Ворфоломеева Марина" },
 };
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -251,4 +255,5 @@ serve(withAdminMfaGate(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

@@ -19,7 +19,11 @@ interface DiscrepancyItem {
   our_status?: string;
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -267,4 +271,5 @@ ${discrepancies.length > 10 ? `\n...и ещё ${discrepancies.length - 10} за�
       }
     );
   }
-}));
+})(req);
+});

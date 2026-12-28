@@ -17,7 +17,11 @@ function json(body: unknown, status = 200) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -262,4 +266,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       error: error instanceof Error ? error.message : "unknown_error",
     }, 500);
   }
-}));
+})(req);
+});

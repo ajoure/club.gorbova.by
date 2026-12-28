@@ -49,7 +49,11 @@ async function draftReply(
   const candidate = planDialogueReply(context, selection);
   return candidate;
 }
-Deno.serve(withAdminMfaGate(async (request) => {
+Deno.serve(async (request) => {
+if (request.method === "OPTIONS") {
+    return new Response(null, { headers: cors });
+  }
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: cors });
   }
@@ -399,4 +403,5 @@ Deno.serve(withAdminMfaGate(async (request) => {
     const safe=/^(invalid_|missing_|unverified_|provider_|history_|unexpected_|database_|required_|product_)[a-z_]+$/.test(message)?message:'runtime_failed';
     return json({ error: "runtime_failed",...(previewStage?{stage:previewStage,reason:safe}:{}) }, 500);
   }
-}));
+})(request);
+});

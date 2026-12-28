@@ -90,7 +90,11 @@ interface RequestBody {
 
 // ─── Main ───
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -532,7 +536,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("site-form-submit error:", err);
     return json({ error: "Internal server error" }, 500);
   }
-}));
+})(req);
+});
 
 // ─── AUTH MODE handler ───
 

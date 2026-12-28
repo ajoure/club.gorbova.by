@@ -51,7 +51,9 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const startTime = Date.now();
@@ -648,4 +650,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[admin-repair-missing-payments] Fatal error:", e);
     return json({ error: e?.message || "Unknown error", duration_ms: Date.now() - startTime }, 500);
   }
-}));
+})(req);
+});

@@ -15,7 +15,11 @@ interface AdminActionRequest {
   roleCode?: string;
 }
 
-serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
+serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -887,4 +891,5 @@ serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-}));
+})(req);
+});

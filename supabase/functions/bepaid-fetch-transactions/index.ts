@@ -420,7 +420,11 @@ async function probeEndpoints(
   return { workingEndpoint, probeResults };
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1615,7 +1619,8 @@ serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});
 
 async function updateSyncLog(supabase: any, syncLogId: string | null, updates: any) {
   if (!syncLogId) return;

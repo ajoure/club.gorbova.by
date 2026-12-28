@@ -891,7 +891,11 @@ function createSafeOrphanData(body: any, trackingId: string | null): Record<stri
   };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -6893,7 +6897,8 @@ ${userName}, к сожалению, не удалось провести опл�
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-}));
+})(req);
+});
 
 /**
  * Creates an order from webhook data when the original order is missing.

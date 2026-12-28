@@ -28,7 +28,9 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
 
@@ -133,4 +135,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("asset-classifier error", error);
     return json({ error: "Внутренняя ошибка сервиса определения шифра ОС" }, 500);
   }
-}));
+})(req);
+});

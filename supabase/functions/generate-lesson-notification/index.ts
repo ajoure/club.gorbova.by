@@ -22,7 +22,11 @@ interface StyleProfile {
   communication_patterns?: string[];
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
@@ -222,4 +226,5 @@ ${questionsList ? `- Вопросы в этом выпуске:\n- ${questionsLi
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
-}));
+})(req);
+});

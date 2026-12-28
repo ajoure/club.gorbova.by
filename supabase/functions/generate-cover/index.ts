@@ -9,7 +9,11 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -297,4 +301,5 @@ CRITICAL REQUIREMENTS:
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
-}));
+})(req);
+});

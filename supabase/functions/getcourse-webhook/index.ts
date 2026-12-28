@@ -40,7 +40,11 @@ async function verifyWebhookSecret(req: Request, instanceId: string | null, supa
   return { valid: false, reason: 'invalid_secret' };
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -219,4 +223,5 @@ serve(withAdminMfaGate(async (req) => {
       }
     );
   }
-}));
+})(req);
+});

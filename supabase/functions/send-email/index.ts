@@ -701,4 +701,9 @@ const handler = async (req: Request): Promise<Response> => {
   }
 };
 
-Deno.serve(withAdminMfaGate(handler));
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(handler)(req);
+});

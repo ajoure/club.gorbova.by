@@ -25,7 +25,9 @@ function genPassword(): string {
   return "Qa!" + btoa(String.fromCharCode(...bytes)).replace(/[+/=]/g, "x");
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
@@ -96,7 +98,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
   } catch (e) {
     return json({ error: "internal", details: String(e?.message ?? e) }, 500);
   }
-}));
+})(req);
+});
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

@@ -170,7 +170,11 @@ function ctAllowed(ct: string): boolean {
   return ALLOWED_CT_PREFIXES.some((p) => c.startsWith(p));
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -395,4 +399,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
-}));
+})(req);
+});

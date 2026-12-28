@@ -42,7 +42,11 @@ function resolveContactTokens(
     .replace(/\{\{contact\.telegram_username\}\}/g, profile.telegram_username || '');
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -305,4 +309,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
-}));
+})(req);
+});

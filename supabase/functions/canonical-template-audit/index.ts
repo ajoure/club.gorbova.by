@@ -42,7 +42,9 @@ const ALLOWED_EVENTS = new Set([
   'document_template.deleted',
 ]);
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const supabase = createClient(
@@ -89,4 +91,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   } catch (e: any) {
     return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
-}));
+})(req);
+});

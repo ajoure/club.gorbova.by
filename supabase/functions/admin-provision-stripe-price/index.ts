@@ -149,7 +149,9 @@ function resolveBillingPeriod(meta: any): {
   return { ok: false, reason: `billing_period_mode_not_supported:${mode}` };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let actor_user_id: string | null = null;
@@ -525,7 +527,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     }
     return json(status, { status: 'error', error: msg });
   }
-}));
+})(req);
+});
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {

@@ -40,7 +40,12 @@ interface RepairResult {
   mismatch_orders: MismatchOrder[];
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+console.log(`[Repair-Mismatch] START build=${BUILD_ID}`);
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[Repair-Mismatch] START build=${BUILD_ID}`);
   
   if (req.method === "OPTIONS") {
@@ -269,4 +274,5 @@ serve(withAdminMfaGate(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});

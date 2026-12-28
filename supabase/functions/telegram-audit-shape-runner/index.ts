@@ -115,7 +115,9 @@ function buildSyntheticUpdate(scenario: Scenario, runId: string) {
   };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405);
 
@@ -389,4 +391,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     webhook_status: webhookStatus,
     webhook_body: webhookBody,
   });
-}));
+})(req);
+});

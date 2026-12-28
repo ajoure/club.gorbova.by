@@ -6,7 +6,9 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (data: unknown, status=200) => new Response(JSON.stringify(data), {status,headers:{...cors,"Content-Type":"application/json"}});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function hash(value: string) { return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)))).map(b=>b.toString(16).padStart(2,"0")).join(""); }
-Deno.serve(withAdminMfaGate(async req=>{
+Deno.serve(async (req) => {
+if (req.method==="OPTIONS") return new Response(null,{headers:cors});
+return withAdminMfaGate(async req=>{
   if(req.method==="OPTIONS")return new Response(null,{headers:cors});
   if(req.method!=="POST")return json({error:"method_not_allowed"},405);
   if(Number(req.headers.get("content-length")||0)>8192)return json({error:"request_too_large"},413);
@@ -31,4 +33,5 @@ Deno.serve(withAdminMfaGate(async req=>{
     if(data?.status!=="tracked")return json({error:"tracking_unavailable"},503);
     return json({success:true,journey_id:journeyId,journey_key:journeyKey});
   }catch{return json({error:"invalid_request"},400);}
-}));
+})(req);
+});

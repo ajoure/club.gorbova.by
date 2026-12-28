@@ -13,7 +13,11 @@ const corsHeaders = {
  * Uses live_event_notification_log as the SoT for recipients —
  * no re-querying of audience. Same users, same channels only.
  */
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -227,7 +231,8 @@ Deno.serve(withAdminMfaGate(async (req) => {
     failed,
     skipped,
   });
-}));
+})(req);
+});
 
 function jsonRes(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

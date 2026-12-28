@@ -97,7 +97,9 @@ function stripXml(xml: string): string {
   return xml.replace(/<[^>]+>/g, '');
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -954,4 +956,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error('ai-generate-document-package error:', e);
     return j({ error: e?.message || 'internal_error' }, 500);
   }
-}));
+})(req);
+});

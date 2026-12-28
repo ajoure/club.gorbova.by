@@ -126,7 +126,9 @@ async function lookupUnp(supabaseUrl: string, serviceKey: string, unp: string, d
   }
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
   try {
@@ -198,4 +200,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     }
     return json({ error: "Не удалось обработать выписку. Попробуйте другой файл или повторите позже." }, 500);
   }
-}));
+})(req);
+});

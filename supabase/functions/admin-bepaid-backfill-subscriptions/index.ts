@@ -191,7 +191,11 @@ async function resolveUserIdForSub(
   return null;
 }
 
-Deno.serve(withAdminMfaGate(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -511,4 +515,5 @@ Deno.serve(withAdminMfaGate(async (req: Request) => {
   } catch (err) {
     return json({ error: String(err) }, 500);
   }
-}));
+})(req);
+});

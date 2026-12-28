@@ -84,7 +84,11 @@ async function readProtectedAccessState(supabase: any, userId: string) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -618,4 +622,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     console.error("[admin-materialize-post-cancel-charge]", error);
     return json({ error: String((error as Error)?.message || error) }, 500);
   }
-}));
+})(req);
+});

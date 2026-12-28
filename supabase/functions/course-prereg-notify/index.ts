@@ -17,7 +17,11 @@ interface PreregistrationData {
   tariff_name?: string;
 }
 
-serve(withAdminMfaGate(async (req: Request) => {
+serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -139,7 +143,8 @@ ${data.tariff_name ? `📦 *Тариф:* ${escapeMarkdown(data.tariff_name)}` : 
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-}));
+})(req);
+});
 
 function escapeMarkdown(text: string): string {
   // Escape special characters for MarkdownV2

@@ -27,7 +27,9 @@ function safeTracking(raw: unknown) {
   return { kind: parsed.kind, orderId: uuid(parsed.orderId), offerId: uuid(parsed.offerId), subscriptionV2Id: uuid(parsed.subscriptionV2Id) };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -176,4 +178,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-}));
+})(req);
+});

@@ -57,7 +57,9 @@ function json(body: unknown, status = 200) {
   });
 }
 
-serve(withAdminMfaGate(async (req) => {
+serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed" }, 405);
 
@@ -279,4 +281,5 @@ serve(withAdminMfaGate(async (req) => {
       500,
     );
   }
-}));
+})(req);
+});

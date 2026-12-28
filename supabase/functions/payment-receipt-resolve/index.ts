@@ -242,7 +242,9 @@ function productionDeps(supabase: SupabaseClient): ReceiptResolverDeps {
   };
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
 
@@ -270,4 +272,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
   } catch {
     return json({ ok: false, error: 'INTERNAL_ERROR' }, 500);
   }
-}));
+})(req);
+});

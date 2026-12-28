@@ -76,7 +76,11 @@ function jsonResponse(body: unknown, status: number) {
   });
 }
 
-Deno.serve(withAdminMfaGate(async (req) => {
+Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -201,4 +205,5 @@ Deno.serve(withAdminMfaGate(async (req) => {
     },
     200,
   );
-}));
+})(req);
+});
