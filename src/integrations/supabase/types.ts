@@ -27278,6 +27278,10 @@ export type Database = {
         }
         Returns: Json
       }
+      cleanup_admin_email_tokens_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       cleanup_demo_counts: {
         Args: Record<PropertyKey, never>
         Returns: {
