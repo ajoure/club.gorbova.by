@@ -435,6 +435,13 @@
       "when": 1798457180409,
       "tag": "0061_zg27_stored_repayment_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798463806435,
+      "tag": "0062_admin_login_alert",
+      "breakpoints": true
     }
   ]
 }

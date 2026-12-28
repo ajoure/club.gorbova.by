@@ -26329,6 +26329,10 @@ export type Database = {
         Args: { p_order_ids: string[]; p_selected_payment_ids: string[] }
         Returns: string
       }
+      activate_admin_login_alerts_v1: {
+        Args: { recipient: string }
+        Returns: number
+      }
       admin_archived_login_merge_g9: { Args: { _phase: string }; Returns: Json }
       admin_claim_historical_manual_access_v1: {
         Args: { p_actor_id: string; p_order_id: string; p_profile_id: string }
@@ -27182,6 +27186,10 @@ export type Database = {
           payment_status: string
         }[]
       }
+      claim_admin_login_alert_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       claim_broadcast_automation_deliveries: {
         Args: { _limit?: number }
         Returns: {
@@ -27351,6 +27359,10 @@ export type Database = {
         Returns: Json
       }
       close_stale_autoweb_sessions: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      collect_admin_login_alerts_v1: {
         Args: Record<PropertyKey, never>
         Returns: number
       }
@@ -28321,6 +28333,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      enqueue_admin_login_alert_check_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       enqueue_manual_broadcast_emails: {
         Args: { _jobs: Json }
         Returns: number
@@ -28447,6 +28463,16 @@ export type Database = {
           profile_id: string
           user_id: string
         }[]
+      }
+      finish_admin_login_alert_v1: {
+        Args: {
+          claim_id: string
+          event_id: string
+          outcome: string
+          provider_message_id?: number
+          retry_after_seconds?: number
+        }
+        Returns: boolean
       }
       finish_installment_replacement_cancel_v1: {
         Args: { p_link: string }
