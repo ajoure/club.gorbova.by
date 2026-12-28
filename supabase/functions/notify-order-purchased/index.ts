@@ -299,6 +299,7 @@ Deno.serve(async (req) => {
   }
 
   // ---- EMAIL (buyer) ----
+  const freeGrant = order.meta?.financial_kind === 'free_grant'
   const emailEnabled = (overrides.email?.is_enabled ?? true) === true
   if (!emailEnabled) {
     results.email = { skipped: 'disabled_by_product_template' }
@@ -314,7 +315,8 @@ Deno.serve(async (req) => {
       try {
         const paidAmount = Number(order.paid_amount ?? order.final_price ?? 0) || null
         const templateData: Record<string, unknown> = {
-          subjectOverride: overrides.email?.subject_override || null,
+          freeGrant,
+          subjectOverride: freeGrant ? null : overrides.email?.subject_override || null,
           recipientName,
           productName,
           tariffName,
@@ -326,8 +328,8 @@ Deno.serve(async (req) => {
           introHtml: overrides.email?.intro_html || null,
         }
 
-        const subject = overrides.email?.subject_override || `Оплата получена: ${productName}`
-        const previewText = `Спасибо! Мы получили оплату по заказу ${order.order_number || ''}`.trim()
+        const subject = freeGrant ? `Вам открыт доступ: ${productName}` : overrides.email?.subject_override || `Оплата получена: ${productName}`
+        const previewText = freeGrant ? `Вам открыт доступ: ${productName}` : `Спасибо! Мы получили оплату по заказу ${order.order_number || ''}`.trim()
 
         const sendRes = await sendProductPurchasedEmail(supabase as any, {
           templateName: 'product-purchased',
@@ -413,7 +415,7 @@ Deno.serve(async (req) => {
         const tariffPart = tariffName ? `\n📦 <b>Тариф:</b> ${escapeHtml(tariffName)}` : ''
         const namePrefix = recipientName ? `${escapeHtml(recipientName)}, ` : ''
         const extra = overrides.telegram?.intro_text ? `\n\n${escapeHtml(overrides.telegram.intro_text)}` : ''
-        const text = `✅ <b>Оплата получена!</b>\n\n${namePrefix}вы приобрели <b>${escapeHtml(productName)}</b>.${tariffPart}${priceLine}${endLine}${orderLine}\n\n👉 <a href="https://gorbova.by/purchases">Открыть личный кабинет</a>${extra}`
+        const text = freeGrant ? `✅ <b>Вам открыт доступ: ${escapeHtml(productName)}</b>${tariffPart}${endLine}\n\n👉 <a href="https://gorbova.by/purchases">Открыть личный кабинет</a>` : `✅ <b>Оплата получена!</b>\n\n${namePrefix}вы приобрели <b>${escapeHtml(productName)}</b>.${tariffPart}${priceLine}${endLine}${orderLine}\n\n👉 <a href="https://gorbova.by/purchases">Открыть личный кабинет</a>${extra}`
 
         const { ok, data } = await tgSendMessage(botToken, telegramUserId, text, true)
         if (!ok) throw new Error(`telegram_send_failed: ${JSON.stringify(data).slice(0, 300)}`)

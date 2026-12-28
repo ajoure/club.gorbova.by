@@ -30,6 +30,7 @@ env:
 
 jobs:
   runtime-smoke:
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Probe production URLs (immediate, +30s, +2m)

@@ -14,6 +14,7 @@ import {
 import type { TemplateEntry } from './registry.ts'
 
 interface Props {
+  freeGrant?: boolean
   subjectOverride?: string | null
   recipientName?: string | null
   productName?: string | null
@@ -209,6 +210,7 @@ function fmtMoney(amount?: number | null, currency?: string | null): string | nu
 }
 
 const Email = ({
+  freeGrant = false,
   recipientName,
   productName,
   tariffName,
@@ -232,14 +234,14 @@ const Email = ({
         <meta httpEquiv="Content-Type" content="text/html; charset=utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       </Head>
-      <Preview>Оплата получена. Доступ к продукту {product} открыт.</Preview>
+      <Preview>{freeGrant ? `Вам открыт доступ: ${product}` : `Оплата получена. Доступ к продукту ${product} открыт.`}</Preview>
 
       <Body style={main}>
         <Section style={outer}>
           <Container style={container}>
             <Section style={header}>
-              <Text style={headerBadge}>ОПЛАТА ПОЛУЧЕНА</Text>
-              <Heading style={headerTitle}>Спасибо за покупку!</Heading>
+              <Text style={headerBadge}>{freeGrant ? 'ДОСТУП ОТКРЫТ' : 'ОПЛАТА ПОЛУЧЕНА'}</Text>
+              <Heading style={headerTitle}>{freeGrant ? `Вам открыт доступ: ${product}` : 'Спасибо за покупку!'}</Heading>
             </Section>
 
             <Section style={body}>
@@ -248,28 +250,28 @@ const Email = ({
               </Text>
 
               <Text style={paragraph}>
-                Мы получили вашу оплату. Доступ уже открыт в личном кабинете.
+                {freeGrant ? 'Доступ уже открыт в личном кабинете.' : 'Мы получили вашу оплату. Доступ уже открыт в личном кабинете.'}
               </Text>
 
 
-              {introHtml ? (
+              {!freeGrant && introHtml ? (
                 <Text style={paragraph} dangerouslySetInnerHTML={{ __html: introHtml }} />
               ) : null}
 
               <Section style={productCard}>
-                <Text style={productLabel}>Вы приобрели</Text>
+                <Text style={productLabel}>{freeGrant ? 'Вам открыт доступ' : 'Вы приобрели'}</Text>
                 <Text style={productTitle}>{product}</Text>
                 {tariffName && <Text style={tariffText}>Тариф: {tariffName}</Text>}
 
                 <table style={detailsTable} cellPadding={0} cellSpacing={0}>
                   <tbody>
-                    {money && (
+                    {!freeGrant && money && (
                       <tr>
                         <td style={{ ...detailRow, ...detailLabel }}>Сумма оплаты</td>
                         <td style={{ ...detailRow, ...detailValue }}>{money}</td>
                       </tr>
                     )}
-                    {paidDate && (
+                    {!freeGrant && paidDate && (
                       <tr>
                         <td style={{ ...detailRow, ...detailLabel }}>Дата оплаты</td>
                         <td style={{ ...detailRow, ...detailValue }}>{paidDate}</td>
@@ -330,7 +332,7 @@ const Email = ({
 export const template = {
   component: Email,
   subject: (data: Props) =>
-    data.subjectOverride?.trim() ||
+    data.freeGrant ? `Вам открыт доступ: ${data.productName || 'ваш продукт'}` : data.subjectOverride?.trim() ||
     `Оплата получена: ${data.productName || 'ваш продукт'}`,
   displayName: 'Уведомление о покупке продукта',
   previewData: {

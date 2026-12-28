@@ -1,3 +1,4 @@
+import { validateZg27InstallmentContract } from "../../supabase/functions/_shared/zg27-installments";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { InstallmentPayment } from "./useInstallments";
@@ -39,7 +40,9 @@ export function mapOrderToPlan(order: any, familyOrders?: InstallmentLedgerOrder
   if (order?.is_deleted) return null;
   const meta = order?.meta ?? {};
   const graph=order.installment_payments;
-  const canonical = meta.installment ?? (graph?.length ? {model:'schedule_backed_installment_v1',billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),effective_total_byn:Number(order.final_price)} : {});
+  let storedPlan;
+  try { if (!meta.installment && !graph?.length && meta.zg27_mandate_state === 'setup_failed') storedPlan = validateZg27InstallmentContract(meta.zg27_installment, order.product_id, order.tariff_id); } catch { /* Invalid metadata is not a collectible agreement. */ }
+  const canonical = (storedPlan && storedPlan.total_minor === Math.round(Number(order.final_price)*100) ? {model:'zg27_application_managed_v1',billing_cycles:storedPlan.amounts_minor.length,per_payment_byn:storedPlan.amounts_minor[0]/100,effective_total_byn:storedPlan.total_minor/100} : null) ?? meta.installment ?? (graph?.length ? {model:'schedule_backed_installment_v1',billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),effective_total_byn:Number(order.final_price)} : {});
   const progress = meta.installment_progress ?? null;
   let manualReview = meta.manual_review === true;
   const factualProgress = progress?.source === "repayment_factual_ledger";
@@ -182,7 +185,7 @@ export function useContactInternalInstallments(
         const model = (row?.meta?.installment as Record<string, unknown> | undefined)?.model;
         const progressModel = (row?.meta?.installment_progress as Record<string, unknown> | undefined)?.model;
         return (
-          (Array.isArray((row as any).installment_payments) && (row as any).installment_payments.length>1) || model === "historical_manual_installment" ||
+          (row?.meta?.zg27_installment && row?.meta?.zg27_mandate_state === "setup_failed") || (Array.isArray((row as any).installment_payments) && (row as any).installment_payments.length>1) || model === "historical_manual_installment" ||
           model === "bepaid_finite_subscription" ||
           progressModel === "bepaid_finite_subscription"
         );

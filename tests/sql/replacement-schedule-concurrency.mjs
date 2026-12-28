@@ -29,11 +29,34 @@ try{
  await one.unsafe(readFileSync('supabase/migrations/20261224160000_fix_installment_replacement_receipt_schema.sql','utf8'));
  await one.unsafe(readFileSync('supabase/migrations/20261224160100_fix_bepaid_failed_attempt_schema.sql','utf8'));
  assert.equal((await one`SELECT count(*)::int n FROM information_schema.columns WHERE table_schema='public' AND table_name='provider_subscriptions' AND column_name='last_error'`)[0].n,0);
+ await one.unsafe(readFileSync('supabase/migrations/20261228120000_zg27_stored_repayment_contract.sql','utf8'));
  const order=(await one`SELECT updated_at FROM orders_v2 WHERE id=${ids.order}`)[0];const payments=await one`SELECT id,updated_at FROM payments_v2`;
  const graph=await one`SELECT * FROM installment_payments`;
  const quote={expected_schedule:[...graph],replacement_v1:true,contract_version:1,agreement_model:'schedule_backed_installment_v1',original_order_id:ids.order,subscription_v2_id:sub.id,paid_minor:29667,remaining_minor:59333,schedule_minor:[59333],payment_type:'one_time',fingerprint:'synthetic',preserves_purchase:true,changes_access:false};
  let providers=[];
  const call=(db,req=ids.request,q=quote)=>db`SELECT create_existing_installment_payment_link_v1(${ids.actor},${ids.order},${sub.id},${order.updated_at},${sub.updated_at},${db.json([...payments])}::jsonb,${db.json(providers)}::jsonb,${db.json(q)}::jsonb,${'a'.repeat(48)},${req},'synthetic confirmation',true) result`;
+ // Missing hosted schedule, separate GIFT access: rollback leaves ordinary graph scenarios intact.
+ await assert.rejects(one.begin(async tx=>{
+   await tx`DELETE FROM installment_payments`;
+   const plan={model:'zg27_application_managed_v1',policy_version:'zg27-v1',tier:'repeat',offer_id:ids.order,amounts_minor:[29667,29667,29666],total_minor:89000,interval_days:30,first_payment_delay_days:0,consent_contract:'hosted_recurring_v1'};
+   await tx`UPDATE orders_v2 SET tariff_id='08059eb1-748a-4ad6-8283-e6f1efa2f40f',meta=${tx.json({zg27_installment:plan,zg27_mandate_state:'setup_failed'})} WHERE id=${ids.order}`;
+   await tx`UPDATE subscriptions_v2 SET tariff_id='08059eb1-748a-4ad6-8283-e6f1efa2f40f',status='past_due' WHERE id=${sub.id}`;
+   const gift=(await tx`INSERT INTO orders_v2(id,user_id,profile_id,product_id,tariff_id,status,currency,final_price,meta) SELECT gen_random_uuid(),user_id,profile_id,product_id,tariff_id,'paid','BYN',0,'{"financial_kind":"free_grant"}'::jsonb FROM orders_v2 WHERE id=${ids.order} RETURNING id`)[0];
+   const gs=(await tx`INSERT INTO subscriptions_v2(order_id,user_id,product_id,tariff_id,status,access_end_at) SELECT ${gift.id},user_id,product_id,tariff_id,'active','2027-04-30T21:00:00Z' FROM orders_v2 WHERE id=${ids.order} RETURNING *`)[0];
+   const q={...quote,expected_schedule:[],agreement_model:plan.model,payment_type:'subscription',schedule_minor:[29666,29666],remaining_minor:59332,rounding_minor:1,rounding_writeoff_confirmed:true};
+   await assert.rejects(tx.savepoint(sp=>call(sp,ids.request,{...q,rounding_writeoff_confirmed:false})),/rounding_not_allowed/);
+   const created=(await call(tx,ids.request,q))[0].result;
+   assert.equal((await call(tx,ids.request,q))[0].result.payment_link_id,created.payment_link_id);
+   await assert.rejects(tx.savepoint(sp=>call(sp,'00000000-0000-4000-8000-000000000099',q)),/active_link_exists|rounding_not_allowed/);
+   await tx`UPDATE installment_replacement_links SET provider_subscription_id='stored-provider' WHERE link_id=${created.payment_link_id}`;
+   for(const uid of ['stored-first','stored-first','stored-last','stored-last']) await tx`SELECT record_installment_replacement_receipt_v1(${created.payment_link_id},${uid},29666,'BYN',now(),'stored-provider')`;
+   assert.equal((await tx`SELECT count(*)::int n FROM payments_v2 WHERE provider_payment_id IN ('stored-first','stored-last') AND order_id=${ids.order}`)[0].n,2);
+   assert.equal((await tx`SELECT status FROM orders_v2 WHERE id=${ids.order}`)[0].status,'paid');
+   assert.deepEqual((await tx`SELECT * FROM subscriptions_v2 WHERE id=${gs.id}`)[0],gs);
+   assert.equal((await tx`SELECT count(*)::int n FROM installment_rounding_adjustments WHERE order_id=${ids.order}`)[0].n,1);
+   throw Error('stored rollback');
+ }),/stored rollback/);
+ console.log('stored contract: confirmation, replay, original order and GIFT access PASS');
  // Run concessions in a rolled-back transaction so legacy scenarios remain unchanged.
  await assert.rejects(one.begin(async tx=>{
    const rounded={...quote,payment_type:'subscription',schedule_minor:[29666,29666],remaining_minor:59332,rounding_minor:1,rounding_writeoff_confirmed:true};

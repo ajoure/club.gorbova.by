@@ -1,3 +1,4 @@
+import { validateZg27InstallmentContract } from './zg27-installments.ts';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { moneyMinor, repaymentBalance, RepaymentPlanError, repaymentSchedule } from './installment-repayment-plan.ts';
 import { loadInstallmentPaymentFamily } from './installment-payment-family-context.ts';
@@ -20,10 +21,17 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   graph?.sort((a:any,b:any)=>a.payment_number-b.payment_number);
   const scheduleBacked=!orderMeta?.installment&&!!graph?.length;
   if(scheduleBacked && graph.some((x:any)=>x.user_id!==order.user_id||x.currency!==order.currency))throw new RepaymentPlanError('payment_identity_mismatch');
-  const agreement = scheduleBacked ? {model:'schedule_backed_installment_v1',infinite:false,original_order_id:order.id,
+  let storedPlan = null;
+  if (!orderMeta?.installment && !graph?.length && orderMeta?.zg27_installment) {
+    try { storedPlan = validateZg27InstallmentContract(orderMeta.zg27_installment, order.product_id, order.tariff_id); }
+    catch { throw new RepaymentPlanError('installment_agreement_requires_review'); }
+    if (moneyMinor(order.final_price) !== storedPlan.total_minor || orderMeta.zg27_mandate_state !== 'setup_failed') throw new RepaymentPlanError('installment_snapshot_mismatch');
+  }
+  const agreement = storedPlan ? {model:'zg27_application_managed_v1',infinite:false,original_order_id:order.id,
+    effective_total_byn:storedPlan.total_minor/100,billing_cycles:storedPlan.amounts_minor.length,per_payment_byn:storedPlan.amounts_minor[0]/100,interval_days:30} : scheduleBacked ? {model:'schedule_backed_installment_v1',infinite:false,original_order_id:order.id,
     effective_total_byn:Number(order.final_price),billing_cycles:graph.length,per_payment_byn:Number(graph[0].amount),interval_days:30} : orderMeta?.installment;
   const manual = agreement?.model === 'historical_manual_installment';
-  if (orderMeta?.manual_review || !agreement || (!manual && !scheduleBacked && agreement.model !== 'bepaid_finite_subscription')
+  if (orderMeta?.manual_review || !agreement || (!manual && !scheduleBacked && !storedPlan && agreement.model !== 'bepaid_finite_subscription')
       || agreement.infinite !== false || agreement.original_order_id !== order.id) {
     throw new RepaymentPlanError('installment_agreement_requires_review');
   }
@@ -39,7 +47,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
   if(scheduleBacked&&graph?.some((x:any)=>x.subscription_id!==sub.id))throw new RepaymentPlanError('installment_snapshot_mismatch');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy JSON agreement is validated field by field below
   const subAgreement = (sub.meta as Record<string, any>)?.installment;
-  if (!manual && !scheduleBacked) for (const field of ['model', 'infinite', 'original_order_id', 'billing_cycles', 'per_payment_byn', 'effective_total_byn']) {
+  if (!manual && !scheduleBacked && !storedPlan) for (const field of ['model', 'infinite', 'original_order_id', 'billing_cycles', 'per_payment_byn', 'effective_total_byn']) {
     if (subAgreement?.[field] !== agreement[field]) throw new RepaymentPlanError('installment_snapshot_mismatch');
   }
   const { data: providers, error: providerError } = await db.from('provider_subscriptions')
@@ -60,7 +68,7 @@ export async function loadInstallmentRepaymentContext(db: SupabaseClient, orderI
       const owned=await db.from('installment_replacement_links').select('order_id,provider_subscription_id').eq('order_id',order.id);
       if(owned.error||providers.some(p=>!p.provider_subscription_id||!owned.data?.some(x=>x.order_id===order.id&&x.provider_subscription_id===p.provider_subscription_id)))throw new RepaymentPlanError('historical_manual_agreement_mismatch');
     }
-  } else if (!scheduleBacked && !providers?.length) throw new RepaymentPlanError('installment_provider_missing');
+  } else if (!scheduleBacked && !storedPlan && !providers?.length) throw new RepaymentPlanError('installment_provider_missing');
   if (providers.some(p => p.provider !== 'bepaid' || p.user_id !== order.user_id || p.order_id !== order.id)) {
     throw new RepaymentPlanError('installment_provider_identity_mismatch');
   }
