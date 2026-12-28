@@ -1,7 +1,7 @@
 name: Administrative MFA boundary
 on:
   pull_request:
-    paths: ['supabase/**', 'scripts/admin-mfa/**', 'tests/sql/fixtures/admin-mfa-helpers.sql', 'tests/edge/adminMfaGate.test.ts', '.github/workflows/admin-mfa-boundary.yml']
+    paths: ['supabase/**', 'src/lib/mcp/**', 'docs/auth/admin-mfa-*.json', 'package.json', 'package-lock.json', 'vite.config.ts', 'scripts/admin-mfa/**', 'tests/sql/fixtures/admin-mfa-helpers.sql', 'tests/edge/adminMfaGate.test.ts', '.github/workflows/admin-mfa-boundary.yml']
 permissions:
   contents: read
 jobs:
@@ -13,6 +13,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
       - run: node scripts/admin-mfa/wrap-entrypoints.mjs
       - run: npx vitest run tests/edge/adminMfaGate.test.ts
       - run: sudo apt-get update -qq && sudo apt-get install -y postgresql
