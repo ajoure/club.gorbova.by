@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import * as loginAlerts from "../../supabase/functions/system-health-full-check/admin-login-alert";
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -36,6 +37,8 @@ async function diagnose(flag?: boolean | string) {
     Deno: { env: { get: (key: string) => ({ SUPABASE_URL: 'https://fixture.test', SUPABASE_SERVICE_ROLE_KEY: 'fixture-service' })[key] },
       serve: (callback: typeof handler) => { handler = callback; } },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes('@supabase/supabase-js')) return { createClient: () => db };
       if (path.endsWith('/cors.ts')) return { corsHeaders: {} };
       if (path.endsWith('/payment-health-policy.ts')) return policy;

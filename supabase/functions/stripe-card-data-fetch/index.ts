@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // PATCH-STRIPE-CARD-DATA-ENRICHMENT-V2 — Approve A
 // stripe-card-data-fetch (thin wrapper over shared enrichment writer).
@@ -30,7 +31,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let raw: unknown;
@@ -80,4 +81,4 @@ Deno.serve(async (req) => {
   });
 
   return json({ ok: true, ...result });
-});
+}));

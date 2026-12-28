@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * Nightly reconcile of secondary product_access entitlements.
  *
@@ -113,7 +114,7 @@ function bumpBucket(b: OutcomeBuckets, a: SecondaryGrantAction) {
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -440,4 +441,4 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
-});
+}));

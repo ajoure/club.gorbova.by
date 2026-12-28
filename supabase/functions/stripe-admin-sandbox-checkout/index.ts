@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH Phase 2 (manual + currency-policy fix) — Admin-only Stripe Sandbox Checkout.
 //
 // Modes:
@@ -80,7 +81,7 @@ function safeStripeMessage(raw: string): string {
     .slice(0, 500);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { user, supabase } = await requireSuperAdmin(req);
@@ -396,4 +397,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

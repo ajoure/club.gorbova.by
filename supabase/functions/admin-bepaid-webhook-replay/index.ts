@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-bepaid-webhook-replay: Admin/cron-only endpoint to replay a webhook body
 // through the bepaid-webhook handler for DoD verification.
 // P3.0.1c: Secrets-only auth (no JWT), correct replay headers, audit_logs.
@@ -10,7 +11,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -156,7 +157,7 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));
 
 async function computeHash(text: string): Promise<string | null> {
   try {

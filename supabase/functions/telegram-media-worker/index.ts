@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { CB21_RELEASE_DIGEST } from "../_shared/cb21-release.ts";
@@ -112,7 +113,7 @@ interface MediaJob {
   updated_at: string;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -357,4 +358,4 @@ Deno.serve(async (req) => {
     }),
     { headers: { ...corsHeaders, "Content-Type": "application/json" } }
   );
-});
+}));

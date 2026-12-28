@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 — stripe-webhook
 // verify_jwt = false. Public endpoint. Stripe-Signature header verified against
 // vault-stored webhook_signing_secret (per account_code).
@@ -803,7 +804,7 @@ async function dispatch(event: StripeEvent, account_code: string): Promise<{ ord
   return { order_id: order_id_meta, note: 'no_handler_phase_2' };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') {
     return new Response('method_not_allowed', { status: 405, headers: corsHeaders });
@@ -928,4 +929,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

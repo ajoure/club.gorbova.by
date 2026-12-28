@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // One-shot campaign: notify users whose password reset emails may not have
 // arrived recently that delivery is restored, with a fresh personal recovery
 // link (24h). Idempotent by (to_email, template_code) in email_logs.
@@ -109,7 +110,7 @@ interface Req {
   dry_run?: boolean;
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve(withAdminMfaGate(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -248,4 +249,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

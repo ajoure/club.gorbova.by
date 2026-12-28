@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // READ-ONLY bePaid subscription pull
 // Strict contract: NO writes to subscriptions_v2 / provider_subscriptions / audit_logs / Telegram.
 // Used for H3.x-c-provider-pull diagnostic only.
@@ -26,7 +27,7 @@ function safeTracking(raw: unknown) {
   return { kind: parsed.kind, orderId: uuid(parsed.orderId), offerId: uuid(parsed.offerId), subscriptionV2Id: uuid(parsed.subscriptionV2Id) };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -175,4 +176,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

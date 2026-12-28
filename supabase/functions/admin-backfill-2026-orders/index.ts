@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildPurchaseSnapshot } from "../_shared/build-purchase-snapshot.ts";
 import { classifyPayment } from "./classifier.ts";
@@ -187,7 +188,7 @@ async function invokeFulfillment(
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   const startedAt = Date.now();
 
@@ -431,4 +432,4 @@ Deno.serve(async (req) => {
       duration_ms: Date.now() - startedAt,
     }, 500);
   }
-});
+}));

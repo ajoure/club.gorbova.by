@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import {
   createClient,
   type SupabaseClient,
@@ -635,7 +636,7 @@ async function importAuthenticatedCuratedSnapshot(
   return { status: existing ? "updated" : "created", documentId: saved.id };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { success: false, error: "Method not allowed" });
 
@@ -891,4 +892,4 @@ Deno.serve(async (req) => {
       error: error instanceof Error ? error.message : String(error),
     });
   }
-});
+}));

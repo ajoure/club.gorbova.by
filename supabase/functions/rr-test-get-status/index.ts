@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * rr-test-get-status (admin-only)
  *
@@ -22,7 +23,7 @@ import {
   rrGetOrderStatus,
 } from "../_shared/rr/rr-adapter.ts";
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
   if (req.method !== "POST") return errorResponse("method_not_allowed", 405);
 
@@ -114,4 +115,4 @@ Deno.serve(async (req: Request) => {
     status_internal: mapStatus(res.rrStatusRaw ?? ""),
     commission_minor: res.commissionMinor ?? null,
   });
-});
+}));

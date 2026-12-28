@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2.108.2";
 import { requireAdminSectionAccess } from "../_shared/admin-section-auth.ts";
 import { validRouteErrorDiagnostic } from "../_shared/route-error-diagnostic.ts";
@@ -10,7 +11,7 @@ function report(row: { id: string; meta: unknown } | null): StoredReport | null 
   if (!row || !validRouteErrorDiagnostic(row.meta)) return null;
   return { id: row.id, diagnostic: row.meta };
 }
-Deno.serve(req => handleReport(req, {
+Deno.serve(withAdminMfaGate(req => handleReport(req, {
   authenticate: req => requireAdminSectionAccess(req, admin, "deals", "view"),
   now: () => Date.now(),
   async slotId(actorId, minute) {
@@ -36,4 +37,4 @@ Deno.serve(req => handleReport(req, {
     if (error) throw new Error("read_failed");
     return report(data);
   },
-}));
+})));

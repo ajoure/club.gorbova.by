@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 4C — Company Sync Worker (deploy-only; not scheduled)
 // -----------------------------------------------------------------------------
 // Trust boundary:
@@ -77,7 +78,7 @@ async function fetchVaultSecret(url: string, srk: string): Promise<string> {
   return "";
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   const startedAt = Date.now();
 
   if (req.method === "OPTIONS") {
@@ -289,4 +290,4 @@ Deno.serve(async (req: Request) => {
     headers: { "Content-Type": "application/json" },
     status: 200,
   });
-});
+}));

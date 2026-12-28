@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Preorder writer (thin wrapper). Calls RPC create_preorder_deal_atomic
 // which atomically creates course_preregistrations + draft orders_v2.
 // No payments / subscriptions / access grants are created.
@@ -21,7 +22,7 @@ function json(status: number, body: unknown) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
@@ -113,4 +114,4 @@ Deno.serve(async (req) => {
   }
 
   return json(200, { success: true, ...result });
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { loadDeletionRemainingAccess } from './delete-access-policy.ts';
 import { readRefundProviderProof } from '../_shared/refund-provider-preflight.ts';
 import { readRefundSubscriptionScope } from '../_shared/refund-subscription-scope.ts';
@@ -223,7 +224,7 @@ async function updateGetCourseOrder(
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -2052,4 +2053,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-document-generate-strict (Sprint 11 C3)
 // ----------------------------------------------------------------------------
@@ -367,7 +368,7 @@ function fmtVal(v: any): string {
 const TEXT_DT = new Set(['string', 'text', 'email', 'phone']);
 const NUM_DT = new Set(['number', 'money', 'date', 'datetime']);
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -2581,4 +2582,4 @@ Deno.serve(async (req) => {
     console.error('canonical-document-generate-strict error:', e);
     return json({ error: e?.message || 'internal_error' }, 500);
   }
-});
+}));

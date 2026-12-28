@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // VOCHI webhook receiver (Phase 1).
 // Auth: shared secret в заголовке X-Vochi-Token, сверяется с
 //   integration_credentials.secrets.webhook_token для provider='vochi'
@@ -86,7 +87,7 @@ function mapEventToCallPatch(eventType: string, p: any) {
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -211,4 +212,4 @@ Deno.serve(async (req) => {
   );
 
   return json({ ok: true, call_id: callRow.id });
-});
+}));

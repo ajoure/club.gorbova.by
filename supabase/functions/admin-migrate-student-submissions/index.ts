@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // @ts-nocheck
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -122,7 +123,7 @@ async function loadProgressRows(client: any): Promise<Array<{ id: string; respon
   return rows;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -244,4 +245,4 @@ Deno.serve(async (req: Request) => {
     console.error("admin-migrate-student-submissions failed", error);
     return json({ error: "internal_error" }, 500);
   }
-});
+}));

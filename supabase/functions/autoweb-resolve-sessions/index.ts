@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // autoweb-resolve-sessions
 // Sprint A (PATCH-1): единая входная точка для лендинга/session selector автовебинара.
 // Возвращает ближайшие сессии для всех 4 режимов (one_time/scheduled/just_in_time/on_demand).
@@ -47,7 +48,7 @@ interface ScheduledSlot {
   ends_at: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -231,4 +232,4 @@ Deno.serve(async (req) => {
     console.error('[autoweb-resolve-sessions] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
-});
+}));

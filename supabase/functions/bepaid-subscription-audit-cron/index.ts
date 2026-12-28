@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { disableCardlessInternalRenewals, RENEWAL_AUDIT_RELEASE } from "./risk-policy.ts";
@@ -15,7 +16,7 @@ const corsHeaders = {
  * 2. Disable auto_renew for subscriptions without valid payment methods
  * 3. Create support tickets for any issues found
  */
-serve(async (req) => {
+serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -203,4 +204,4 @@ ${auditReport.external_audit.errors.length > 0 ? "- Проверить подк�
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -44,7 +45,7 @@ interface GrpLookupResult {
   raw?: GrpRow;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -218,4 +219,4 @@ Deno.serve(async (req: Request) => {
       }
     );
   }
-});
+}));

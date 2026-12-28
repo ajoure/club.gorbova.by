@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * site-form-upload — guest file upload для FormBlock на сайте.
  *
@@ -80,7 +81,7 @@ function isMimeAllowed(mime: string): boolean {
   return ALLOWED_MIME_PREFIXES.some((p) => m.startsWith(p));
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -191,4 +192,4 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

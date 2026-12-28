@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH 0 — Diagnose endpoint для ManyChat.
 // Два режима:
 //   1) POST с ManyChat webhook payload → логирует headers + body в manychat_diagnose_log
@@ -73,7 +74,7 @@ async function callManychat(path: string): Promise<Record<string, unknown>> {
   }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -253,4 +254,4 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     },
   );
-});
+}));

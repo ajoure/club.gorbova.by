@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27Checkout, Zg27CheckoutError, type Zg27InvoiceAccessContext } from '../_shared/zg27-checkout-guard.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 /**
@@ -102,7 +103,7 @@ function buildRequisitesSnapshot(row: Record<string, unknown>) {
   return snap;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -487,4 +488,4 @@ Deno.serve(async (req) => {
   };
   await finishCheckoutAttempt(admin, checkoutClaim.attemptId, documentId ? 'ready' : 'failed', readyResult);
   return json(readyResult);
-});
+}));

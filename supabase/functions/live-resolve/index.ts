@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { isValidMonthKey } from '../_shared/check-month-purchase.ts';
 import {
@@ -22,7 +23,7 @@ interface AccessRule {
   tariff_id: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -433,7 +434,7 @@ Deno.serve(async (req) => {
     console.error('[live-resolve] Unexpected error:', err);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
-});
+}));
 
 // autoCreateSession removed — sessions are created ONLY in live-token-validate
 

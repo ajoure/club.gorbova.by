@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { hasValidAccessBatch } from '../_shared/accessValidation.ts';
 import { logAutomatedTelegramMessage } from '../_shared/log-automated-telegram.ts';
@@ -37,7 +38,7 @@ function extractInviteCode(link: string): string {
   return link.split('/').pop() || link;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -489,4 +490,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

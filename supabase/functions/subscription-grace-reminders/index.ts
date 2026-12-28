@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasCommercialAccess } from '../_shared/accessValidation.ts';
 import { greetPrefix } from '../_shared/recipient-name.ts';
@@ -306,7 +307,7 @@ async function markAsExpiredReentry(
   console.log(`Subscription ${subId}: marked as expired_reentry, was_club_member=true`);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -612,4 +613,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

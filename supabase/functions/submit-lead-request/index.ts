@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // deno-lint-ignore-file no-explicit-any
 // Public endpoint: submit a lead request from a product page or a SitePage ButtonSection.
 //
@@ -74,7 +75,7 @@ function jsonResponse(body: unknown, status: number, headers: HeadersInit) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   const origin = req.headers.get("origin");
   const cors = corsHeaders(origin);
 
@@ -414,4 +415,4 @@ Deno.serve(async (req) => {
     200,
     cors,
   );
-});
+}));

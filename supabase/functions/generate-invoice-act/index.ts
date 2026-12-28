@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { encode } from "https://deno.land/std@0.190.0/encoding/base64.ts";
 
@@ -100,7 +101,7 @@ async function getTelegramBotToken(supabase: any): Promise<string | null> {
   return bot?.bot_token_encrypted || null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -464,7 +465,7 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));
 
 // Email template
 function generateEmailTemplate(data: {

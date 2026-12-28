@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * rr-admin-deliver-test-webhook (admin-only, test-mode only)
  *
@@ -59,7 +60,7 @@ async function sha256Short(text: string): Promise<string> {
     .slice(0, 16);
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
   if (req.method !== "POST") return errorResponse("method_not_allowed", 405);
 
@@ -196,4 +197,4 @@ Deno.serve(async (req: Request) => {
       body: respJson ?? { text_short: respText.slice(0, 200) },
     },
   });
-});
+}));

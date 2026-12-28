@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // reference: deno.land/x/types/index.d.ts
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -17,7 +18,7 @@ function json(res: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const startTime = Date.now();
@@ -627,4 +628,4 @@ Deno.serve(async (req) => {
     console.error("[nightly-payments-invariants] Fatal error:", e);
     return json({ error: e?.message || "Unknown error", duration_ms: Date.now() - startTime }, 500);
   }
-});
+}));

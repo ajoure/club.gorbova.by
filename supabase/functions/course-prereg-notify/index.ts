@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { extractFirstName } from "../_shared/recipient-name.ts";
@@ -16,7 +17,7 @@ interface PreregistrationData {
   tariff_name?: string;
 }
 
-serve(async (req: Request) => {
+serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -138,7 +139,7 @@ ${data.tariff_name ? `📦 *Тариф:* ${escapeMarkdown(data.tariff_name)}` : 
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
 
 function escapeMarkdown(text: string): string {
   // Escape special characters for MarkdownV2

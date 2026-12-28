@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import type { CustdevDb } from "../_shared/custdev-storage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.108.2";
 import { corsHeaders } from "../_shared/cors.ts";
@@ -5,7 +6,7 @@ import { AI_MODEL } from "../_shared/custdev-workspace.ts";
 import { CUSTDEV_RELEASE, handleCustdev } from "./handler.ts";
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: {...corsHeaders,"X-Custdev-Release":CUSTDEV_RELEASE} });
   }
@@ -79,4 +80,4 @@ Deno.serve(async (req: Request) => {
       }
     },
   });
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.108.2";
 import { corsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
 import { resolveCanonicalPayload } from "../_shared/document-render.ts";
@@ -209,7 +210,7 @@ function timingSafeEqual(a: string, b: string): boolean {
   return difference === 0;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
 
   const workerSecret = Deno.env.get("CRM_AUTOMATION_WORKER_SECRET") ?? "";
@@ -943,4 +944,4 @@ Deno.serve(async (req: Request) => {
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-});
+}));

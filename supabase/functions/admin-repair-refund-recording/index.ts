@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH-REFUND-SOT-RPC-RECOVERY-2026-05
 //
 // Узкая admin-only функция для восстановления локальной записи возврата
@@ -53,7 +54,7 @@ interface RepairCandidate {
   manual_review_reason: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -308,4 +309,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

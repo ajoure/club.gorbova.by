@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27Checkout, Zg27CheckoutError, requireZg27Recipient } from '../_shared/zg27-checkout-guard.ts';
 import { requireZg27InstallmentExecution } from '../_shared/zg27-installments.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -102,7 +103,7 @@ async function grantTrialAccessAsService(
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -1499,4 +1500,4 @@ Deno.serve(async (req) => {
       flow: 'unexpected_error',
     }, 'payment_service_error');
   }
-});
+}));

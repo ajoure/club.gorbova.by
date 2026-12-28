@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
@@ -12,7 +13,7 @@ interface DailySummaryRequest {
   force?: boolean;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -330,4 +331,4 @@ ${messagesText.slice(0, 15000)}
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

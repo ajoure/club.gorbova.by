@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 // Executes both production handlers against in-memory DB/model services.
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -58,8 +59,8 @@ function harness(options: { adapter?: boolean; output?: unknown; authenticated?:
     resolveAiAccess: async () => ({ tier: 'full', is_admin: true }), isModeAllowed: () => ({ allowed: options.allowed !== false, reason: '107NK_not_in_tier' }) };
   const source = readFileSync(`supabase/functions/${options.adapter ? 'mns-response-generator' : 'gorbova-ai-chat'}/index.ts`, 'utf8').replace(/^import[^;]+;\s*/gm, '');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  new Function('Deno', ...Object.keys(injected), js)(
-    { env: { get: (key: string) => key === 'SUPABASE_URL' ? 'https://test.invalid' : 'test-only' }, serve: (fn: typeof handler) => { handler = fn; } }, ...Object.values(injected));
+  new Function('Deno', ...Object.keys(injected), 'withAdminMfaGate', js)(
+    { env: { get: (key: string) => key === 'SUPABASE_URL' ? 'https://test.invalid' : 'test-only' }, serve: (fn: typeof handler) => { handler = fn; } }, ...Object.values(injected), withFixtureAdminMfaGate);
   return { saved, writes, fetch, call: (extra: any = {}, auth = true) => handler(new Request('https://test.invalid', { method: 'POST', headers: auth ? { Authorization: 'Bearer original-test-user' } : {}, body: JSON.stringify(options.adapter ? { requestText: 'Запрос МНС от 01.10.2026 №1: просим предоставить документы.', ...extra } : { mode: 'prompt', prompt_id: 'current', messages: [{ role: 'user', content: 'Просим предоставить документы по хозяйственным операциям.' }], ...extra }) })) };
 }
 

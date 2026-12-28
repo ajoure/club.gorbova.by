@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -31,7 +32,7 @@ function harness(enabled = true, confirmed = true, webinar = false) {
     "./questionnaire-contacts.ts": { isQuestionnaireContactField } };
   runInNewContext(compiled, { exports: {}, Request, Response, console,
     Deno: { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
-    require: (name: string) => name.startsWith("https://esm.sh/") ? { createClient: () => admin } : imports[name as keyof typeof imports],
+    require: (name: string) => name.endsWith('/admin-mfa-gate.ts') ? { withAdminMfaGate: withFixtureAdminMfaGate } : (name.startsWith("https://esm.sh/") ? { createClient: () => admin } : imports[name as keyof typeof imports]),
   });
   const send = (changes = {}, token = true) => handler(new Request("https://example.invalid", {
     method: "POST", headers: token ? { Authorization: "Bearer owner-session" } : {}, body: JSON.stringify({

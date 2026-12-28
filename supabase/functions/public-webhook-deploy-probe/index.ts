@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // public-webhook-deploy-probe
 // ============================================================
 // Canary Edge Function для PATCH-LOVABLE-PUBLIC-WEBHOOK-DEPLOY-V1.
@@ -32,7 +33,7 @@ const corsHeaders = {
 
 const PROBE_MARKER = "public-webhook-deploy-v1";
 
-Deno.serve((req: Request) => {
+Deno.serve(withAdminMfaGate((req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -48,4 +49,4 @@ Deno.serve((req: Request) => {
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-});
+}));

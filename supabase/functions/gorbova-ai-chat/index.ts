@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { hasCurrentMnsCorpus, mnsReplyFollowsLaw, mnsReplyNeedsClarification, mnsCurrentLawInstruction, mnsOutputIsCurrent, mnsCorpusFingerprint, mnsNumberedDecreeSources, mnsNumberedSourceInstruction, mnsCheckDecreeCitations, MNS_SCENARIO_CODE, MNS_LAW_BASELINE, MNS_UNAVAILABLE, MNS_REJECTED } from './mns-current-law.ts';
 import { persistAiChatExchange } from '../_shared/ai-chat-persistence.ts';
 import { writeAccessAudit } from './access-audit.ts';
@@ -117,7 +118,7 @@ function stripNonContentMarkers(text: string): string {
   return (text || '').replace(NON_CONTENT_MARKER_PATTERN, '').trim();
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -798,4 +799,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

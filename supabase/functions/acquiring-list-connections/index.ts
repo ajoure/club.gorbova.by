@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 — acquiring-list-connections
 // Returns connections + capability snapshot. NEVER returns secret values.
 // Augments each row with has_secret_key / has_webhook_secret booleans by checking Vault.
@@ -6,7 +7,7 @@ import { corsHeaders, handleCorsPreflightRequest, jsonResponse, errorResponse } 
 import { requireSuperAdmin } from '../_shared/acquiring/auth-guard.ts';
 import { hasAcquiringVaultSecret } from '../_shared/acquiring/vault.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -31,4 +32,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

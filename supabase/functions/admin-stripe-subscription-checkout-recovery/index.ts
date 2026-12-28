@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // One-off recovery: materialize Stripe subscription checkout for a hardcoded session.
 // Hardcoded session_id + idempotent helper => safe to call.
 // Will return already_materialized on subsequent calls.
@@ -11,7 +12,7 @@ const ALLOWED_SESSIONS = new Set<string>([
   'cs_live_a1Div6ZmYLt6VOpbmdE6VdDOKqXKP9aP3VOVF7HotCokKoQqGZTvjroZHV',
 ]);
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -39,4 +40,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

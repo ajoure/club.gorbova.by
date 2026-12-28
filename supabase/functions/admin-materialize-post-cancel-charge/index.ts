@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { classifyPostCancelCharge } from "./post_cancel_charge.ts";
 import {
@@ -83,7 +84,7 @@ async function readProtectedAccessState(supabase: any, userId: string) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -617,4 +618,4 @@ Deno.serve(async (req) => {
     console.error("[admin-materialize-post-cancel-charge]", error);
     return json({ error: String((error as Error)?.message || error) }, 500);
   }
-});
+}));

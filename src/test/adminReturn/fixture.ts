@@ -78,6 +78,7 @@ export function authFixture(lock?: <R>(name: string, timeout: number, work: () =
     }
     if (u.pathname === "/auth/v1/verify") return reply(options.otpNoSession ? { msg: "synthetic confirmation without session" } : register(session(TARGET)));
     if (u.pathname.startsWith("/rest/v1/")) {
+      if (u.pathname.endsWith("admin_mfa_status")) return reply({ allowed: true, required: false, recovery: false });
       if (s?.user.id === OPERATOR && !u.pathname.endsWith("profiles")) await options.permissionWait;
       if (options.permissionError && s?.user.id === OPERATOR) return reply({ message: "synthetic permission failure" }, 403);
       if (u.pathname.endsWith("get_user_permissions")) return reply([]);

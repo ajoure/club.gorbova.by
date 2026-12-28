@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH: Instagram inbound media playback fix + SSRF hardening (A″).
 // Server-side proxy/rehost для нестабильных Instagram CDN URL (lookaside, fbcdn, cdninstagram).
 // Скачивает media → кладёт в storage telegram-media → возвращает stable signed URL (TTL 7d).
@@ -169,7 +170,7 @@ function ctAllowed(ct: string): boolean {
   return ALLOWED_CT_PREFIXES.some((p) => c.startsWith(p));
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -394,4 +395,4 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
-});
+}));

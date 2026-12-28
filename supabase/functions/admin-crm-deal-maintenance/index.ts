@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { requireSuperAdmin } from '../_shared/acquiring/auth-guard.ts';
 import { handleCorsPreflightRequest, jsonResponse, errorResponse } from '../_shared/cors.ts';
@@ -5,7 +6,7 @@ import { previewRoutingRepair, type RepairOrder } from '../_shared/crm-routing-r
 
 /** Internal maintenance only: bounded previews, explicit reviewed batches,
  * exact fingerprints. No payments, access grants, provider calls or messages. */
-Deno.serve(async(req)=>{
+Deno.serve(withAdminMfaGate(async(req)=>{
   if(req.method==='OPTIONS') return handleCorsPreflightRequest();
   try {
     const serviceKey=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -43,4 +44,4 @@ Deno.serve(async(req)=>{
     return errorResponse(message.startsWith('unauthorized') ? 'unauthorized' : message.startsWith('forbidden') ? 'forbidden' : message,
       message.startsWith('unauthorized') ? 401 : message.startsWith('forbidden') ? 403 : 409);
   }
-});
+}));

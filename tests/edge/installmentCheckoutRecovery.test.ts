@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { it, expect, vi } from 'vitest';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ function fixture(value:any=remote,ownership:any=owned){
  const fetch=vi.fn(async()=>({ok:true,json:async()=>value}));
  class PlanError extends Error{constructor(code:string){super(code);}}
  const code=ts.transpileModule(readFileSync('supabase/functions/_shared/installment-checkout-recovery.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- runInNewContext(code,{exports,fetch,AbortSignal,require:(id:string)=>id.includes('credentials')?{getBepaidCredsStrict:async()=>({}),isBepaidCredsError:()=>false,createBepaidAuthHeader:()=> 'synthetic-auth'}:{RepaymentPlanError:PlanError}});
+ runInNewContext(code,{exports,fetch,AbortSignal,require:(id:string)=>id.endsWith('/admin-mfa-gate.ts') ? { withAdminMfaGate: withFixtureAdminMfaGate } : (id.includes('credentials')?{getBepaidCredsStrict:async()=>({}),isBepaidCredsError:()=>false,createBepaidAuthHeader:()=> 'synthetic-auth'}:{RepaymentPlanError:PlanError})});
  const rpc=vi.fn(async()=>({data:{success:true,recovery:'second_admin_required'},error:null}));
  const db={rpc,from:(table:string)=>{const q:any={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:table==='payment_links'?link:ownership,error:null})};return q;}};
  return {helper:exports,fetch,db,rpc};

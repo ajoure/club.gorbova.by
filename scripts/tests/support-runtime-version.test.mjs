@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -21,7 +22,7 @@ for(const name of ['telegram-admin-chat','contact-center-assignment-notify']) {
    if(cache.has(url.href))return cache.get(url.href);
    const source=readFileSync(url,'utf8');const exports={};cache.set(url.href,exports);
    const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-   vm.runInNewContext(js,{
+   vm.runInNewContext(js,{withAdminMfaGate:withFixtureAdminMfaGate,
     exports,module:{exports},require:(id)=>id.startsWith('npm:@supabase/')?{createClient:()=>client}:load(new URL(id,url)),
     Deno:{serve:(fn)=>{handler=fn;},env:{get:()=> 'synthetic-not-a-key'}},
     Response,Request,Headers,FormData,Blob,URL,TextEncoder,TextDecoder,AbortSignal,

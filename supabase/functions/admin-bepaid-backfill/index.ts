@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // edge function: admin-bepaid-backfill
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -210,7 +211,7 @@ function createBepaidAuthHeader(creds: { shop_id: string; secret_key: string }) 
   return `Basic ${token}`;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const startTime = Date.now();
@@ -578,4 +579,4 @@ Deno.serve(async (req) => {
     console.error("[backfill] Fatal error:", e);
     return json({ error: e?.message || "Unknown error", duration_ms: Date.now() - startTime }, 500);
   }
-});
+}));

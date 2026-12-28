@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { funnelHash } from '../_shared/telegram-funnel.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -55,7 +56,7 @@ function pixelResponse(status = 200): Response {
   });
 }
 
-Deno.serve(async (request) => {
+Deno.serve(withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405 });
@@ -128,4 +129,4 @@ Deno.serve(async (request) => {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
   }
-});
+}));

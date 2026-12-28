@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // crm-task-notify-worker
 // Tick-worker: 1) планирует pending-уведомления (reminder/overdue) на основе due_at/remind_at;
 // 2) доставляет pending-уведомления в Telegram через primary bot;
@@ -95,7 +96,7 @@ async function sendTelegram(
   }
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
 
   const supabase = createClient(SUPABASE_URL, SERVICE_ROLE, {
@@ -257,4 +258,4 @@ Deno.serve(async (req: Request) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   }
-});
+}));

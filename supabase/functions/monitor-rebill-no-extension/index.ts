@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * monitor-rebill-no-extension
  *
@@ -90,7 +91,7 @@ interface Candidate {
   covered: boolean;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -377,7 +378,7 @@ Deno.serve(async (req) => {
       },
     );
   }
-});
+}));
 
 /**
  * Coverage по user+product:

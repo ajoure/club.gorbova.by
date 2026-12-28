@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 5-B — admin-stripe-price-lookup
 //
 // Thin read-only Stripe Price lookup for the Offer Acquiring Settings UI.
@@ -41,7 +42,7 @@ function json(status: number, body: unknown) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
 
@@ -123,4 +124,4 @@ Deno.serve(async (req) => {
     recurring: price.recurring,
     unit_amount: price.unit_amount,
   });
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -12,7 +13,7 @@ const corsHeaders = {
  * Uses live_event_notification_log as the SoT for recipients —
  * no re-querying of audience. Same users, same channels only.
  */
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -226,7 +227,7 @@ Deno.serve(async (req) => {
     failed,
     skipped,
   });
-});
+}));
 
 function jsonRes(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

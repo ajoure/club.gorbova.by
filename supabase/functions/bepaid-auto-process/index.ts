@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { settleSubv2StatementReceipt } from '../_shared/bepaid-subv2-receipt.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import { queueProviderSubscriptionId } from "../_shared/bepaid-canonical-recovery.ts";
@@ -242,7 +243,7 @@ function extractOfferIdFromTrackingId(trackingId: string | null): string | null 
   return null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1228,4 +1229,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

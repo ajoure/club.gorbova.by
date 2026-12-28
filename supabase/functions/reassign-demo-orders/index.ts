@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -14,7 +15,7 @@ const EMAIL_TO_PROFILE_MAP: Record<string, { profileId: string; name: string }> 
   "marinastaravoitova@mail.ru": { profileId: "532e7039-7ffb-4ffc-a9f8-96a8951e9be2", name: "Ворфоломеева Марина" },
 };
 
-serve(async (req) => {
+serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -250,4 +251,4 @@ serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

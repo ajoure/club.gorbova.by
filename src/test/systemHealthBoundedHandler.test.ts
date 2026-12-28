@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from "../../supabase/functions/_shared/admin-mfa-gate";
 import * as loginAlerts from "../../supabase/functions/system-health-full-check/admin-login-alert";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -91,6 +92,7 @@ function fixture(options: { savedCritical?: boolean; fetchError?: boolean; teleg
       PRIMARY_TELEGRAM_BOT_TOKEN: options.telegram ? "fixture-bot" : undefined })[k] },
       serve: (fn: typeof handler) => { handler = fn; } }, require(path: string) {
       if (path.includes("supabase-js")) return { createClient: () => db };
+      if (path.endsWith("/admin-mfa-gate.ts")) return { withAdminMfaGate };
       if (path.endsWith("/cors.ts")) return { corsHeaders: {} };
       if (path.endsWith("/caller-user.ts")) return { getCallerUserId: async () => options.staff ? uuid(960) : null };
       if (path.endsWith("/bepaid-credentials.ts")) return { getBepaidCredsStrict: () => { throw new Error("No candidates: credentials must not load"); }, isBepaidCredsError: () => false };

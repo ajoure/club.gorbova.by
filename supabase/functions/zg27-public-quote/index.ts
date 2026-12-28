@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { calculateInstallmentPlan } from '../_shared/calculate-installment-plan.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { handleCorsPreflightRequest, jsonResponse, errorResponse, corsHeaders } from '../_shared/cors.ts';
@@ -70,4 +71,4 @@ export async function handleZg27Quote(req: Request, db: any): Promise<Response> 
   }
 }
 
-Deno.serve((req) => handleZg27Quote(req, createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)));
+Deno.serve(withAdminMfaGate((req) => handleZg27Quote(req, createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!))));

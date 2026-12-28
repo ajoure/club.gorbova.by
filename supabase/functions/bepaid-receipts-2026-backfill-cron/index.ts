@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * bepaid-receipts-2026-backfill-cron (v3)
  *
@@ -66,7 +67,7 @@ function preClassify(meta: Record<string, any> | null, providerPaymentId: string
   return null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -315,6 +316,6 @@ Deno.serve(async (req) => {
     JSON.stringify({ success: true, batch_id: BATCH_ID, duration_ms: durationMs, ...metrics }),
     { headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
-});
+}));
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }

@@ -1,4 +1,5 @@
-import { ReactNode, useState } from "react";
+import { MfaRecoveryContext } from "./MfaRecoveryContext";
+import { ReactNode, useContext, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { AdminMfaPanel } from "./AdminMfaPanel";
 
@@ -14,9 +15,10 @@ function needsChallenge(session: ReturnType<typeof useAuth>["session"]): boolean
 
 export function AdminMfaGate({ children }: { children: ReactNode }) {
   const { session } = useAuth();
+  const recovery = useContext(MfaRecoveryContext);
   // A different identity starts a fresh subtree. Token refresh for the same
   // identity keeps forms/dialogs mounted unless it actually requires a code.
-  return <IdentityGate key={session?.user.id} challenge={needsChallenge(session)}>{children}</IdentityGate>;
+  return <IdentityGate key={session?.user.id} challenge={!recovery && needsChallenge(session)}>{children}</IdentityGate>;
 }
 function IdentityGate({ children, challenge }: { children: ReactNode; challenge: boolean }) {
   const [, recheck] = useState(0);

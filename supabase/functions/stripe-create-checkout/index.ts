@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27Checkout, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 // Phase 2 — stripe-create-checkout
 // Admin-only entrypoint to create a Stripe Checkout Session for an existing test order.
@@ -44,7 +45,7 @@ interface CreateBody {
   save_payment_method?: boolean;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -266,4 +267,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

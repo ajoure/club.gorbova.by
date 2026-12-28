@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { corsHeaders } from "../_shared/cors.ts";
 import { requireSuperAdmin } from "../_shared/acquiring/auth-guard.ts";
 
@@ -20,7 +21,7 @@ const MODULE_SHORT_NAMES: Record<string, string> = {
   '9187db54-8f57-42eb-bbcb-d7103d2459a9': 'Общепит',
 };
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -370,4 +371,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-});
+}));

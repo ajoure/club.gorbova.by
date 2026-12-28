@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // call-transcribe-summarize
@@ -40,7 +41,7 @@ async function fetchRecordingBase64(url: string, vochiToken?: string | null) {
   return await fetchAudioBase64(finalUrl);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
@@ -146,4 +147,4 @@ Deno.serve(async (req) => {
     } catch {}
     return jsonResponse({ error: msg }, 500);
   }
-});
+}));

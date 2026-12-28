@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { validateZg27HostedMeta } from '../_shared/zg27-hosted-installments.ts';
 import { assertZg27Checkout, requireZg27Recipient, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
@@ -18,7 +19,7 @@ import { resolvePublicReturnOrigin } from '../_shared/access-alias-origin.ts';
 import { createExistingInstallmentCheckout } from '../_shared/existing-installment-checkout.ts';
 import { RepaymentPlanError } from '../_shared/installment-repayment-plan.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflightRequest();
   }
@@ -574,4 +575,4 @@ Deno.serve(async (req) => {
     console.error('[public-checkout] Unexpected error:', error);
     return errorResponse('Internal server error', 500);
   }
-});
+}));

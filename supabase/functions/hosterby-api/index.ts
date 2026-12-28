@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -314,7 +315,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 // ============================================================
 // Main handler
 // ============================================================
-serve(async (req) => {
+serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1424,4 +1425,4 @@ serve(async (req) => {
     console.error("[hosterby-api] Unhandled error:", msg);
     return jsonResp({ success: false, error: "Внутренняя ошибка сервера" }, 500);
   }
-});
+}));

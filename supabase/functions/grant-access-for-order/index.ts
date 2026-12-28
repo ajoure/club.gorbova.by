@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { loadGrantReplayState } from './replay_guard.ts';
 import { requireZg27ReadySubscription } from '../_shared/zg27-subscription.ts';
 import { zg27FixedEnd, cappedZg27Merge } from '../_shared/zg27-access-policy.ts';
@@ -231,7 +232,7 @@ async function getRecurringAmount(order: any, supabase: any): Promise<number> {
   return recurringAmount;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -2737,7 +2738,7 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
 
 async function triggerOrderPurchasedNotification(orderId: string): Promise<void> {
   const notifyUrl = Deno.env.get('SUPABASE_URL');

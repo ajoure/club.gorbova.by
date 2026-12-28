@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   BANK_STATEMENT_ANALYZER_SECTION_CODE,
@@ -125,7 +126,7 @@ async function lookupUnp(supabaseUrl: string, serviceKey: string, unp: string, d
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
   try {
@@ -197,4 +198,4 @@ Deno.serve(async (req) => {
     }
     return json({ error: "Не удалось обработать выписку. Попробуйте другой файл или повторите позже." }, 500);
   }
-});
+}));

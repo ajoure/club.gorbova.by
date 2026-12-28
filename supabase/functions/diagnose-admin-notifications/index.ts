@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { resolveAdminProfileName } from '../_shared/admin-profile-name.ts';
 
@@ -12,7 +13,7 @@ interface DiagnoseRequest {
   dry_run?: boolean; // true = just show what would be sent, don't actually send
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -290,4 +291,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

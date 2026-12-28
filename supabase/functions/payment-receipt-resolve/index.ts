@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Resolve a provider receipt at click time.
 //
 // Stripe hosted receipt URLs expire. This endpoint therefore never returns a
@@ -241,7 +242,7 @@ function productionDeps(supabase: SupabaseClient): ReceiptResolverDeps {
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ ok: false, error: 'INVALID_REQUEST' }, 400);
 
@@ -269,4 +270,4 @@ Deno.serve(async (req) => {
   } catch {
     return json({ ok: false, error: 'INTERNAL_ERROR' }, 500);
   }
-});
+}));

@@ -1,8 +1,9 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const load=async(path,names,deps={})=>new Function(...Object.keys(deps),transpile((await readFile(new URL(path,import.meta.url),'utf8')).replace(/^import .*;\n/gm,'').replace(/export /g,''))+';return {'+names+'};')(...Object.values(deps));
+const load=async(path,names,deps={})=>new Function(...Object.keys(deps),'withAdminMfaGate', transpile((await readFile(new URL(path,import.meta.url),'utf8')).replace(/^import .*;\n/gm,'').replace(/export /g,''))+';return {'+names+'};')(...Object.values(deps), withFixtureAdminMfaGate);
 const {parseTelegramFunnelSegment}=await load('../../supabase/functions/_shared/telegram-funnel-segments.ts','parseTelegramFunnelSegment');
 const {parseBroadcastEmailActivity,assertBroadcastEmailActivityReady}=await load('../../supabase/functions/websms-send/broadcastEmailActivity.ts','parseBroadcastEmailActivity,assertBroadcastEmailActivityReady');
 const guards=await load('../../supabase/functions/_shared/broadcast-guards.ts','evaluateBroadcastGuards',{parseTelegramFunnelSegment,parseBroadcastEmailActivity});
@@ -24,7 +25,7 @@ function fixture({staff=true,employee=false,valid=true,emailVersion=1,emailVersi
  const user={auth:{getUser:async()=>valid?{data:{user:{id}}}:{error:{code:'invalid'}}}};
  const createClient=(_url,key)=>key==='service'?db:user;
  const functions={createClient,evaluateWebinarBroadcastGuards,validateSmsAudienceFilters,assertBroadcastEmailActivityReady,auditBlockedAttempt:async()=>{},normalizeSmsPhone:()=>null,smsConfiguration:async()=>({token:'synthetic'}),sendSmsByTransport:async()=>{provider++;throw Error('Unexpected send');},drainSmsBroadcastQueue:async()=>{drained++;return{};},smsDispatchSummary:async()=>({sent:0,queued:0,unknown:1,sms_ids:[id]}),checkSmsDelivery:async()=>{provider++;return'delivered';},resolveSmsAudience:async()=>{selected++;return[{profile_id:'p1'},{profile_id:'p2'}];},Deno:{env:{get:key=>({SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'service',SUPABASE_ANON_KEY:'anon',BROADCAST_INTERNAL_SECRET:'synthetic-internal'}[key])},serve:value=>{handler=value;}}};
- new Function(...Object.keys(functions),code)(...Object.values(functions));
+ new Function(...Object.keys(functions),'withAdminMfaGate', code)(...Object.values(functions), withFixtureAdminMfaGate);
  return {updates,get enqueued(){return enqueued;},get versionChecked(){return versionChecked;},get selected(){return selected;},get provider(){return provider;},get drained(){return drained;},call:(body,headers={Authorization:'Bearer synthetic'})=>handler(new Request('https://example.invalid/websms-send',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}))};
 }
 let passes=0;

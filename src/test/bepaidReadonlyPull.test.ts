@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -28,6 +29,8 @@ function harness(admin = false) {
     exports: {}, Response, Request, Date, AbortSignal, fetch,
     Deno: { serve: (callback: typeof handler) => { handler = callback; }, env: { get: (key: string) => key === 'SUPABASE_URL' ? 'https://example.test' : 'test-service' } },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes('@supabase/supabase-js')) return { createClient: () => client };
       if (path.includes('bepaid-credentials')) return { getBepaidCredsStrict: creds, isBepaidCredsError: () => false, createBepaidAuthHeader: () => 'Basic test-only' };
       if (path.includes('payments-reconcile-auth')) return { authorizePaymentsReconcile };

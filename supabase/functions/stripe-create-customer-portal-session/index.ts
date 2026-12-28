@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 3.3 — Stripe Customer Portal Session (self-service)
 //
 // Жёсткие правила:
@@ -99,7 +100,7 @@ async function writeAudit(
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') {
     return json({ error: 'method_not_allowed' }, 405);
@@ -295,4 +296,4 @@ Deno.serve(async (req) => {
   });
 
   return json({ url: portal_url });
-});
+}));

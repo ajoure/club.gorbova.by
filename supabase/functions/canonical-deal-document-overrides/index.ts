@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-deal-document-overrides
 // ----------------------------------------------------------------------------
@@ -44,7 +45,7 @@ function json(b: unknown, s = 200) {
   return new Response(JSON.stringify(b), { status: s, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -211,4 +212,4 @@ Deno.serve(async (req) => {
   } catch (e: any) {
     return json({ error: e?.message || String(e) }, 500);
   }
-});
+}));

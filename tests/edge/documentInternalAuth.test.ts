@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -28,8 +29,8 @@ it('rejects a forged service role before reading any package session in the real
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const db = { auth: { getUser: async () => ({ data: { user: null }, error: { message: 'invalid token' } }) },
     from: () => { reads++; throw new Error('Must not read session'); } };
-  new Function('Deno', 'createClient', 'isTrustedDocumentServiceCall', js)(
-    { env: { get: () => key }, serve: (fn: typeof handler) => { handler = fn; } }, () => db, isTrustedDocumentServiceCall,
+  new Function('Deno', 'createClient', 'isTrustedDocumentServiceCall', 'withAdminMfaGate', js)(
+    { env: { get: () => key }, serve: (fn: typeof handler) => { handler = fn; } }, () => db, isTrustedDocumentServiceCall, withFixtureAdminMfaGate,
   );
   const response = await handler(new Request('https://test.invalid', { method: 'POST',
     headers: { authorization: 'Bearer forged.' + btoa('{"role":"service_role"}') + '.forged', 'x-internal-call': marker },
@@ -49,8 +50,8 @@ it('rejects a trusted request with no session owner before any batch or audit wr
   } };
   const source = readFileSync('supabase/functions/ai-generate-document-package/index.ts', 'utf8').replace(/^import[^;]+;\s*/gm, '');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  new Function('Deno', 'createClient', 'isTrustedDocumentServiceCall', js)(
-    { env: { get: () => key }, serve: (fn: typeof handler) => { handler = fn; } }, () => db, isTrustedDocumentServiceCall,
+  new Function('Deno', 'createClient', 'isTrustedDocumentServiceCall', 'withAdminMfaGate', js)(
+    { env: { get: () => key }, serve: (fn: typeof handler) => { handler = fn; } }, () => db, isTrustedDocumentServiceCall, withFixtureAdminMfaGate,
   );
   const response = await handler(new Request('https://test.invalid', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'x-internal-call': marker }, body: JSON.stringify({ package_session_id: 'session', run_mode: 'external_submit' }) }));
   expect(response.status).toBe(400); expect(await response.json()).toEqual({ error: 'profile_not_found' });

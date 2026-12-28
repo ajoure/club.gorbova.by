@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { emailRunProgress, emailDispatchClaim, emailDispatchCompletion } from './emailRunProgress.ts';
 import { drainFunnelQueue } from '../_shared/telegram-funnel.ts';
 import { resolveWebinarBroadcastCounts } from "./webinarRegistration.ts";
@@ -91,7 +92,7 @@ function jsonRes(payload: unknown, init?: ResponseInit) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -767,7 +768,7 @@ Deno.serve(async (req) => {
     skipped: totalSkipped,
     templates: perTemplateLog,
   });
-});
+}));
 
 /**
  * Advance template state after a run.

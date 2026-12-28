@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 — acquiring-test-connection
 // Validates a stored Stripe connection end-to-end (no live charge):
 //   1) secret_key valid (GET /balance)
@@ -15,7 +16,7 @@ import { requireSuperAdmin } from '../_shared/acquiring/auth-guard.ts';
 import { readAcquiringSecret, hasAcquiringVaultSecret } from '../_shared/acquiring/vault.ts';
 import { stripeGetAccount, stripeGetBalance, stripeGetCountrySpec } from '../_shared/acquiring/stripe-client.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -107,4 +108,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

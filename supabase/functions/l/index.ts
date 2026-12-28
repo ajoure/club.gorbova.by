@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2.108.2";
 
 type SharePreview = {
@@ -16,7 +17,7 @@ const escapeHtml = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   const url = new URL(req.url);
   const markers = ["/functions/v1/l/", "/l/"];
   const marker = markers.find((candidate) => url.pathname.includes(candidate));
@@ -99,4 +100,4 @@ Deno.serve(async (req) => {
       "X-Content-Type-Options": "nosniff",
     },
   });
-});
+}));

@@ -66,7 +66,7 @@ function MfaPanel({ challengeOnly, onVerified, signOut }: { challengeOnly: boole
     {!state && !error && <p role="status">Проверяем факторы…</p>}
     {state && <>
       {!challengeOnly && <ul className="space-y-2">{(state.allFactors ?? state.factors).map((factor, index) => <li key={factor.id} className="flex flex-wrap items-center gap-2">
-        <span>Приложение {index + 1} — {factor.status === "unverified" ? "не подтверждено" : "подтверждено"}</span>
+        <div className="min-w-0"><span>Приложение {index + 1} — {factor.status === "unverified" ? "не подтверждено" : "подтверждено"}</span><p className="text-xs text-muted-foreground">Идентификатор для внешнего подтверждения:</p><code className="block break-all text-xs">{factor.id}</code></div>
         <Button variant="outline" disabled={busy || state.aal !== "aal2"} onClick={() => {
           if (window.confirm("Удалить этот фактор? Убедитесь, что у вас остался запасной способ входа.")) void run(async () => { await removeMfa(factor.id); await refresh(); await queryClient.invalidateQueries(); });
         }}>Удалить</Button>

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * AI Support Bot "Oleg" for Telegram
  * 
@@ -608,7 +609,7 @@ async function executeTool(
 // MAIN HANDLER
 // =============================================
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflightRequest();
   }
@@ -1276,4 +1277,4 @@ ${sp.vocabulary_level ? `Уровень лексики: ${sp.vocabulary_level}` 
     console.error('[AI Support] Fatal error:', error);
     return errorResponse(error instanceof Error ? error.message : 'Unknown error', 500);
   }
-});
+}));

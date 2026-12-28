@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-retry-manual-payment-downstream
 //
 // Continues fulfilment for an existing succeeded manual payment. This endpoint
@@ -27,7 +28,7 @@ function json(
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -194,4 +195,4 @@ Deno.serve(async (req) => {
     downstream_complete: downstreamComplete,
     downstream_retryable: !downstreamComplete,
   });
-});
+}));

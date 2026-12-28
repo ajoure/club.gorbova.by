@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // request-inline-otp
 // Собственный OTP-канал в обход GoTrue Send Email Hook.
 // - Генерирует 6-значный код, хранит HMAC(code, salt, INLINE_OTP_PEPPER).
@@ -49,7 +50,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -183,4 +184,4 @@ Deno.serve(async (req) => {
   }
 
   return json({ ok: true, expires_at: expiresAt, ttl_seconds: TTL_MIN * 60 });
-});
+}));

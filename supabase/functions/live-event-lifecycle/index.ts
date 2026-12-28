@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Sprint 2 PATCH 2.2: lifecycle handler для room state.
 // Endpoint: POST /functions/v1/live-event-lifecycle
 // Body: { event_id: uuid, action: 'open_room' | 'start_live' | 'complete_webinar' }
@@ -37,7 +38,7 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -282,4 +283,4 @@ Deno.serve(async (req) => {
     provider: providerResult,
     event: updated,
   });
-});
+}));

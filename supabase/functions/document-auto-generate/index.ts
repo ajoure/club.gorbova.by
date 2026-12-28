@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import Docxtemplater from "npm:docxtemplater@3.47.1";
 import PizZip from "npm:pizzip@3.1.6";
@@ -95,7 +96,7 @@ function extractShortName(fullName: string): string {
   return fullName.substring(0, 50);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -307,7 +308,7 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));
 
 async function checkIfCardPayment(supabase: any, paymentId: string): Promise<boolean> {
   const { data } = await supabase

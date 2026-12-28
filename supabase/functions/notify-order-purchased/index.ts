@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // notify-order-purchased
 // Canonical post-payment notification for paid orders_v2 rows.
 // Invoked (non-blocking) from grant-access-for-order at the end of the write path.
@@ -69,7 +70,7 @@ function fmtRuDate(iso: string | null | undefined): string | null {
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
@@ -623,4 +624,4 @@ Deno.serve(async (req) => {
   }
 
   return json({ success: true, ...results })
-})
+}))

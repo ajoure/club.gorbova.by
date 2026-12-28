@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { greetPrefix, greetSuffix } from '../_shared/recipient-name.ts';
 import { logAutomatedTelegramMessage } from '../_shared/log-automated-telegram.ts';
@@ -38,7 +39,7 @@ const SERVICE_ROLE_ALLOWED_MESSAGE_TYPES = [
   'crm_pipeline_automation',
 ];
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -810,4 +811,4 @@ ${namePrefix}мы попытались проверить ${cardDisplay} для 
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

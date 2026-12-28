@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { settleSubv2StatementReceipt } from '../_shared/bepaid-subv2-receipt.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { ensureExistingBepaidPaymentQueued } from "../_shared/bepaid-reconcile-queue.ts";
@@ -379,7 +380,7 @@ function compareFields(payment: any, statement: any): Difference[] {
   return diffs;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1255,4 +1256,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

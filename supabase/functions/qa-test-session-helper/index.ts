@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // QA test-session helper — RBAC v3 support proof.
 // GUARDED: only super_admin can call; only qa.*@gorbova.test target users;
 // only when public.app_settings.qa_test_helper_enabled = true (kill-switch).
@@ -24,7 +25,7 @@ function genPassword(): string {
   return "Qa!" + btoa(String.fromCharCode(...bytes)).replace(/[+/=]/g, "x");
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
@@ -95,7 +96,7 @@ Deno.serve(async (req) => {
   } catch (e) {
     return json({ error: "internal", details: String(e?.message ?? e) }, 500);
   }
-});
+}));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

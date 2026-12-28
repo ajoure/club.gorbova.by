@@ -1,6 +1,7 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { corsHeaders, handleCorsPreflightRequest, jsonResponse, errorResponse } from '../_shared/cors.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflightRequest();
   }
@@ -13,4 +14,4 @@ Deno.serve(async (req) => {
   }
 
   return jsonResponse({ key: vapidKey });
-});
+}));

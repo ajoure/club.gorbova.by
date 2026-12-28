@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { reusePendingSubscriptionCheckout } from '../_shared/pending-subscription-checkout.ts';
 import { requestCheckoutProvider, claimPendingPurchase, lookupPendingCheckout, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 import { resolveOrderRouting, buildNegativeSnapshot } from '../_shared/crm-routing.ts';
@@ -58,7 +59,7 @@ function safeParseFullName(fullName: string | null | undefined): { firstName: st
   };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -960,4 +961,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

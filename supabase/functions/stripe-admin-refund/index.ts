@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 runtime verification helper — super-admin only.
 // Creates a Stripe refund and lets the existing `charge.refunded` webhook +
 // canonical `record_refund_atomic` path do the recording (no direct DB writes here).
@@ -17,7 +18,7 @@ interface Body {
   reason?: 'requested_by_customer' | 'duplicate' | 'fraudulent';
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -66,4 +67,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

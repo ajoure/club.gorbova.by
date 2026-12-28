@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // snapshot-relay — canonical human-initiated create-path for
 // public.system_health_discovery_snapshots.
 //
@@ -75,7 +76,7 @@ function jsonResponse(body: unknown, status: number) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -200,4 +201,4 @@ Deno.serve(async (req) => {
     },
     200,
   );
-});
+}));

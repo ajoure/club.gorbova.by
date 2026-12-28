@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // @ts-nocheck
 import { cb2ReminderCoverage } from '../_shared/cb2-access-window.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -982,7 +983,7 @@ async function wasReminderSentToday(
   return (data?.length || 0) > 0;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1717,4 +1718,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

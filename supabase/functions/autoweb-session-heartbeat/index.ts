@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // autoweb-session-heartbeat
 // Sprint / Phase A: единственная точка записи lifecycle-фактов автовебинара.
 //
@@ -66,7 +67,7 @@ interface AuditRow {
   meta: Record<string, unknown>;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return jsonRes({ status: 'error', message: 'POST only' }, 405);
 
@@ -370,4 +371,4 @@ Deno.serve(async (req) => {
     console.error('[autoweb-session-heartbeat] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
-});
+}));

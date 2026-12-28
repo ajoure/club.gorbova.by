@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getCallerUserId } from "../_shared/caller-user.ts";
 import { handleCorsPreflightRequest, jsonResponse } from "../_shared/cors.ts";
@@ -50,7 +51,7 @@ function uuid(value: unknown): string {
   return value;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
   if (req.method !== "POST") {
     return jsonResponse({ ok: false, message: "Метод недоступен" }, 405);
@@ -434,4 +435,4 @@ Deno.serve(async (req) => {
         "Не удалось выполнить действие. Проверьте историю запусков.",
     });
   }
-});
+}));

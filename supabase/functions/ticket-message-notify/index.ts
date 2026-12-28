@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Trigger-invoked notifier for new client messages in support tickets.
 // Called via pg_net from an AFTER INSERT trigger on public.ticket_messages
 // when author_type='user' AND is_internal=false. Resolves ticket + sender,
@@ -45,7 +46,7 @@ function resolveSenderName(p: {
   return fb || "Клиент";
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -146,4 +147,4 @@ Deno.serve(async (req) => {
     console.error("[ticket-notify] error", err);
     return json({ error: (err as Error).message }, 500);
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ManyChat → Contact Center inbound webhook.
 //
 // Принимает External Request от ManyChat Flow для каждого нового сообщения
@@ -345,7 +346,7 @@ async function markManyChatIngressHealth(
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -756,4 +757,4 @@ Deno.serve(async (req) => {
     message_id: inserted?.id,
     deduped: false,
   });
-});
+}));

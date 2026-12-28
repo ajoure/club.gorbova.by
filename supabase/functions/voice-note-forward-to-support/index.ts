@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // voice-note-forward-to-support
 // ----------------------------------------------------------------------------
@@ -25,7 +26,7 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -168,4 +169,4 @@ Deno.serve(async (req) => {
     console.error("[voice-note-forward-to-support] error:", msg);
     return jsonResponse({ error: msg }, 500);
   }
-});
+}));

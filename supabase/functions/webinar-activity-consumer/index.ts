@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -5,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -180,7 +181,7 @@ Deno.serve(async (req) => {
     console.error('[webinar-activity-consumer] Unexpected error:', err);
     return jsonRes({ status: 'error', message: err.message || String(err) }, 500);
   }
-});
+}));
 
 function jsonRes(data: any, status = 200) {
   return new Response(JSON.stringify(data), {

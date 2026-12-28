@@ -1,0 +1,9 @@
+{
+  "reason": "Read-only generated MCP endpoint: echo and caller identity only. No administrative data or operations. Changes require renewed boundary review.",
+  "sha256": {
+    "src/lib/mcp/index.ts": "1d3b74b4cb979c66d4bc237d4c6bb20521b61d19483e55d8cf9759d232508769",
+    "src/lib/mcp/tools/echo.ts": "34225cdfd6a945c797c003e5a2acdb950f7e2d2a0f66fb9c21245b1da33a8312",
+    "src/lib/mcp/tools/whoami.ts": "3161083159c80d18c428945d6e64853bf203de64d79552343448804e00b17bba",
+    "supabase/functions/mcp/index.ts": "d69b4086f6105c0152ec9ac7408332f99a807175bb526539e0228b00c836fe75"
+  }
+}

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { aiFetch } from "../_shared/ai-gateway.ts";
@@ -8,7 +9,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -296,4 +297,4 @@ CRITICAL REQUIREMENTS:
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
-});
+}));

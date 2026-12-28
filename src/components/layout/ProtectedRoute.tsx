@@ -1,3 +1,4 @@
+import { RequiredAdminMfaGate } from "@/components/auth/RequiredAdminMfaGate";
 import { AdminMfaGate } from "@/components/auth/AdminMfaGate";
 import { ReactNode, useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
@@ -91,8 +92,8 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   // RBAC v3: deny-by-default для всех /admin/* маршрутов.
   if (location.pathname.startsWith("/admin")) {
-    return <AdminMfaGate><AdminRouteGuard>{children}</AdminRouteGuard></AdminMfaGate>;
+    return <RequiredAdminMfaGate><AdminMfaGate><AdminRouteGuard>{children}</AdminRouteGuard></AdminMfaGate></RequiredAdminMfaGate>;
   }
 
-  return <AdminMfaGate>{children}</AdminMfaGate>;
+  return <RequiredAdminMfaGate><AdminMfaGate>{children}</AdminMfaGate></RequiredAdminMfaGate>;
 }

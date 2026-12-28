@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 // Execute the actual Deno handler with synthetic dependencies; no network, writes, or payments.
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -59,7 +60,7 @@ function fixture(options: { quoteError?: unknown; checkoutError?: unknown; check
     referralDiscountMeta: () => ({}),
     Deno: { env: { get: () => 'synthetic' }, serve: (fn: typeof handler) => { handler = fn; } },
   };
-  new Function(...Object.keys(injected), executable)(...Object.values(injected));
+  new Function(...Object.keys(injected), 'withAdminMfaGate', executable)(...Object.values(injected), withFixtureAdminMfaGate);
   const request = (overrides: object = {}) => handler(new Request('https://example.invalid', {
     method: 'POST', headers: { Authorization: 'Bearer synthetic' },
     body: JSON.stringify({ productId: uuid(1), offerId: uuid(2), tariffCode: 'full', customerEmail: 'synthetic@example.invalid', isOneTime: true, isTrial: false, ...overrides }),

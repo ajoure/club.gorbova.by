@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * F5.1 + F5.FIX + F5.FIX.1 — One-shot backfill for receipt_url on old payments
  * Fill-only: never overwrites existing receipt_url
@@ -28,7 +29,7 @@ interface BackfillRequest {
   cursor_id?: string;          // seek pagination cursor
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -257,4 +258,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

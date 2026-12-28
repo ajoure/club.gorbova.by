@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import { isQuestionnaireContactField } from "../../supabase/functions/site-form-submit/questionnaire-contacts";
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -32,6 +33,8 @@ describe("real site-form-submit phone guard", () => {
       exports: {}, Response, Request, console,
       Deno: { env: { get: () => "test-only" }, serve: (fn: typeof handler) => { handler = fn; } },
       require: (module: string) => {
+ if(module.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
         if (module.startsWith("https://esm.sh/")) return { createClient: () => admin };
         if (module === "./form_settings.ts") return { resolveServerFormSettings };
         if (module === "./questionnaire-fields.ts") return { validateQuestionnaireAnswers };

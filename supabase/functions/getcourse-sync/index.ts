@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { integrationOwnerDenial } from '../_shared/integration-owner-auth.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -396,7 +397,7 @@ async function addUserToOffer(
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -536,4 +537,4 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

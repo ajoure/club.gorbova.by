@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getBepaidCredsStrict, createBepaidAuthHeader, isBepaidCredsError } from "../_shared/bepaid-credentials.ts";
 
@@ -190,7 +191,7 @@ async function resolveUserIdForSub(
   return null;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -510,4 +511,4 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     return json({ error: String(err) }, 500);
   }
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isTrustedDocumentServiceCall } from '../_shared/document-internal-auth.ts';
 // ============================================================================
 // ai-generate-document-package — Sprint 3I-A thin orchestrator.
@@ -96,7 +97,7 @@ function stripXml(xml: string): string {
   return xml.replace(/<[^>]+>/g, '');
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -953,4 +954,4 @@ Deno.serve(async (req) => {
     console.error('ai-generate-document-package error:', e);
     return j({ error: e?.message || 'internal_error' }, 500);
   }
-});
+}));

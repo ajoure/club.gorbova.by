@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // @ts-nocheck
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 import { chargeAttemptState, chargeRequest } from '../_shared/pending-charge.ts';
@@ -185,7 +186,7 @@ interface DirectChargeRequest {
   paymentMethodId?: string; // If not provided, use default card
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -1355,4 +1356,4 @@ ${userName}, к сожалению, не удалось провести опл�
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
-});
+}));

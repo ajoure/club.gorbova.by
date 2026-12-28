@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { expandWithAccessAliasOrigins } from "../_shared/access-alias-origin.ts";
 
@@ -41,7 +42,7 @@ function json(body: Record<string, unknown>, status: number, headers: HeadersIni
  * This endpoint validates both the caller JWT and the admin/super_admin role,
  * then invokes the existing RPCs with the service key and caller id for audit.
  */
-Deno.serve(async (request) => {
+Deno.serve(withAdminMfaGate(async (request) => {
   const cors = responseHeaders(request);
 
   if (request.method === "OPTIONS") {
@@ -128,4 +129,4 @@ Deno.serve(async (request) => {
     console.error("[company-sync-admin] operation failed", error instanceof Error ? error.message.slice(0, 300) : "unknown");
     return json({ error: "operation_failed" }, 500, cors.headers);
   }
-});
+}));
