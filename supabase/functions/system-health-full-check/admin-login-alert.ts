@@ -7,13 +7,13 @@ type Outcome = 'sent' | 'rejected' | 'uncertain' | 'not_dispatched';
 const clean = (s: string, limit: number) => s.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, limit);
 export function loginAlertText(e: LoginAlert): string {
  const when = new Date(e.occurred_at).toLocaleString('ru-RU', { timeZone: 'Europe/Minsk', hour12: false });
- return `${e.is_test ? 'ПРОВЕРКА: уведомления о входе администратора' : 'Новый вход в аккаунт главного администратора'}\nАккаунт: ${clean(e.account_label, 250)}\nВремя (Минск): ${when}\nАдрес: ${clean(e.address, 100)}\nУстройство: ${clean(e.device, 800)}\n${e.is_test ? 'Это проверка доставки, реального нового входа нет.' : 'Если это не вы: откройте сайт напрямую, смените пароль и обратитесь к ответственному администратору для проверки и завершения посторонних сеансов.'}`;
+ return `${e.is_test ? 'ПРОВЕРКА: уведомления о входе администратора' : 'Новый вход в аккаунт главного администратора'}\nАккаунт: ${clean(e.account_label, 250)}\nСоздание сессии (Минск): ${when}\nАдрес: ${clean(e.address, 100)}\nУстройство: ${clean(e.device, 800)}\n${e.is_test ? 'Это проверка доставки, реального нового входа нет.' : 'Если это не вы: откройте сайт напрямую, смените пароль и обратитесь к ответственному администратору для проверки и завершения посторонних сеансов.'}`;
 }
 export function deliveryOutcome(status: number, body: unknown): {outcome: Outcome; messageId: number | null; retryAfter?: number} {
  const b = body as {ok?: unknown; result?: {message_id?: unknown}; error_code?: unknown};
  if (status === 200 && b?.ok === true && Number.isSafeInteger(b.result?.message_id) && Number(b.result?.message_id)>0)
   return {outcome:'sent',messageId:Number(b.result!.message_id)};
- if ([400,403,429].includes(status) && b?.ok === false && b.error_code === status)
+ if ([400,401,403,404,429].includes(status) && b?.ok === false && b.error_code === status)
   return {outcome:'rejected',messageId:null,retryAfter:retryDelay(body)};
  return {outcome:'uncertain',messageId:null};
 }
@@ -27,6 +27,7 @@ export async function dispatchAdminLoginAlerts(supabase: any, transport: typeof 
  for (let i=0;i<1;i++) {
   const claim = await supabase.rpc('claim_admin_login_alert_v1');
   if (claim.error) return 'claim_unavailable';
+  if (claim.data?.blocked==='recipient_unavailable') return 'recipient_unavailable';
   const e = claim.data as LoginAlert | null;
   if (!e) return 'idle';
   let outcome: Outcome = 'not_dispatched'; let messageId: number | null = null; let retryAfter = 300;

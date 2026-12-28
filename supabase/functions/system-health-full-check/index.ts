@@ -393,7 +393,11 @@ Deno.serve(async (req) => {
     // This precedes the daily-scan idle return and never runs on browser/manual checks.
     if (source === "cron" && body.mode === undefined
       && await authorizeSystemHealth(req, supabaseServiceKey, Deno.env.get("CRON_SECRET"), async () => false)) {
-      try { await dispatchAdminLoginAlerts(supabase); }
+      try {
+        const delivery = await dispatchAdminLoginAlerts(supabase);
+        if (delivery !== "idle" && delivery !== "batch_complete")
+          console.warn(`[FULL-CHECK] login alert status: ${delivery}`);
+      }
       catch { console.warn("[FULL-CHECK] login alert worker unavailable"); }
     }
     let continuationId = body.continue_from;

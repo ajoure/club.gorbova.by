@@ -30,6 +30,10 @@ try {
   const r=run('psql',args,`SET ROLE ${role}; SELECT * FROM private.admin_login_alert_outbox;`);
   assert.notEqual(r.status,0); assert.match(r.stderr,/permission denied/);
  }
+ const platformDenied=run('psql',args,'SET ROLE fixture_default_executor; SELECT public.claim_admin_login_alert_v1();');
+ assert.notEqual(platformDenied.status,0);assert.match(platformDenied.stderr,/service_role_required/);
+ const platformFinish=run('psql',args,"SET ROLE fixture_default_executor; SELECT public.finish_admin_login_alert_v1(gen_random_uuid(),gen_random_uuid(),'uncertain');");
+ assert.notEqual(platformFinish.status,0);assert.match(platformFinish.stderr,/service_role_required/);
  // Hold one claim transaction while a competing worker claims another event.
  sql("UPDATE private.admin_login_alert_outbox SET next_attempt_at=now() WHERE status='pending';");
  const first=spawn(join(bin,'psql'),args,{stdio:['pipe','pipe','pipe']});
@@ -59,7 +63,9 @@ try {
  const count=sql('SELECT count(*) FROM admin_login_alert_known;');
  const failed=run('psql',args,'SELECT collect_admin_login_alerts_v1();');assert.notEqual(failed.status,0);
  assert.equal(sql('SELECT count(*) FROM admin_login_alert_known;'),count);
- console.log('PASS native PostgreSQL: baseline, role scope, address/device dedup, delayed commit timestamp, null metadata, claims, confirmed-rejection retry, receipts, uncertainty, one test, default ACL revocation and atomic rollback. Scheduler is a contract fixture.');
+ sql("ALTER TABLE private.admin_login_alert_outbox DROP CONSTRAINT fixture_failure; DELETE FROM auth.sessions WHERE user_agent='rollback'; INSERT INTO auth.sessions(user_id,ip,user_agent) SELECT f.id,'192.0.2.10','bounded-'||n FROM fixture_users f CROSS JOIN generate_series(1,101) n WHERE f.n=1;");
+ assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'100');assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'1');assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'0');
+ console.log('PASS native PostgreSQL: baseline, role scope, address/device dedup, delayed commit timestamp, null metadata, claims, confirmed-rejection retry, receipts, uncertainty, one test, platform grants preserved with active-role authorization and atomic rollback. Scheduler is a contract fixture.');
 } finally {
  if(!external) { const stopped=run('pg_ctl',['-D',join(dir,'data'),'-m','fast','-w','stop']); if(stopped.status===0) rmSync(dir,{recursive:true,force:true}); }
  else rmSync(dir,{recursive:true,force:true});

@@ -2,7 +2,7 @@
 CREATE SCHEMA IF NOT EXISTS private;
 CREATE TABLE private.admin_login_alert_config (
  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
- recipient_user_id uuid NOT NULL REFERENCES auth.users(id),
+ recipient_user_id uuid NOT NULL,
  enabled_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE private.admin_login_alert_known (
@@ -95,6 +95,11 @@ CREATE FUNCTION public.claim_admin_login_alert_v1() RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE e private.admin_login_alert_outbox; target record;
 BEGIN
+ -- Preserve platform default grants, but authorize the actual active SQL role.
+ -- Unlike JWT GUCs, SET ROLE cannot impersonate an ungranted role.
+ IF NOT (pg_catalog.current_setting('role')='service_role' OR
+   (session_user='postgres' AND pg_catalog.current_setting('role') IN('none','postgres')))
+ THEN RAISE EXCEPTION 'service_role_required' USING ERRCODE='42501'; END IF;
  -- An interrupted external request is retained for reconciliation, never leased again.
  UPDATE private.admin_login_alert_outbox SET status='uncertain',result_code='interrupted_dispatch'
  WHERE status='dispatching' AND claimed_at < now()-interval '10 minutes';
@@ -103,7 +108,10 @@ BEGIN
  JOIN public.telegram_bots b ON b.id=p.telegram_link_bot_id AND b.status='active'
  WHERE p.telegram_user_id IS NOT NULL AND p.telegram_link_status='active' AND COALESCE(p.is_archived,false)=false
  AND EXISTS(SELECT 1 FROM public.user_roles_v2 ur JOIN public.roles r ON r.id=ur.role_id WHERE ur.user_id=p.user_id AND r.code='super_admin');
- IF NOT FOUND THEN RETURN NULL; END IF;
+ IF NOT FOUND THEN
+  IF EXISTS(SELECT 1 FROM private.admin_login_alert_config) THEN RETURN '{"blocked":"recipient_unavailable"}'::jsonb; END IF;
+  RETURN NULL;
+ END IF;
  SELECT * INTO e FROM private.admin_login_alert_outbox WHERE status='pending' AND next_attempt_at<=now()
  ORDER BY occurred_at,id FOR UPDATE SKIP LOCKED LIMIT 1;
  IF NOT FOUND THEN RETURN NULL; END IF;
@@ -120,6 +128,11 @@ CREATE FUNCTION public.finish_admin_login_alert_v1(event_id uuid, claim_id uuid,
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE n integer;
 BEGIN
+ -- Preserve platform default grants, but authorize the actual active SQL role.
+ -- Unlike JWT GUCs, SET ROLE cannot impersonate an ungranted role.
+ IF NOT (pg_catalog.current_setting('role')='service_role' OR
+   (session_user='postgres' AND pg_catalog.current_setting('role') IN('none','postgres')))
+ THEN RAISE EXCEPTION 'service_role_required' USING ERRCODE='42501'; END IF;
  IF retry_after_seconds IS NULL OR retry_after_seconds<0 OR retry_after_seconds>31536000 THEN RAISE EXCEPTION 'invalid_retry_delay'; END IF;
  IF outcome NOT IN('sent','rejected','uncertain','not_dispatched') OR (outcome='sent' AND provider_message_id IS NULL)
  THEN RAISE EXCEPTION 'invalid_delivery_outcome'; END IF;
@@ -128,7 +141,7 @@ BEGIN
  next_attempt_at=now()+pg_catalog.make_interval(secs=>greatest(retry_after_seconds,300*least(attempts,288))),
  message_id=CASE WHEN outcome='sent' THEN provider_message_id ELSE NULL END,
  completed_at=CASE WHEN outcome='sent' THEN now() ELSE NULL END,result_code=outcome
- WHERE id=event_id AND attempt_id=claim_id AND status IN('dispatching','uncertain');
+ WHERE id=event_id AND attempt_id=claim_id AND (status='dispatching' OR (status='uncertain' AND result_code='interrupted_dispatch'));
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n=1;
 END $$;
 REVOKE ALL ON FUNCTION public.finish_admin_login_alert_v1(uuid,uuid,text,bigint,integer) FROM PUBLIC,anon,authenticated,service_role;
@@ -144,18 +157,6 @@ BEGIN
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n;
 END $$;
 REVOKE ALL ON FUNCTION public.enqueue_admin_login_alert_check_v1() FROM PUBLIC,anon,authenticated,service_role;
--- Remove inherited default grants as well as the usual API roles.
-DO $acl$
-DECLARE a record;
-BEGIN
- FOR a IN SELECT c.oid::regclass obj,x.grantee FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x
- WHERE c.relnamespace='private'::regnamespace AND c.relname IN('admin_login_alert_config','admin_login_alert_known','admin_login_alert_outbox') AND x.grantee<>c.relowner
- LOOP EXECUTE format('REVOKE ALL ON TABLE %s FROM %s',a.obj,CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END); END LOOP;
- FOR a IN SELECT p.oid::regprocedure obj,x.grantee FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) x
- WHERE p.pronamespace='public'::regnamespace AND p.proname IN('collect_admin_login_alerts_v1','activate_admin_login_alerts_v1','claim_admin_login_alert_v1','finish_admin_login_alert_v1','enqueue_admin_login_alert_check_v1') AND x.grantee<>p.proowner
- LOOP EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %s',a.obj,CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END); END LOOP;
-END $acl$;
-GRANT EXECUTE ON FUNCTION public.claim_admin_login_alert_v1(),public.finish_admin_login_alert_v1(uuid,uuid,text,bigint,integer) TO service_role;
 DO $$
 BEGIN
  IF current_user<>'postgres' THEN RAISE EXCEPTION 'postgres_required'; END IF;

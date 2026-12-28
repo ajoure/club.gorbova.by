@@ -8,7 +8,7 @@ Deno.test('plain text, Minsk time, bounded untrusted device and explicit check',
 Deno.test('only definitive API responses allow receipt or retry',()=>{
  assert(deliveryOutcome(200,{ok:true,result:{message_id:123}}).outcome==='sent');
  assert(deliveryOutcome(429,{ok:false,error_code:429,parameters:{retry_after:900}}).retryAfter===900);
- for(const c of [400,403,429]) assert(deliveryOutcome(c,{ok:false,error_code:c}).outcome==='rejected');
+ for(const c of [400,401,403,404,429]) assert(deliveryOutcome(c,{ok:false,error_code:c}).outcome==='rejected');
  for(const [status,body] of [[200,{ok:true}],[500,{ok:false,error_code:500}],[403,null],[429,{error_code:429}],[200,{ok:true,result:{message_id:'1'}}]]) assert(deliveryOutcome(Number(status),body).outcome==='uncertain');
 });
 function fixture(claim: LoginAlert | null = e, finish=true, token='fixture-token') {
@@ -31,4 +31,9 @@ Deno.test('missing bot never dispatches, receipt failure stops work',async()=>{
  const f=fixture(e,true,'');let calls=0;await dispatchAdminLoginAlerts(f.db,(async()=>{calls++;throw Error('must not fetch');}) as typeof fetch);
  assert(calls===0);assert((f.results[0] as {outcome:string}).outcome==='not_dispatched');
  const g=fixture(e,false);assert(await dispatchAdminLoginAlerts(g.db,(async()=>new Response(JSON.stringify({ok:true,result:{message_id:1}}))) as typeof fetch)==='receipt_unavailable');
+});
+
+Deno.test('missing recipient binding is visible and never sends',async()=>{
+ let sends=0;const db={rpc:async()=>({data:{blocked:'recipient_unavailable'},error:null})};
+ assert(await dispatchAdminLoginAlerts(db,(async()=>{sends++;throw Error('must not fetch');}) as typeof fetch)==='recipient_unavailable');assert(sends===0);
 });
