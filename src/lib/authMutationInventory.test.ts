@@ -48,3 +48,14 @@ describe("auth mutation ingress AST gate", () => {
     expect(inspectAuthSource("src/pages/OAuthConsent.tsx", header + "function getOAuth(): OAuthNs { const stolen = supabase.auth; return stolen; }")).not.toEqual([]);
   });
 });
+
+describe("MFA mutation ingress", () => {
+  it.each(["supabase.auth.mfa.enroll(args)", "supabase.auth.mfa.verify(args)", "supabase.auth.mfa.unenroll(args)", "const {enroll}=supabase.auth.mfa", "const raw=supabase.auth.mfa", "supabase.auth.mfa[method](args)"])("rejects MFA escape: %s", source => {
+    expect(inspectAuthSource("src/example.ts", source)).not.toEqual([]);
+  });
+  it("allows reads and only owned MFA mutation calls", () => {
+    expect(inspectAuthSource("src/example.ts", "supabase.auth.mfa.listFactors(); supabase.auth.mfa.getAuthenticatorAssuranceLevel()")).toEqual([]);
+    expect(inspectAuthSource("src/lib/authMutationFacade.ts", "invoke('other',lease,()=>auth.mfa.enroll(args))")).toEqual([]);
+    expect(inspectAuthSource("src/lib/authMutationFacade.ts", "auth.mfa.enroll(args)")).not.toEqual([]);
+  });
+});

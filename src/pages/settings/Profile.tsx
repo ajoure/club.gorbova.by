@@ -1,3 +1,5 @@
+import { useRbac } from "@/hooks/useRbac";
+import { AdminMfaPanel } from "@/components/auth/AdminMfaPanel";
 import { authMutations } from "@/lib/appAuthMutations";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -35,6 +37,7 @@ interface ProfileData {
 
 export default function ProfileSettings() {
   const { user } = useAuth();
+  const { hasAdminAccess } = useRbac();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   
@@ -418,6 +421,7 @@ export default function ProfileSettings() {
         </div>
 
         <CustomerBonusCard />
+        {hasAdminAccess && <AdminMfaPanel />}
 
         <Card>
           <CardHeader>
