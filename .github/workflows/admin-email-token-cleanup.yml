@@ -1,0 +1,45 @@
+name: Administrative email token cleanup
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/*_admin_email_token_cleanup.sql'
+      - 'scripts/admin-email-token-cleanup/**'
+      - '.github/workflows/admin-email-token-cleanup.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*_admin_email_token_cleanup.sql'
+      - 'scripts/admin-email-token-cleanup/**'
+      - '.github/workflows/admin-email-token-cleanup.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    name: Administrative email token cleanup on PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-fixture-only
+          POSTGRES_DB: admin_cleanup_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify native SQL scope, privileges and atomicity
+        env:
+          ADMIN_CLEANUP_NATIVE_TEST: '1'
+          PG_BIN: /usr/bin
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: admin_cleanup_fixture
+        run: node scripts/admin-email-token-cleanup/test.mjs
