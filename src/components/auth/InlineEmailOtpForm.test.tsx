@@ -7,8 +7,8 @@
  *     with the one-time-code AutoFill contract Apple devices rely on
  *   - new user → shows details step (name required)
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 
 const { signInWithOtp, functionsInvoke } = vi.hoisted(() => ({
   signInWithOtp: vi.fn().mockResolvedValue({ error: null }),
@@ -27,6 +27,13 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import { InlineEmailOtpForm } from "./InlineEmailOtpForm";
+
+// input-otp schedules selection synchronization after a real input event.
+// Drain it while jsdom still exists, including after clearing a rejected code.
+afterEach(async () => {
+  cleanup();
+  await new Promise(resolve => setTimeout(resolve, 50));
+});
 
 describe("InlineEmailOtpForm", () => {
   it("email step renders with proper email autocomplete", () => {
