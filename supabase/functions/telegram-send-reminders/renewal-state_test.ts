@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from "../_shared/admin-mfa-gate.ts";
 import { classifyRenewalState, resolveRenewalState } from './renewal-state.ts';
 
 const now = Date.parse('2030-01-01T00:00:00Z');
@@ -145,7 +146,7 @@ async function handlerHarness(allowed = true) {
     .replace('Deno.serve(', 'return (');
   const module = await import('data:application/typescript,' + encodeURIComponent(
     `type RenewalState = any; export function createHandler(deps: any) {
-      const { Deno, createClient, requireAdminSectionAccess, resolveRenewalState,
+      const { Deno, createClient, withAdminMfaGate, requireAdminSectionAccess, resolveRenewalState,
         resolveProductRenewability, generateRenewalCTAs, greetPrefix,
         logAutomatedTelegramMessage, formatMinskDateTime } = deps;
       ${source}\n}`));
@@ -169,7 +170,7 @@ async function handlerHarness(allowed = true) {
     return q;
   } };
   const forbidden = () => { throw new Error('side effect attempted'); };
-  return { reads: () => reads, handler: module.createHandler({
+  return { reads: () => reads, handler: module.createHandler({ withAdminMfaGate,
     Deno: { env: { get: (key: string) => key === 'SUPABASE_SERVICE_ROLE_KEY' ? 'test-service-only' : 'https://test.invalid' } },
     createClient: () => db, requireAdminSectionAccess: () => allowed ? { ok: true } : { ok: false, status: 403, error: 'forbidden' },
     resolveRenewalState, resolveProductRenewability: () => ({ renewable: true, reason: 'ok',
