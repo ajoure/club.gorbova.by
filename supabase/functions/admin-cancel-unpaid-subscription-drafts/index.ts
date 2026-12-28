@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const CORS = {
@@ -20,6 +21,8 @@ type ProviderSubscriptionRow = {
 };
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -202,6 +205,7 @@ Deno.serve(async (req) => {
     blocked,
     failed,
   }, failed.length > 0 ? 409 : 200);
+})(req);
 });
 
 function json(body: unknown, status = 200) {

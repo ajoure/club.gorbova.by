@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { evaluateLiveAccessRule } from '../_shared/live-access-rule-eval.ts';
 import { logAutomatedTelegramMessage } from '../_shared/log-automated-telegram.ts';
@@ -26,6 +27,10 @@ interface CronRequest {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -461,6 +466,7 @@ Deno.serve(async (req) => {
     console.error('[live-notif-cron] Unexpected error:', err);
     return jsonRes({ error: 'Internal error' }, 500);
   }
+})(req);
 });
 
 async function getActiveBot(supabase: any): Promise<{ botToken: string; botId: string | null } | null> {

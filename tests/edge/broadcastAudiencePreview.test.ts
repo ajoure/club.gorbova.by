@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 // Execute the checked-in Deno entrypoint with an isolated client and synthetic data.
 import { readFileSync } from "node:fs";
 import ts from "typescript";
@@ -30,9 +31,9 @@ function fixture(count = 59, permitted = true, contractVersion: number | null = 
   const client = vi.fn().mockReturnValueOnce({ auth: { getClaims: async () => ({ data: { claims: { sub: "operator" } }, error: null }) } }).mockReturnValue(admin);
   const education = vi.fn(async (_db, ids: string[]) => new Set(ids));
   const webinar = vi.fn(async (_db, ids: string[]) => new Set(ids.filter(id => id === "user-1")));
-  new Function("createClient", "filterUsersByEducationCondition", "filterUsersByWebinarRegistration", "assertBroadcastEmailActivityReady", "BroadcastEmailActivityError", "parseTelegramFunnelSegment", "TelegramFunnelSegmentError", "resolveBroadcastFunnelPreview", "Deno", executable)(client, education, webinar, assertBroadcastEmailActivityReady, BroadcastEmailActivityError, parseTelegramFunnelSegment, TelegramFunnelSegmentError, resolveBroadcastFunnelPreview, {
+  new Function("createClient", "filterUsersByEducationCondition", "filterUsersByWebinarRegistration", "assertBroadcastEmailActivityReady", "BroadcastEmailActivityError", "parseTelegramFunnelSegment", "TelegramFunnelSegmentError", "resolveBroadcastFunnelPreview", "Deno", 'withAdminMfaGate', executable)(client, education, webinar, assertBroadcastEmailActivityReady, BroadcastEmailActivityError, parseTelegramFunnelSegment, TelegramFunnelSegmentError, resolveBroadcastFunnelPreview, {
     env: { get: () => "synthetic-test" }, serve: (handler: typeof handle) => { handle = handler; },
-  });
+  }, withFixtureAdminMfaGate);
   const request = (body: object, auth = true) => handle(new Request("https://example.invalid", {
     method: "POST", headers: auth ? { Authorization: "Bearer synthetic-test" } : {}, body: JSON.stringify(body),
   }));

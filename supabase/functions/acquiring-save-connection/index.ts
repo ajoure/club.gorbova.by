@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 — acquiring-save-connection
 // Self-service form submit: UPSERT non-sensitive metadata + write secrets to Vault.
 //
@@ -83,7 +84,7 @@ function validateStripe(body: SaveBody): string | null {
   return null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -204,4 +205,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

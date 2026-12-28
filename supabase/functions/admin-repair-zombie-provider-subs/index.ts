@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // REPAIR-BEPAID-ACCESS-2026-05 v3
 // Admin-only repair for "zombie" provider_subscriptions:
 //   state='active' AND provider='bepaid' AND
@@ -46,6 +47,8 @@ interface RowResult {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -292,4 +295,5 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

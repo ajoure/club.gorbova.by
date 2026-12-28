@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Temporary QA helper: creates/resets 2 QA users + 2 QA live events with distinct rule_kind.
 // DELETE AFTER PROOF. Only super_admin can call; guarded by app_settings.qa_test_helper_enabled.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -18,6 +19,8 @@ const QA_USERS = [
 const LOCKED_PRODUCT_ID = "11c9f1b8-0355-4753-bd74-40b42aa53616";
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const admin = createClient(
@@ -119,6 +122,7 @@ Deno.serve(async (req) => {
   }
 
   return json({ ok: true, users: QA_USERS.map(u => ({ email: u.email, password: u.password, id: userIds[u.email] })), events: eventIds });
+})(req);
 });
 
 function json(x: unknown, status = 200) {

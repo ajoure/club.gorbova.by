@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { parse as csvParse } from "https://deno.land/std@0.168.0/encoding/csv.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -261,6 +262,11 @@ interface CsvFile {
 }
 
 serve(async (req) => {
+console.log(`[${BUILD_ID}] START admin-import-bepaid-statement-csv`);
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[${BUILD_ID}] START admin-import-bepaid-statement-csv`);
   
   if (req.method === 'OPTIONS') {
@@ -703,4 +709,5 @@ serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

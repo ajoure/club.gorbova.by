@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-document-send
 // ----------------------------------------------------------------------------
@@ -330,6 +331,8 @@ async function persistDelivery(
 // Main
 // ============================================================================
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
@@ -918,6 +921,7 @@ Deno.serve(async (req) => {
     console.error("[canonical-document-send] fatal", e);
     return json(500, { error: "internal_error", detail: e instanceof Error ? e.message : String(e) });
   }
+})(req);
 });
 
 function escapeHtml(s: string): string {

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { authenticateAdminActor } from '../_shared/admin-section-auth.ts';
 import { getBepaidCredsStrict, isBepaidCredsError, createBepaidAuthHeader } from '../_shared/bepaid-credentials.ts';
@@ -7,7 +8,7 @@ import { inspectCase, validateInspect, type InspectInput } from './inspect.ts';
 import { makeHostedRunner, validateHosted, type HostedInput } from './hosted.ts';
 const run=makeRunner();
 let hosted:ReturnType<typeof makeHostedRunner>|undefined;
-Deno.serve(async(req)=>{
+Deno.serve(withAdminMfaGate(async(req)=>{
   if(req.method==='OPTIONS')return handleCorsPreflightRequest();
   // Dedicated no-op callback: no auth, parsing, logging, DB, or business handler.
   if(new URL(req.url).pathname.endsWith('/zg27-sandbox-acceptance/callback'))return new Response(null,{status:req.method==='POST'?204:405});
@@ -45,4 +46,4 @@ Deno.serve(async(req)=>{
       provider_http_status:result.provider_http_status,validation_fields:result.validation_fields,requests:result.requests});
     return jsonResponse(result);
   }catch{return errorResponse('sandbox_unavailable_no_retry',503)}
-});
+}));

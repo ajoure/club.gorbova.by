@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -11,7 +12,7 @@ export function loadText(source: string, modules: Record<string, unknown> = {}, 
   let handler: (req: Request) => Promise<Response>;
   const effects = vi.fn(() => { throw Error('unexpected external effect'); });
   const exports = {};
-  runInNewContext(compiled, { exports, require: (name: string) => modules[name] || new Proxy({}, { get: () => effects }),
+  runInNewContext(compiled, { exports, require: (name: string) => name.endsWith('/admin-mfa-gate.ts') ? { withAdminMfaGate: withFixtureAdminMfaGate } : (modules[name] || new Proxy({}, { get: () => effects })),
     Deno: { serve: (h: typeof handler) => { handler = h; }, env: { get: () => 'synthetic-not-secret' } },
     console: { log: () => {}, error: () => {}, warn: () => {} }, Response, Request, fetch: effects, URL, crypto, setTimeout, ...globals });
   return { exports: exports as any, handler: (req: Request) => handler(req), effects };

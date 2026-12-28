@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2"
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
@@ -14,6 +15,10 @@ interface AnalyzeRequest {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders })
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders })
   }
@@ -146,4 +151,5 @@ ${truncatedContent}
       }
     )
   }
+})(req);
 })

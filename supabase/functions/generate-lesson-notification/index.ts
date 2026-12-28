@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
@@ -22,6 +23,10 @@ interface StyleProfile {
 }
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
@@ -221,4 +226,5 @@ ${questionsList ? `- Вопросы в этом выпуске:\n- ${questionsLi
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
+})(req);
 });

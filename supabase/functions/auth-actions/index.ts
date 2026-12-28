@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import * as React from "npm:react@18.3.1";
 import { renderAsync } from "npm:@react-email/components@0.0.22";
 import { createClient } from "npm:@supabase/supabase-js@2.49.1";
@@ -177,7 +178,11 @@ async function logEmail(
   }
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -412,4 +417,5 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
+})(req);
 });

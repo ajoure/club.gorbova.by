@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-create-manual-payment (Stage 3R.1)
 //
 // Canonical manual payment writer. Пишет напрямую в public.payments_v2 через
@@ -51,6 +52,10 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -340,4 +345,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     },
   );
+})(req);
 });

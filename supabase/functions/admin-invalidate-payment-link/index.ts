@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * admin-invalidate-payment-link
  *
@@ -11,7 +12,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, handleCorsPreflightRequest, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { requirePaymentsEdit } from '../_shared/admin-section-auth.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
 
@@ -57,4 +58,4 @@ Deno.serve(async (req) => {
     console.error('[admin-invalidate-payment-link] Unexpected error:', e);
     return errorResponse('Internal server error', 500);
   }
-});
+}));

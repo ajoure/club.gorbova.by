@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // One-time / on-demand backfill of instagram_contacts.avatar_url for ManyChat-provider contacts.
 // Pulls profile_pic from /fb/subscriber/getInfo for contacts where avatar_url IS NULL.
 //
@@ -49,6 +50,8 @@ async function fetchAvatar(apiKey: string, subscriberId: string): Promise<string
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, error: "method_not_allowed" }, 405);
 
@@ -122,4 +125,5 @@ Deno.serve(async (req) => {
     skipped,
     errors,
   });
+})(req);
 });

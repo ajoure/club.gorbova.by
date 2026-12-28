@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { sendEmailViaSMTP, type EmailAccount } from "./smtp.ts";
 import { broadcastSuppressionSet, SuppressedBroadcastRecipient } from "./unsubscribePolicy.ts";
 import { assertBroadcastEmailActivityReady } from '../_shared/broadcastEmailActivity.ts';
@@ -124,6 +125,10 @@ async function getEmailAccount(supabase: any): Promise<EmailAccount | null> {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -918,4 +923,5 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+})(req);
 });

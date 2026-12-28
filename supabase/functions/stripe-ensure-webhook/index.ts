@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2.1 — stripe-ensure-webhook
 // super_admin only. Programmatically registers a Stripe webhook endpoint for
 // the given account_code if none matches our canonical URL, and saves the
@@ -27,7 +28,7 @@ interface WebhookEndpoint {
   livemode: boolean;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase: guardSupabase } = await requireSuperAdmin(req);
@@ -140,4 +141,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

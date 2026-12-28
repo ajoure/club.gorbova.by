@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2 — stripe-get-session (read-only)
 import { handleCorsPreflightRequest, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { requireSuperAdmin } from '../_shared/acquiring/auth-guard.ts';
@@ -5,7 +6,7 @@ import { readAcquiringSecret } from '../_shared/acquiring/vault.ts';
 import { stripeGetCheckoutSession } from '../_shared/acquiring/stripe-client.ts';
 import { resolveDefaultStripeAccount } from '../_shared/acquiring/default-account.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const { supabase } = await requireSuperAdmin(req);
@@ -24,4 +25,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

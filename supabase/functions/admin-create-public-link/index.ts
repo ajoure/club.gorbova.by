@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27NewLinkHasNoDebt, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { adminInstallmentLinkError } from './installment-validation.ts';
@@ -100,7 +101,7 @@ import {
   type PaymentProvider as ResolverProvider,
 } from '../_shared/acquiring/currency-provider-resolver.ts';
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
 
@@ -1074,4 +1075,4 @@ Deno.serve(async (req) => {
     console.error('[admin-create-public-link] Unexpected error:', e);
     return errorResponse('Internal server error', 500);
   }
-});
+}));

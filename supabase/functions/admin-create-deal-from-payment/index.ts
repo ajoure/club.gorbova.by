@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-create-deal-from-payment (Stage 2R)
 // - RBAC: has_admin_section_access(actor, 'payments','manage')
 // - Server-computed request_hash (SHA-256 over normalized payload)
@@ -61,6 +62,8 @@ function normalizeForHash(b: Body): string {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return bad(405, "method_not_allowed");
 
@@ -292,4 +295,5 @@ Deno.serve(async (req) => {
     }),
     { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
+})(req);
 });

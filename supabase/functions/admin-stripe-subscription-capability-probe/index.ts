@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // GAP-D — admin-stripe-subscription-capability-probe
 //
 // Admin-only edge function that proves Stripe Subscription capability for the
@@ -135,6 +136,8 @@ function isForbiddenRedirectUrl(url: string): boolean {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let actor_user_id: string | null = null;
@@ -159,6 +162,7 @@ Deno.serve(async (req) => {
     const status = msg.startsWith('unauthorized') ? 401 : msg.startsWith('forbidden') ? 403 : 500;
     return json(status, { status: 'error', error: msg });
   }
+})(req);
 });
 
 // ---------- create ----------

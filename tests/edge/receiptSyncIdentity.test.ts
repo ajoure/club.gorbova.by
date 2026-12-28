@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -142,6 +143,8 @@ function loadHandler(folder: string, h: ReturnType<typeof receiptFixture>, subsc
     Deno: { env: { get: () => 'synthetic' }, serve: (fn: typeof handler) => { handler = fn; } },
     fetch: async () => { fetchCalls++; return new Response(JSON.stringify({ subscription: sub })); },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes('@supabase/supabase-js')) return { createClient: () => h.db };
       if (path.includes('/http/server.ts')) return { serve: (fn: typeof handler) => { handler = fn; } };
       if (path === './receipt-sync-policy.ts') return receiptPolicy;

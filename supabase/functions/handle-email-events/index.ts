@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import { createEmailWebhookHandler } from 'npm:@lovable.dev/email-js@0.1.0'
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -114,4 +115,4 @@ const handler = isCopyRuntime() ? null : createEmailWebhookHandler({
   },
 })
 
-Deno.serve((req) => copyMailUnavailable({ 'Access-Control-Allow-Origin': '*' }) ?? handler!(req))
+Deno.serve(withAdminMfaGate((req) => copyMailUnavailable({ 'Access-Control-Allow-Origin': '*' }) ?? handler!(req)))

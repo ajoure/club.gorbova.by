@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
@@ -58,9 +59,9 @@ function harness(holdGeneration = false, failLinkSave = false, noDelivery = fals
   };
   const source = readFileSync('supabase/functions/external-document-form/index.ts', 'utf8').replace(/^import[^;]+;\s*/gm, '');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  new Function('Deno', 'createClient', 'isSubmissionRequestId', 'legacySubmissionRequestId', 'submissionFingerprint', 'submissionReplay', 'recordExternalGeneration', 'fetch', js)(
+  new Function('Deno', 'createClient', 'isSubmissionRequestId', 'legacySubmissionRequestId', 'submissionFingerprint', 'submissionReplay', 'recordExternalGeneration', 'fetch', 'withAdminMfaGate', js)(
     { env: { get: () => 'https://test.invalid' }, serve: (fn: typeof handler) => { handler = fn; } }, () => db,
-    isSubmissionRequestId, legacySubmissionRequestId, submissionFingerprint, submissionReplay, recordExternalGeneration, fetch,
+    isSubmissionRequestId, legacySubmissionRequestId, submissionFingerprint, submissionReplay, recordExternalGeneration, fetch, withFixtureAdminMfaGate,
   );
   return { fetch, submissions, sessions, finish, call: (extra: any = {}) => handler(new Request('https://test.invalid', {
     method: 'POST', body: JSON.stringify({ action: 'submit', token: 'test-link', request_id: requestId, fields: {}, repeat_groups: {}, attachments: [], ...extra }),

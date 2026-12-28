@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertBroadcastEmailActivityReady } from '../_shared/broadcastEmailActivity.ts';
 import { resolveBroadcastFunnelReachability } from '../_shared/broadcastFunnelSegment.ts';
 import { parseTelegramFunnelSegment } from '../_shared/telegram-funnel-segments.ts';
@@ -130,6 +131,10 @@ function resolveContactTokens(
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
@@ -1267,4 +1272,5 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+})(req);
 });

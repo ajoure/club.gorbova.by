@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27NewLinkHasNoDebt, assertZg27Checkout, requireZg27Recipient, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 /**
@@ -62,7 +63,7 @@ interface CreateInstallmentLinkRequest {
 const CANONICAL_PUBLIC_HOST = 'https://gorbova.by';
 const FORBIDDEN_HOST_RE = /(lovable\.dev|lovable\.app|lovableproject\.com|localhost|127\.0\.0\.1)/i;
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
 
@@ -424,4 +425,4 @@ Deno.serve(async (req) => {
     console.error('[public-create-installment-link] unexpected error:', e);
     return errorResponse('internal_error', 500);
   }
-});
+}));

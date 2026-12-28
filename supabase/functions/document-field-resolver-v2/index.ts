@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // document-field-resolver-v2 — preview-only.
 // PATCH E.2. Strict ID-first resolver shadow layer.
@@ -28,6 +29,8 @@ function json(b: unknown, s = 200) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -162,4 +165,5 @@ Deno.serve(async (req) => {
   } catch (e: any) {
     return json({ error: 'internal_error', message: String(e?.message || e) }, 500);
   }
+})(req);
 });

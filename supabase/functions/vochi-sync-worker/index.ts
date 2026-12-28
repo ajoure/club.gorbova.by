@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // VOCHI sync queue worker (Phase 1).
 // Processes pending call_sync_queue jobs with retry + exponential backoff.
 // Idempotency: уникальный (provider, job_type, dedupe_key) гарантирует, что
@@ -133,6 +134,8 @@ async function processJob(job: any): Promise<void> {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   // Защита: только service role (cron) или admin JWT. Простейший gate — Authorization header
@@ -173,4 +176,5 @@ Deno.serve(async (req) => {
   }
 
   return json({ ok: true, processed, scanned: jobs.length });
+})(req);
 });

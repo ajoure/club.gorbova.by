@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-stripe-repair-refund-recording — Stripe-aware mirror of
 // admin-repair-refund-recording (bePaid). Recovers refund records when a
 // Stripe refund actually happened on Stripe's side (Dashboard / API / earlier
@@ -40,7 +41,7 @@ function toMajor(amountMinor: number, currency: string): number {
   return Math.round((amountMinor / div) * 100) / 100;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -214,4 +215,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

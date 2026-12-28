@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-template-apply-markup — Sprint 11 C2
 // ----------------------------------------------------------------------------
@@ -334,6 +335,8 @@ function applyReplacementsToXml(
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const supabase = createClient(
@@ -888,4 +891,5 @@ Deno.serve(async (req) => {
   } catch (e: any) {
     return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
+})(req);
 });

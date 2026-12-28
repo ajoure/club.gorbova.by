@@ -26279,6 +26279,9 @@ export type Database = {
       }
     }
     Functions: {
+      admin_mfa_status: { Args: Record<PropertyKey, never>; Returns: Json }
+      admin_mfa_allowed: { Args: Record<PropertyKey, never>; Returns: boolean }
+
       _autoweb_scenario_require_admin: {
         Args: Record<PropertyKey, never>
         Returns: undefined

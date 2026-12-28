@@ -17,7 +17,8 @@ function source(path) {
 const webhookPath='supabase/functions/telegram-webhook/index.ts';
 const adminPath='supabase/functions/telegram-admin-chat/index.ts';
 const scopePath='supabase/functions/telegram-admin-chat/supportScope.ts';
-const originals=new Map([webhookPath,adminPath,scopePath].map(p=>[p,source(p)]));
+const gatePath='supabase/functions/_shared/admin-mfa-gate.ts';
+const originals=new Map([webhookPath,adminPath,scopePath,gatePath].map(p=>[p,source(p)]));
 function dbMock(seed,options={}) {
  const state=structuredClone(seed);
  const calls=[];
@@ -128,6 +129,7 @@ async function handler(path,mock){
  }
  const m=actual(path);
  await m.link(async spec=>{
+  if(spec==='../_shared/admin-mfa-gate.ts')return actual(gatePath);
   if(spec==='./supportScope.ts')return actual(scopePath);
   if(!mockImports[spec])throw Error('Unexpected import '+spec);
   return synthetic(spec,mockImports[spec]);

@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -18,6 +19,8 @@ function handler(name: string, values: Record<string, string | undefined> = env)
     console: { log() {}, error() {}, warn() {} }, fetch: fetcher,
     Deno: { env: { get: (key: string) => values[key] }, serve: (fn: typeof serve) => { serve = fn; } },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes("@supabase/functions-js")) return {};
       if (path.includes("@supabase/supabase-js")) return { createClient: () => ({ rpc, from }) };
       if (path.endsWith("cb21-release.ts")) return { CB21_RELEASE_DIGEST: "synthetic-release" };

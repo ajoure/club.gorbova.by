@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getBepaidCredsStrict, isBepaidCredsError } from '../_shared/bepaid-credentials.ts';
 import { fetchReceiptUrl } from '../_shared/bepaid-receipt-fetch.ts';
@@ -22,6 +23,10 @@ interface FetchReceiptResult {
 // F5.2: Using unified shared helper fetchReceiptUrl from _shared/bepaid-receipt-fetch.ts
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -165,4 +170,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

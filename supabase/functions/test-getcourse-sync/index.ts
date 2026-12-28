@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
@@ -20,6 +21,8 @@ function jsonResponse(body: unknown, status = 200): Response {
  * canonical, RBAC-protected getcourse-grant-access function.
  */
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ success: false, error: 'method_not_allowed' }, 405);
 
@@ -81,4 +84,5 @@ Deno.serve(async (req) => {
     console.error('[test-getcourse-sync] Compatibility call failed:', message);
     return jsonResponse({ success: false, error: message }, 500);
   }
+})(req);
 });

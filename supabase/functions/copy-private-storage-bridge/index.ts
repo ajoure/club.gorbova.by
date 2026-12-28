@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // TEMPORARY. Copies private Storage objects of this project into the
 // "копия gorbova.by" project for the supervised migration test copy
 // (new.gorbova.by), then is removed. Read-only for this project.
@@ -45,7 +46,7 @@ async function copyOne(item: Item, base: string, key: string) {
   return { ok: true, bytes: length ? Number(length) : null };
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method !== "POST") return new Response("method_not_allowed", { status: 405 });
   const base = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -75,4 +76,4 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ results }), {
     headers: { "Content-Type": "application/json" },
   });
-});
+}));

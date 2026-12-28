@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -27,6 +28,10 @@ function isPathAllowed(path: string, bucket: string): boolean {
 }
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -205,4 +210,5 @@ Deno.serve(async (req: Request) => {
       }
     );
   }
+})(req);
 });

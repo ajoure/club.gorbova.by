@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
 /**
  * admin-invoice-checkout-issue
@@ -76,6 +77,8 @@ function buildRequisitesSnapshot(row: Record<string, unknown>) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -537,4 +540,5 @@ Deno.serve(async (req) => {
   };
   await finishCheckoutAttempt(admin, checkoutClaim.attemptId, documentId ? 'ready' : 'failed', readyResult);
   return json(readyResult);
+})(req);
 });

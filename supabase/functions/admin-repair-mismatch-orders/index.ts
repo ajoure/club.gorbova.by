@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH-1: Repair Mismatch Orders - paid orders without successful payment
 // Phase 1: Mark as review, do NOT revoke access
 // BUILD_ID: repair-mismatch-2026-02-02-v1
@@ -40,6 +41,11 @@ interface RepairResult {
 }
 
 serve(async (req) => {
+console.log(`[Repair-Mismatch] START build=${BUILD_ID}`);
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[Repair-Mismatch] START build=${BUILD_ID}`);
   
   if (req.method === "OPTIONS") {
@@ -268,4 +274,5 @@ serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+})(req);
 });

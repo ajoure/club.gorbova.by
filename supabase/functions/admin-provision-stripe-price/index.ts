@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // GAP-C.2–C.7 — admin-provision-stripe-price
 //
 // Admin-only edge function that idempotently provisions a Stripe Product +
@@ -149,6 +150,8 @@ function resolveBillingPeriod(meta: any): {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let actor_user_id: string | null = null;
@@ -524,6 +527,7 @@ Deno.serve(async (req) => {
     }
     return json(status, { status: 'error', error: msg });
   }
+})(req);
 });
 
 function json(status: number, body: unknown) {

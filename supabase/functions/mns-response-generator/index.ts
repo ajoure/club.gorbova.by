@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 // Cloud packages only this directory and _shared. Legal validation stays
 // inside the canonical handler; the adapter consumes its verified outcome.
@@ -15,7 +16,9 @@ function reply(body: unknown, status = 200) {
 
 // Compatibility endpoint for the audits page and already-open old clients.
 // No second legal prompt, model call, access bypass, or document-history write.
-Deno.serve(async req => {
+Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async req => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   if (req.method !== 'POST') return reply({ error: 'Метод не поддерживается' }, 405);
   try {
@@ -81,4 +84,5 @@ Deno.serve(async req => {
   } catch {
     return reply({ error: 'Не удалось подготовить ответ МНС. Проверьте историю перед повторным запросом.' }, 503);
   }
+})(req);
 });

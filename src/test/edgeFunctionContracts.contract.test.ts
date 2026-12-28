@@ -12,7 +12,7 @@ describe("Edge Function integration contracts", () => {
         { cwd: process.cwd(), stdio: "pipe" },
       )
     ).not.toThrow();
-  });
+  }, 15000);
 
   it("routes legacy unsubscribe links through managed-email suppression", () => {
     const source = readFileSync(

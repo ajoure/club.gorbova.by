@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -71,6 +72,8 @@ async function invoke(action: Action, dryRun = false, options: Options = {}) {
       SUPABASE_SERVICE_ROLE_KEY: 'fixture-service', SUPABASE_ANON_KEY: 'fixture-anon' })[key] },
       serve: (callback: typeof handler) => { handler = callback; } },
     require(specifier: string) {
+ if(specifier.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (specifier === 'npm:@supabase/supabase-js@2') return { createClient: () => db };
       if (specifier === '../_shared/accessValidation.ts') return { hasCommercialAccessBatch: helper };
       throw new Error('UNEXPECTED_OFFLINE_IMPORT');

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { cors, database, json, operator, read, rpc } from "../_shared/sales-runtime/db.ts";
 import { evaluateReply } from "../_shared/sales-runtime/dialogue-policy.mjs";
 import { policyInput } from "../_shared/sales-runtime/replies.mjs";
@@ -49,6 +50,10 @@ async function draftReply(
   return candidate;
 }
 Deno.serve(async (request) => {
+if (request.method === "OPTIONS") {
+    return new Response(null, { headers: cors });
+  }
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: cors });
   }
@@ -398,4 +403,5 @@ Deno.serve(async (request) => {
     const safe=/^(invalid_|missing_|unverified_|provider_|history_|unexpected_|database_|required_|product_)[a-z_]+$/.test(message)?message:'runtime_failed';
     return json({ error: "runtime_failed",...(previewStage?{stage:previewStage,reason:safe}:{}) }, 500);
   }
+})(request);
 });

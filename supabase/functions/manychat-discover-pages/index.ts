@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ManyChat: discover pages by api_key (preflight read-only).
 // Принимает либо { api_key } (create flow), либо { instance_id } (edit flow).
 // При instance_id читает api_key из integration_instances.config_secrets.
@@ -258,6 +259,10 @@ async function extractManyChatPages(
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -413,4 +418,5 @@ Deno.serve(async (req) => {
     }
     return errorResponse("network_error", `Сетевая ошибка: ${e.message}`);
   }
+})(req);
 });

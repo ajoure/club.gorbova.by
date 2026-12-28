@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /// <reference deno.land/x/types/index.d.ts />
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -49,6 +50,10 @@ function normalizeState(raw: string | null | undefined): string {
 }
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -364,4 +369,5 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     return json({ error: String(err) }, 500);
   }
+})(req);
 });

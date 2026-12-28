@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { reserveCheckoutDiscounts } from '../_shared/checkout-discounts.ts';
 import { chargeAttemptState, chargeRequest } from '../_shared/pending-charge.ts';
 import { claimPendingPurchase, finishCheckoutAttempt } from '../_shared/pending-purchase.ts';
@@ -54,7 +55,7 @@ interface ChargeBody {
   partner_bonus_checkout_key?: string;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflightRequest();
   }
@@ -632,7 +633,7 @@ Deno.serve(async (req) => {
     console.error('[public-charge-saved-card] unexpected', err);
     return errorResponse('internal_error', 500);
   }
-});
+}));
 
 // ---------- helpers ----------
 

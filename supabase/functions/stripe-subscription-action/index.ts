@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 3.2 — Stripe Subscription Actions (cancel_at_period_end / cancel_now)
 //
 // Жёсткие правила (см. .lovable/plan.md → Phase 3.2 v2):
@@ -63,6 +64,8 @@ function json(body: unknown, status = 200) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let raw: unknown;
@@ -324,4 +327,5 @@ Deno.serve(async (req) => {
     before_state,
     after_state,
   });
+})(req);
 });

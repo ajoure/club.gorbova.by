@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { apifyConnection, apifyRun } from "../_shared/instagram-apify.ts";
 import {
@@ -499,7 +500,7 @@ async function tick() {
     console.warn("[instagram-monitor-worker]", { code });
   }
 }
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method !== "POST") {
     return new Response("method_not_allowed", { status: 405 });
   }
@@ -513,4 +514,4 @@ Deno.serve(async (req) => {
   // Durable leases recover a worker terminated by the platform wall-clock limit.
   EdgeRuntime.waitUntil(tick());
   return Response.json({ accepted: true }, { status: 202 });
-});
+}));

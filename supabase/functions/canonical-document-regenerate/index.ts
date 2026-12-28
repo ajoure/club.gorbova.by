@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-document-regenerate — Sprint 4
 // Ручная перегенерация документа админом. Старая запись остаётся, новая
@@ -37,6 +38,8 @@ function snapshotDiff(oldS: any, newS: any): any {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
   try {
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -156,4 +159,5 @@ Deno.serve(async (req) => {
   } catch (e: any) {
     return new Response(JSON.stringify({ error: e?.message || 'internal' }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * Sprint 1 — moderation runtime proof (server-side, real-JWT).
  *
@@ -47,6 +48,10 @@ interface StepResult {
 }
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -252,6 +257,7 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     },
   );
+})(req);
 });
 
 function json(data: unknown, status = 200): Response {

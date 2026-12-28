@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // edge function: admin-repair-missing-payments
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -51,6 +52,8 @@ function chunk<T>(arr: T[], size: number): T[][] {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   const startTime = Date.now();
@@ -647,4 +650,5 @@ Deno.serve(async (req) => {
     console.error("[admin-repair-missing-payments] Fatal error:", e);
     return json({ error: e?.message || "Unknown error", duration_ms: Date.now() - startTime }, 500);
   }
+})(req);
 });

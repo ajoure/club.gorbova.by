@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 // COMMERCIAL-ONLY (2026-05-22): hasValidAccess import удалён — не используется. Revoke решения идут через access-revoker (hasCommercialAccess).
 import { executeRevoke } from '../_shared/access-revoker.ts';
@@ -9,6 +10,10 @@ const corsHeaders = {
 };
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -322,4 +327,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

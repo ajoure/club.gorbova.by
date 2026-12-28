@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { syncZg27FiniteProgress } from '../_shared/zg27-finite-progress.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery,unprovenLegacyFailureRecovery} from '../_shared/bepaid-failed-attempt.ts';
@@ -891,6 +892,10 @@ function createSafeOrphanData(body: any, trackingId: string | null): Record<stri
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -6892,6 +6897,7 @@ ${userName}, к сожалению, не удалось провести опл�
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+})(req);
 });
 
 /**

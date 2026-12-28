@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-deal-fields-update (Sprint 11 C3 + Hide-Executor)
 // ----------------------------------------------------------------------------
@@ -39,6 +40,8 @@ function json(b: unknown, s = 200) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
@@ -214,4 +217,5 @@ Deno.serve(async (req) => {
     console.error('canonical-deal-fields-update error:', e);
     return json({ error: e?.message || 'internal_error' }, 500);
   }
+})(req);
 });

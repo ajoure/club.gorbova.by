@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import {
   cors,
   database,
@@ -10,6 +11,10 @@ import {readAIConfig,AI_MODELS} from '../_shared/sales-runtime/ai.mjs';
 import {knowledgeEditor} from '../_shared/sales-runtime/knowledge-editor.ts';
 import {CB21_RELEASE_DIGEST} from '../_shared/cb21-release.ts';
 Deno.serve(async (request) => {
+if (request.method === "OPTIONS") {
+    return new Response(null, { headers: cors });
+  }
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: cors });
   }
@@ -141,4 +146,5 @@ Deno.serve(async (request) => {
         "Операция не выполнена. Обновите состояние; неопределённую доставку нужно проверить вручную.",
     }, 409);
   }
+})(request);
 });

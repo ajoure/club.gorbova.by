@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // QA proof runner — выполняет полный moderation цикл server-side и возвращает proof.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 
@@ -34,6 +35,8 @@ async function readState(admin: any) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
   const log: any[] = [];
@@ -104,4 +107,5 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ proof: log }, null, 2), {
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+})(req);
 });

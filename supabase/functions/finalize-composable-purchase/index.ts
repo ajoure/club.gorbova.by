@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { GrantAccessInvokeError, finalizeComposablePurchase } from "../_shared/finalize-composable-purchase.ts";
@@ -13,6 +14,8 @@ const respond = (status: number, body: unknown) =>
   });
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return respond(405, { error: "method_not_allowed" });
 
@@ -58,4 +61,5 @@ Deno.serve(async (req) => {
       code,
     });
   }
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // One-shot notification for Katerina (katx@tut.by) about access date fix.
 // Safe to call once; idempotent — checks audit_logs for prior send.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -40,6 +41,8 @@ const EMAIL_HTML = `<!DOCTYPE html>
 </body></html>`;
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -117,4 +120,5 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ ok: true, result }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -37,6 +38,10 @@ interface RepairEntry {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -327,6 +332,7 @@ Deno.serve(async (req) => {
     console.error("[repair-entitlements] Error:", err);
     return jsonRes({ error: String(err) }, 500);
   }
+})(req);
 });
 
 function jsonRes(data: any, status = 200) {

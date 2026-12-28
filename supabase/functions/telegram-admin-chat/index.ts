@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // @ts-nocheck
 import { assertSupportAction } from "./supportScope.ts";
 import { createSupportSendGate, loadSupportUpload } from "./supportSend.ts";
@@ -420,6 +421,10 @@ async function telegramSendFileFromBytes(
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -2634,4 +2639,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
+})(req);
 });

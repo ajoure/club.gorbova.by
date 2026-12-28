@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * rr-fulfill-order (Sprint C1 — admin retry / backfill)
  *
@@ -50,7 +51,7 @@ function json(status: number, body: unknown, cors: Record<string, string>): Resp
   });
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   const cors = buildCors(req);
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" }, cors);
@@ -130,4 +131,4 @@ Deno.serve(async (req: Request) => {
   );
 
   return json(200, { ok: result.ok, actor_user_id: userId, result }, cors);
-});
+}));

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 3.1.0-B — Manual admin cleanup of stale pending subscriptions.
 //
 // Назначение: перевести `subscriptions_v2` со status='pending' и created_at < now()-24h
@@ -37,6 +38,8 @@ interface PendingRow {
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
@@ -170,6 +173,7 @@ Deno.serve(async (req) => {
     console.error('[admin-cleanup-stale-pending] unhandled', e);
     return json({ error: 'internal', details: String((e as Error)?.message ?? e) }, 500);
   }
+})(req);
 });
 
 function json(body: unknown, status = 200) {

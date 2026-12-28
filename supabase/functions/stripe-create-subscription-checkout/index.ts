@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27Checkout, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 // Phase 3.1 Stage 1 — stripe-create-subscription-checkout
 //
@@ -85,6 +86,8 @@ async function stripeGet(secret: string, path: string): Promise<{ ok: boolean; s
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   let admin: SupabaseClient | null = null;
@@ -436,6 +439,7 @@ Deno.serve(async (req) => {
     console.error('[stripe-create-subscription-checkout] unhandled', msg);
     return json(status, { ok: false, error: msg });
   }
+})(req);
 });
 
 async function rollbackPending(

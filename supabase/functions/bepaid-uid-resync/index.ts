@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { inspectReceiptSync, enqueueReceiptForRecovery, requiresReceiptRecovery, updateLegacyReceipt } from './receipt-sync-policy.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 // PATCH-P0.9.1: Strict isolation
@@ -117,6 +118,10 @@ async function processBatch<T>(
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -581,4 +586,5 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+})(req);
 });

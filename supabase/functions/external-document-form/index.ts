@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Generic public package form.  The browser sees only a short-lived opaque
 // link token; all access, storage and generation operations are re-checked on
 // the server.  This function deliberately creates ordinary package sessions
@@ -228,6 +229,8 @@ async function loadFormFields(admin: any, formId: string): Promise<Array<FormFie
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const url = Deno.env.get("SUPABASE_URL")!;
@@ -633,4 +636,5 @@ Deno.serve(async (req) => {
     }
     return json({ error: "internal_error" }, 500);
   }
+})(req);
 });

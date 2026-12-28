@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // vochi-call-initiate
 // ----------------------------------------------------------------------------
@@ -49,6 +50,10 @@ function normalizePhone(input: string): string | null {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -349,4 +354,5 @@ Deno.serve(async (req) => {
       .eq("id", callRow.id);
     return json(502, { error: "vochi_fetch_failed", detail: errMsg, call_id: callRow.id });
   }
+})(req);
 });

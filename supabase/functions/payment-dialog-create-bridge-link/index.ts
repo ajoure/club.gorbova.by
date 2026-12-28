@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { paymentCheckoutExpiresAt } from '../_shared/payment-checkout-lifetime.ts';
 /**
  * payment-dialog-create-bridge-link (PAY-K)
@@ -43,7 +44,7 @@ interface BridgeRequest {
 const CANONICAL_PUBLIC_HOST = 'https://gorbova.by';
 const FORBIDDEN_HOST_RE = /(lovable\.dev|lovable\.app|lovableproject\.com|localhost|127\.0\.0\.1)/i;
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
   if (SAVED_CARDS_DISABLED) return savedCardsDisabledResponse(corsHeaders);
@@ -303,4 +304,4 @@ Deno.serve(async (req) => {
     console.error('[bridge-link] unexpected error:', e);
     return errorResponse('internal_error', 500);
   }
-});
+}));

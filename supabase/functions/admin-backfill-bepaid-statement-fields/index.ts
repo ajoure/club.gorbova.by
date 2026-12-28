@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -63,6 +64,11 @@ function parseNumber(val: unknown): number | null {
 }
 
 serve(async (req) => {
+console.log(`[${BUILD_ID}] START admin-backfill-bepaid-statement-fields`);
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[${BUILD_ID}] START admin-backfill-bepaid-statement-fields`);
   
   if (req.method === 'OPTIONS') {
@@ -316,4 +322,5 @@ serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

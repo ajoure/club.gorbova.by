@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * monitor-rebill-no-extension
  *
@@ -91,6 +92,10 @@ interface Candidate {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -377,6 +382,7 @@ Deno.serve(async (req) => {
       },
     );
   }
+})(req);
 });
 
 /**

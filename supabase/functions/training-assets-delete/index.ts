@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // @ts-nocheck
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -215,6 +216,10 @@ async function findSharedPaths(
 // ─── Main handler ───
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -460,4 +465,5 @@ Deno.serve(async (req: Request) => {
       }
     );
   }
+})(req);
 });

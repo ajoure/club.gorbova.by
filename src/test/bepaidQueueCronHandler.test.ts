@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -73,6 +74,8 @@ function harness(overrides: Record<string, unknown> = {}, claim: "win" | "lose" 
     console: { log() {}, error() {}, info() {}, warn() {} },
     Deno: { env: { get: (key: string) => ({ SUPABASE_URL: "https://example.test", SUPABASE_SERVICE_ROLE_KEY: "service-test", CRON_SECRET: "cron-test" })[key] } },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes("/http/server.ts")) return { serve: (callback: typeof handler) => { handler = callback; } };
       if (path.includes("@supabase/supabase-js")) return { createClient: () => client };
       if (path === "./auth.ts") return { authorizeQueueCronRequest };

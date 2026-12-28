@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, copyMailUnavailable } from '../_shared/copy-provider-config.ts'
 import * as React from 'npm:react@18.3.1'
 import { renderAsync } from 'npm:@react-email/components@0.0.22'
@@ -184,7 +185,7 @@ const handler = isCopyRuntime() ? null : createAuthEmailHandler({
   },
 })
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   const url = new URL(req.url)
 
   // Handle CORS preflight for main endpoint
@@ -198,4 +199,4 @@ Deno.serve(async (req) => {
   }
 
   return copyMailUnavailable(corsHeaders) ?? handler!(req)
-})
+}))

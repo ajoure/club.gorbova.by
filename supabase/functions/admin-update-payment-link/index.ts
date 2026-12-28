@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * admin-update-payment-link
  *
@@ -21,7 +22,7 @@ interface UpdateBody {
   expires_at?: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   if (req.method !== 'POST') return errorResponse('Method not allowed', 405);
 
@@ -92,4 +93,4 @@ Deno.serve(async (req) => {
     console.error('[admin-update-payment-link] Unexpected error:', e);
     return errorResponse('Internal server error', 500);
   }
-});
+}));

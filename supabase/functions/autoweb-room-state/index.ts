@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // autoweb-room-state
 // Sprint B: PURE COMPUTE resolver. ZERO DB writes.
 //
@@ -169,6 +170,10 @@ export function computeRoomState(input: ComputeInput): ComputeResult {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -338,4 +343,5 @@ Deno.serve(async (req) => {
     console.error('[autoweb-room-state] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
+})(req);
 });

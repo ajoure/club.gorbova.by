@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Sends one operational Telegram notification when a contact-center question
 // is assigned. The database assignment remains canonical; notification failure
 // never rolls back or duplicates the assignment.
@@ -22,6 +23,8 @@ async function telegramRequest(token: string, method: string, body: Record<strin
 }
 
 Deno.serve(async (request) => {
+if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   try {
     const url = Deno.env.get("SUPABASE_URL")!;
@@ -155,4 +158,5 @@ Deno.serve(async (request) => {
     console.error("[contact-center-assignment-notify]", error);
     return new Response(JSON.stringify({ error: error instanceof Error ? error.message : "internal_error" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
+})(request);
 });

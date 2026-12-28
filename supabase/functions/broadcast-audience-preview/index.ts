@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertBroadcastEmailActivityReady, BroadcastEmailActivityError } from '../_shared/broadcastEmailActivity.ts';
 import { resolveBroadcastFunnelPreview } from '../_shared/broadcastFunnelSegment.ts';
 import { parseTelegramFunnelSegment, TelegramFunnelSegmentError } from '../_shared/telegram-funnel-segments.ts';
@@ -19,6 +20,8 @@ function json(payload: unknown, status = 200) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
 
@@ -161,4 +164,5 @@ Deno.serve(async (req) => {
     console.error("[broadcast-audience-preview] unexpected error", error);
     return json({ error: "Внутренняя ошибка расчёта аудитории" }, 500);
   }
+})(req);
 });

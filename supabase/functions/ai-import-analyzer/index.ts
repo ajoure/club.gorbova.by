@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { aiFetch } from "../_shared/ai-gateway.ts";
 
@@ -16,6 +17,10 @@ interface AnalyzeRequest {
 }
 
 serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -226,4 +231,5 @@ ${JSON.stringify(uniqueOffers?.map(o => ({
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // autoweb-create-personal-session
 // Sprint A (PATCH-1): создаёт персональную сессию для JIT/on_demand.
 //
@@ -40,6 +41,10 @@ function bucketStartIso(date: Date, bucketMinutes: number): string {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -231,4 +236,5 @@ Deno.serve(async (req) => {
     console.error('[autoweb-create-personal-session] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
+})(req);
 });

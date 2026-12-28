@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { getBepaidCredsStrict, isBepaidCredsError } from "../_shared/bepaid-credentials.ts";
 import { authenticateBepaidWebhookRequest } from "../_shared/bepaid-webhook-auth.ts";
@@ -122,6 +123,10 @@ ${userName}, к сожалению, не удалось привязать ба�
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -675,4 +680,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * rr-reconcile-order (Sprint B / Gate A.2)
  *
@@ -54,6 +55,8 @@ const RR_STATUS_TERMINAL_REJECT = new Set<string>([
 ]);
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
@@ -231,4 +234,5 @@ Deno.serve(async (req: Request) => {
     http_status: status.status,
     correlation_id: correlationId,
   });
+})(req);
 });

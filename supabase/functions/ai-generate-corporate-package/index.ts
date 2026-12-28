@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * ai-generate-corporate-package — Edge Function (Sprint 3, PATCH S3-FIX-1)
  * 
@@ -390,7 +391,7 @@ async function serverSidePreFlight(
 
 // ─── Main ─────────────────────────────────────────────────────────
 
-serve(async (req) => {
+serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
 
   try {
@@ -771,4 +772,4 @@ serve(async (req) => {
     const msg = error instanceof Error ? error.message : "Internal server error";
     return errorResponse(msg, msg === "forbidden" ? 403 : 500);
   }
-});
+}));

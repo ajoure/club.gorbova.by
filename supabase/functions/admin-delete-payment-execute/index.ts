@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-delete-payment-execute (Stage 4)
 // Consumes a preview operation via SECURITY DEFINER RPC admin_payment_delete_execute_v1.
 // Atomic single transaction; batch rollback on any failure.
@@ -19,6 +20,8 @@ function bad(status: number, error: string, extra: Record<string, unknown> = {})
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return bad(405, "method_not_allowed");
 
@@ -92,4 +95,5 @@ Deno.serve(async (req) => {
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+})(req);
 });

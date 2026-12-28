@@ -84,6 +84,7 @@ async function runAudit(rows: Row[], race?: (rows: Row[]) => void) {
   testGlobal.__auditTestCreateClient = () => db;
   const path = new URL("./index.ts", import.meta.url);
   let source = await Deno.readTextFile(path);
+  source = source.replaceAll("'../_shared/admin-mfa-gate.ts'", JSON.stringify(new URL("../_shared/admin-mfa-gate.ts", import.meta.url).href));
   source = source.replace(
     /^import \{ serve \}[^\n]+$/m,
     "const serve = (globalThis as any).__auditTestServe;",

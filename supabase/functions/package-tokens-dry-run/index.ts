@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // package-tokens-dry-run — Sprint 3C + Stage E.3 (table-repeat structured branch)
 // ----------------------------------------------------------------------------
@@ -56,6 +57,8 @@ function unwrapInside(raw: string): string {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return bad(405, 'method_not_allowed');
 
@@ -234,4 +237,5 @@ Deno.serve(async (req) => {
     }),
     { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
+})(req);
 });

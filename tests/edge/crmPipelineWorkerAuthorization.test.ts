@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -31,6 +32,8 @@ function fixture(values = env) {
     console: logger, fetch: fetcher,
     Deno: { env: { get: (name: string) => values[name] }, serve: (fn: typeof serve) => { serve = fn; } },
     require(path: string) {
+ if(path.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
       if (path.includes("@supabase/supabase-js")) return { createClient };
       if (path.endsWith("/cors.ts")) return { corsHeaders: {}, handleCorsPreflightRequest: () => new Response(null) };
       if (path.endsWith("/document-render.ts")) return { resolveCanonicalPayload: vi.fn(() => { throw Error("unexpected render"); }) };

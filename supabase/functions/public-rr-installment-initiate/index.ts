@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertZg27BankOptions, freezeZg27BankSnapshot } from '../_shared/zg27-bank-checkout.ts';
 import { assertZg27Checkout, requireZg27Recipient, Zg27CheckoutError } from '../_shared/zg27-checkout-guard.ts';
 /**
@@ -242,7 +243,7 @@ async function failClosedReread(
   return errorResponse("local_state_unconfirmed", 500);
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve(withAdminMfaGate(async (req: Request) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
   if (req.method !== "POST") return errorResponse("method_not_allowed", 405);
 
@@ -1112,4 +1113,4 @@ Deno.serve(async (req: Request) => {
   return jsonResponse({
     payment_url: paymentUrl, order_id: externalId, reused: false,
   });
-});
+}));

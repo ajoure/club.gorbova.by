@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { TELEGRAM_BUSINESS_ALLOWED_UPDATES } from '../_shared/telegram-business.ts';
 import { TELEGRAM_MONITORING_UPDATES } from '../_shared/telegram-monitoring.ts';
@@ -31,6 +32,10 @@ async function telegramRequest(botToken: string, method: string, params?: Record
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -424,4 +429,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

@@ -1,6 +1,7 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-Deno.serve(async () => {
+Deno.serve(withAdminMfaGate(async () => {
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
@@ -15,4 +16,4 @@ Deno.serve(async () => {
   return new Response(code, {
     headers: { "content-type": "text/html; charset=utf-8" },
   });
-});
+}));

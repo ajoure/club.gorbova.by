@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { parseAdditionalTelegramButton, telegramUrlKeyboard, type TelegramUrlButton } from "./broadcastButtons.ts";
 import { resolveSystemTokens, extractUsedTokens } from "../_shared/systemTokens.ts";
@@ -42,6 +43,10 @@ function resolveContactTokens(
 }
 
 Deno.serve(async (req: Request) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req: Request) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -304,4 +309,5 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
+})(req);
 });

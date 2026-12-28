@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { authorizeZg27Dispatch, zg27ChargeGate } from '../_shared/zg27-charge-gate.ts';
 import { ZG27_PRODUCT_ID } from '../_shared/zg27-policy.ts';
 import { settleZg27InstallmentReceipt } from '../_shared/zg27-installment-receipt.ts';
@@ -185,6 +186,10 @@ async function notifyWithAudit(
 // It processes pending installment payments that are due
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -728,4 +733,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

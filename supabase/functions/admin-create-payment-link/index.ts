@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, handleCorsPreflightRequest, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { createPaymentCheckout } from '../_shared/create-payment-checkout.ts';
@@ -23,7 +24,7 @@ interface CreatePaymentLinkRequest {
   responsible_user_id?: string | null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return handleCorsPreflightRequest();
   }
@@ -131,4 +132,4 @@ Deno.serve(async (req) => {
     console.error('[create-payment-link] Unexpected error:', error);
     return errorResponse('Internal server error', 500);
   }
-});
+}));

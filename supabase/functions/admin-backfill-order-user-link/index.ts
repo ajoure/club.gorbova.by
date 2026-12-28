@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -33,6 +34,8 @@ function json(body: unknown, status = 200) {
  * still delegated to the canonical writer (grant-access-for-order).
  */
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -201,4 +204,5 @@ Deno.serve(async (req) => {
     console.error("admin-backfill-order-user-link failed", error);
     return json({ error: "internal_error" }, 500);
   }
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // admin-delete-payment-preview (Stage 4)
 // Preview payment delete. Two modes: payment_only | order_with_all_linked_payments.
 // Wraps SECURITY DEFINER RPC public.admin_payment_delete_preview_v1.
@@ -18,6 +19,8 @@ function bad(status: number, error: string, extra: Record<string, unknown> = {})
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return bad(405, "method_not_allowed");
 
@@ -88,4 +91,5 @@ Deno.serve(async (req) => {
     status: 200,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+})(req);
 });

@@ -66,7 +66,7 @@ function MfaPanel({ challengeOnly, onVerified, signOut }: { challengeOnly: boole
     {!state && !error && <p role="status">Проверяем факторы…</p>}
     {state && <>
       {!challengeOnly && <ul className="space-y-2">{(state.allFactors ?? state.factors).map((factor, index) => <li key={factor.id} className="flex flex-wrap items-center gap-2">
-        <span>Приложение {index + 1} — {factor.status === "unverified" ? "не подтверждено" : "подтверждено"}</span>
+        <div className="min-w-0"><span>Приложение {index + 1} — {factor.status === "unverified" ? "не подтверждено" : "подтверждено"}</span><p className="text-xs text-muted-foreground">Идентификатор для внешнего подтверждения:</p><code className="block break-all text-xs">{factor.id}</code></div>
         <Button variant="outline" disabled={busy || state.aal !== "aal2"} onClick={() => {
           if (window.confirm("Удалить этот фактор? Убедитесь, что у вас остался запасной способ входа.")) void run(async () => { await removeMfa(factor.id); await refresh(); await queryClient.invalidateQueries(); });
         }}>Удалить</Button>
@@ -76,10 +76,10 @@ function MfaPanel({ challengeOnly, onVerified, signOut }: { challengeOnly: boole
         <img src={pending.qr.startsWith("data:image/") ? pending.qr : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pending.qr)}`} alt="QR для подключения приложения" className="w-56 max-w-full" />
         <p className="text-sm">Ключ для ручного ввода:</p><code className="block break-all select-all">{pending.secret}</code>
       </div> : <>
-        {state.factors.length > 0 && state.aal !== "aal2" && <p>Введите код из подключённого приложения.</p>}
+        {state.factors.length > 0 && (challengeOnly || state.aal !== "aal2") && <p>Введите код из подключённого приложения.</p>}
         {!challengeOnly && <Button disabled={busy || requiresRecheck || !!pending || state.factors.length > 0 && state.aal !== "aal2"} onClick={enroll}>Подключить приложение</Button>}
       </>}
-      {(pending || (state.factors.length > 0 && state.aal !== "aal2")) && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void confirm(); }}>
+      {(pending || (state.factors.length > 0 && (challengeOnly || state.aal !== "aal2"))) && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void confirm(); }}>
         {!pending && state.factors.length > 1 && <label className="block">Приложение<select aria-label="Приложение" className="block w-full rounded border p-2 bg-background" value={factorId} onChange={event => setFactorId(event.target.value)}>{state.factors.map((factor, index) => <option key={factor.id} value={factor.id}>Приложение {index + 1}</option>)}</select></label>}
         <label className="block space-y-2"><span>Код из приложения</span><Input inputMode="numeric" autoComplete="one-time-code" value={code} maxLength={6} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} /></label>
         <Button type="submit" disabled={busy || !/^\d{6}$/.test(code)}>Подтвердить код</Button>

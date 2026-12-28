@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 import {describe,it,expect,vi} from 'vitest';
@@ -18,8 +19,8 @@ async function invoke(body:Record<string,unknown>,proof=true){
     return query;
   });
   const env={env:{get:()=>''},serve:(f:typeof handler)=>{handler=f}};
-  new Function('Deno','createClient','resolveGrantAccessCaller','detectBranch','enforceBranchPolicy','parseExactAccessTarget','paymentReallocationReplay',javascript)(
-    env,()=>({from}),async()=>({ok:true,caller:{actorType:'service_role',type:'service_role'}}),()=> 'standard',()=>null,()=>undefined,paymentReallocationReplay);
+  new Function('Deno','createClient','resolveGrantAccessCaller','detectBranch','enforceBranchPolicy','parseExactAccessTarget','paymentReallocationReplay','withAdminMfaGate', javascript)(
+    env,()=>({from}),async()=>({ok:true,caller:{actorType:'service_role',type:'service_role'}}),()=> 'standard',()=>null,()=>undefined,paymentReallocationReplay, withFixtureAdminMfaGate);
   const response=await handler(new Request('https://test.invalid',{method:'POST',body:JSON.stringify({orderId:'order',...body})}));
   return {response,json:await response.json(),tables};
 }

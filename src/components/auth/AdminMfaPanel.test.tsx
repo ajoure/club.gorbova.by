@@ -42,3 +42,11 @@ it("lists pending own factors so an interrupted setup can be cleaned after aal2"
   expect(await screen.findByText("Приложение 1 — не подтверждено")).toBeInTheDocument();
   expect(screen.getByText("Удалить")).toBeDisabled();
 });
+
+it("can select and verify a different factor when native aal2 is not trusted", async () => {
+  mock.read.mockResolvedValue({ factors:[{id:"untrusted"},{id:"reserve"}],aal:"aal2" }); show(true);
+  fireEvent.change(await screen.findByLabelText("Приложение"),{target:{value:"reserve"}});
+  fireEvent.change(screen.getByLabelText("Код из приложения"),{target:{value:"000000"}});
+  fireEvent.click(screen.getByText("Подтвердить код"));
+  await waitFor(()=>expect(mock.verify).toHaveBeenCalledWith("reserve","000000"));
+});

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // verify-inline-otp
 // Проверяет код из inline_otp_codes, mint'ит Supabase-сессию через
 // admin.generateLink({ type: 'magiclink' }) → возвращает token_hash,
@@ -32,6 +33,8 @@ function json(body: unknown, status = 200): Response {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -246,4 +249,5 @@ Deno.serve(async (req) => {
     user_id: userId,
     is_new: isNew,
   });
+})(req);
 });

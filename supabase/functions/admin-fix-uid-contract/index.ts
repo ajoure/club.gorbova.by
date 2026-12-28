@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH-0: Fix UID Contract for payments_v2
 // Contract: payments_v2.provider_payment_id = strictly bePaid transaction.uid for provider='bepaid'
 // BUILD_ID: fix-uid-contract-2026-02-02-v1
@@ -34,6 +35,11 @@ interface FixResult {
 }
 
 serve(async (req) => {
+console.log(`[UID-Contract] START build=${BUILD_ID}`);
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   console.log(`[UID-Contract] START build=${BUILD_ID}`);
   
   if (req.method === "OPTIONS") {
@@ -334,4 +340,5 @@ serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+})(req);
 });

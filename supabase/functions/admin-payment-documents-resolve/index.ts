@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // PATCH-STRIPE-DOCUMENTS-DRAWER-V2 / Approve B
 // admin-payment-documents-resolve — read-only orchestrator.
 //
@@ -285,6 +286,8 @@ async function resolveParentOrderId(supabase: SupabaseClient, parentId: string |
 
 // ── HTTP entrypoint ──────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'INVALID_REQUEST' }, 400);
 
@@ -387,6 +390,7 @@ Deno.serve(async (req) => {
   } catch {
     return json({ error: 'INTERNAL_ERROR' }, 500);
   }
+})(req);
 });
 
 // Re-export helpers for tests.

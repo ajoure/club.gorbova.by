@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from '../../tests/edge/admin-mfa-fixture';
 import type { Database } from '../../src/integrations/supabase/types';
 import { describe, it, expect, vi } from 'vitest';
 import ts from 'typescript';
@@ -16,6 +17,8 @@ function loadActualModule(path:string, dependencies:Record<string,unknown> = {})
   const exports:Record<string,any> = {};
   const compiled=ts.transpileModule(readFileSync(path,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   runInNewContext(compiled,{exports,Date,require:(name:string)=>{
+ if(name.endsWith('/admin-mfa-gate.ts')) return { withAdminMfaGate: withFixtureAdminMfaGate };
+
     if(!(name in dependencies))throw new Error(`unexpected module ${name}`);
     return dependencies[name];
   }});
@@ -85,7 +88,7 @@ function fixture(options: any = {}) {
     resolveProviderLinkedSubscription:async()=>({outcome:'no_provider_linked'}),resolveStaleAccessPolicy,
     cappedZg27Merge};
   let handler:any;
-  runInNewContext(code,{exports:{},require:()=>new Proxy(registry,{get:(t,k)=>t[k]??(()=>null)}),
+  runInNewContext(code,{exports:{},require:(__mfaImport: string)=>__mfaImport.endsWith('/admin-mfa-gate.ts') ? { withAdminMfaGate: withFixtureAdminMfaGate } : (new Proxy(registry,{get:(t,k)=>t[k]??(()=>null)})),
     Deno:{serve:(fn:any)=>handler=fn,env:{get:(k:string)=>k==='SUPABASE_URL'?'https://example.invalid':'test-only'}},
     Request,Response,Date,JSON,crypto:globalThis.crypto,console:{log(){},warn(){},error(){}},
     fetch:notify,AbortController,setTimeout,clearTimeout});

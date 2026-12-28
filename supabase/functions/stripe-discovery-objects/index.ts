@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // GAP-C.1 — Read-only discovery of existing Stripe Product/Price objects
 // per account_code. NO mutations. super_admin only. Used to prevent
 // duplicate Product/Price creation in admin-provision-stripe-price.
@@ -23,6 +24,8 @@ async function stripeGet<T>(path: string, secret: string): Promise<T> {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
@@ -106,4 +109,5 @@ Deno.serve(async (req) => {
       status,
     });
   }
+})(req);
 });

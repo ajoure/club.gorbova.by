@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // transcription-client-worker
@@ -508,6 +509,8 @@ async function handleHeartbeat(service: any, user: any, body: any) {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const auth = await authenticate(req);
@@ -537,4 +540,5 @@ Deno.serve(async (req) => {
     console.error("[transcription-client-worker]", message);
     return json({ error: "worker_failed", code: message.slice(0, 120) }, 500);
   }
+})(req);
 });

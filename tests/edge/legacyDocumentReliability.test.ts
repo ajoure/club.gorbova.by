@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture';
 // Execute the actual handler with in-memory services; no production/network calls.
 import { readFileSync } from 'node:fs';
 import { Blob } from 'node:buffer';
@@ -42,8 +43,8 @@ function harness(failure?: 'save' | 'url' | 'upload') {
     .replace('await import("../_shared/docx-core-props.ts")', '({ patchDocxCoreProps: () => {} })');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   class FakeDoc { render = render; getZip() { return { generate: () => new Uint8Array([1, 2, 3]) }; } }
-  new Function('serve', 'createClient', 'Deno', 'Docxtemplater', 'PizZip', js)(
-    (fn: typeof handler) => { handler = fn; }, () => db, { env: { get: () => 'test-only' } }, FakeDoc, class {},
+  new Function('serve', 'createClient', 'Deno', 'Docxtemplater', 'PizZip', 'withAdminMfaGate', js)(
+    (fn: typeof handler) => { handler = fn; }, () => db, { env: { get: () => 'test-only' } }, FakeDoc, class {}, withFixtureAdminMfaGate,
   );
   return { records, uploads, render, call: (extra: any = {}) => handler(new Request('https://test.invalid', {
     method: 'POST', headers: { Authorization: 'Bearer test-only' }, body: JSON.stringify({ template_id: 'template', ...extra }),

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -13,6 +14,10 @@ const corsHeaders = {
  * no re-querying of audience. Same users, same channels only.
  */
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -226,6 +231,7 @@ Deno.serve(async (req) => {
     failed,
     skipped,
   });
+})(req);
 });
 
 function jsonRes(data: any, status = 200) {

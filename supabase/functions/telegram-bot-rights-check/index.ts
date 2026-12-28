@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { integrationOwnerDenial } from '../_shared/integration-owner-auth.ts';
 // @ts-nocheck
 // telegram-bot-rights-check
@@ -58,6 +59,8 @@ async function writeAudit(
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   const supabase = createClient(
@@ -213,4 +216,5 @@ Deno.serve(async (req) => {
     JSON.stringify({ ok: true, missing: [], bot_id: botId, raw: cm.result }),
     { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
+})(req);
 });

@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // document-download — canonical, auth-only, no-supabase-leak document downloader.
 //
 // CONTRACT:
@@ -70,6 +71,10 @@ function buildContentDisposition(
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -262,4 +267,5 @@ Deno.serve(async (req) => {
     console.error("[document-download] internal error", e);
     return errorResponse("internal_error", 500);
   }
+})(req);
 });

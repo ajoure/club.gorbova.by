@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { authorizeZg27Dispatch, previewZg27Charges, zg27ChargeGate } from '../_shared/zg27-charge-gate.ts';
 import { resolveZg27DebtToken } from '../_shared/zg27-debt-proof.ts';
 import { settleZg27InstallmentReceipt } from '../_shared/zg27-installment-receipt.ts';
@@ -32,6 +33,10 @@ interface ManualChargeRequest {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -918,4 +923,5 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

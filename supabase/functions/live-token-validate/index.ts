@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { evaluateLiveAccessRules } from '../_shared/live-access-rule-eval.ts';
 
@@ -11,6 +12,10 @@ const SESSION_TTL_HOURS = 24;
 const DEFAULT_LINK_TTL_HOURS = 72;
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -58,6 +63,7 @@ Deno.serve(async (req) => {
     console.error('[live-token-validate] Unexpected error:', err);
     return jsonResponse({ status: 'error', message: 'Internal error' }, 500);
   }
+})(req);
 });
 
 // ════════════════════════════════════════════════════════════

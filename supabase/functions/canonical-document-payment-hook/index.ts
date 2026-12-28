@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // canonical-document-payment-hook — Sprint 3
 // ----------------------------------------------------------------------------
@@ -46,6 +47,8 @@ async function isAutoEnabled(supabase: any): Promise<boolean> {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   // Always 200 — never break payment caller.
@@ -169,4 +172,5 @@ Deno.serve(async (req) => {
     // Never break payment caller
     return ok({ status: 'error', reason: e?.message || 'internal' });
   }
+})(req);
 });

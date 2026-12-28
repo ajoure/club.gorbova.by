@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { resolveServerFormSettings } from "./form_settings.ts";
 import { validateQuestionnaireAnswers } from "./questionnaire-fields.ts";
@@ -90,6 +91,10 @@ interface RequestBody {
 // ─── Main ───
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -531,6 +536,7 @@ Deno.serve(async (req) => {
     console.error("site-form-submit error:", err);
     return json({ error: "Internal server error" }, 500);
   }
+})(req);
 });
 
 // ─── AUTH MODE handler ───

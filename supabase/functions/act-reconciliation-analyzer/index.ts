@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   ACT_RECONCILIATION_SECTION_CODE,
@@ -70,6 +71,8 @@ acts_recognized=true только если распознаны именно д�
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Метод не поддерживается" }, 405);
   try {
@@ -125,4 +128,5 @@ Deno.serve(async (req) => {
     }
     return json({ error: "Не удалось сверить акты. Проверьте файлы и повторите анализ." }, 500);
   }
+})(req);
 });

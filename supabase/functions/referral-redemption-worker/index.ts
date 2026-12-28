@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { assertReferralDelivery } from './delivery.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { requestHasServiceRoleKey } from '../_shared/service-request-auth.ts';
@@ -6,7 +7,7 @@ import { resolveProductAccessRules, syncSecondaryProductAccessForUser } from '..
 
 // Internal worker only. Admin RPCs retain the real JWT actor; this endpoint can
 // neither redeem a wallet nor cancel/charge a provider subscription.
-Deno.serve(async(req)=>{
+Deno.serve(withAdminMfaGate(async(req)=>{
  const headers={'Content-Type':'application/json'};
  const key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??'';
  const client=createClient(Deno.env.get('SUPABASE_URL')!,key);
@@ -125,4 +126,4 @@ Deno.serve(async(req)=>{
   }
  }
  return new Response(JSON.stringify({matured,tick,done,failed}),{headers});
-});
+}));

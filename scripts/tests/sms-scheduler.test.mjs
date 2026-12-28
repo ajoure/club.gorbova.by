@@ -1,3 +1,4 @@
+import { withFixtureAdminMfaGate } from './admin-mfa-fixture.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -22,7 +23,7 @@ function fixture({enabled=true,approved=true,templates=[{...template}],events=[]
   if(table==='broadcast_templates')return{data:single?templates[0]:templates,error:null};
   throw Error(`Unexpected table ${table}`);
  }).then(resolve,reject);return q;}};
- vm.runInNewContext(script,{Deno:{serve:h=>handler=h,env:{get:k=>({SUPABASE_URL:'https://synthetic.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',BROADCAST_INTERNAL_SECRET:'fixture-internal'}[k])}},createClient:()=>db,drainFunnelQueue:async()=>calls.push({name:'funnel-drain'}),console:{log(){},warn(){},error(){}},Response,Headers,Date,crypto:webcrypto,hasQuestionnaireLinks:()=>false,additionalTelegramButtonFromMetadata:()=>null});
+ vm.runInNewContext(script,{withAdminMfaGate:withFixtureAdminMfaGate,Deno:{serve:h=>handler=h,env:{get:k=>({SUPABASE_URL:'https://synthetic.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',BROADCAST_INTERNAL_SECRET:'fixture-internal'}[k])}},createClient:()=>db,drainFunnelQueue:async()=>calls.push({name:'funnel-drain'}),console:{log(){},warn(){},error(){}},Response,Headers,Date,crypto:webcrypto,hasQuestionnaireLinks:()=>false,additionalTelegramButtonFromMetadata:()=>null});
  return{calls,writes,run:async(body={},cron=true)=>handler(new Request('https://synthetic.invalid',{method:'POST',headers:cron?{'x-broadcast-cron-secret':'fixture-cron'}:{Authorization:'Bearer fixture-service'},body:JSON.stringify(body)}))};
 }
 test('SMS scheduled uses phone preview and stable run identity; no email resolver',async()=>{const f=fixture();assert.equal((await f.run()).status,200);const send=f.calls.filter(c=>c.name==='websms-send'&&c.body.action==='broadcast'&&!c.body.dry_run);assert.equal(send.length,1);assert.equal(send[0].body.request_id,'22222222-2222-4222-8222-222222222222');assert.equal(send[0].body.text,template.metadata.sms_text);const run=f.writes.find(w=>w.table==='broadcast_runs'&&w.op==='insert');assert.equal(run.payload.audience_count,2);assert.equal(run.payload.channel,'sms');});

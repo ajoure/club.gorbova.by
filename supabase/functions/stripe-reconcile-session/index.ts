@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Phase 2.1 — stripe-reconcile-session
 // super_admin only. For a given order_id (or session_id), pulls the canonical
 // state from Stripe and runs the SAME side-effects the webhook would, idempotently.
@@ -24,7 +25,7 @@ function toMajorUnits(minor: number, currency: string): number {
 }
 
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') return handleCorsPreflightRequest();
   try {
     await requireSuperAdmin(req);
@@ -246,4 +247,4 @@ Deno.serve(async (req) => {
     if (msg.startsWith('forbidden')) return errorResponse(msg, 403);
     return errorResponse(msg, 500);
   }
-});
+}));

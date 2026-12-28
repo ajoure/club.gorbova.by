@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { isCopyRuntime, providerUnavailable } from "../_shared/copy-provider-config.ts";
 // ============================================================================
 // voice-note-transcribe-summarize
@@ -44,6 +45,8 @@ async function updateMeta(service: any, tableName: "contact_files" | "company_fi
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   if (isCopyRuntime()) return providerUnavailable(["OPENAI_API_KEY", "audio_provider_adapter"], corsHeaders);
@@ -154,4 +157,5 @@ Deno.serve(async (req) => {
     console.error("[voice-note-transcribe-summarize] error:", msg);
     return jsonResponse({ error: msg }, 500);
   }
+})(req);
 });

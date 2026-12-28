@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ============================================================================
 // invoice-delivery-status
 // ----------------------------------------------------------------------------
@@ -97,6 +98,8 @@ function normalizeChannel(
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "method_not_allowed" });
 
@@ -160,4 +163,5 @@ Deno.serve(async (req) => {
       detail: e instanceof Error ? e.message : String(e),
     });
   }
+})(req);
 });

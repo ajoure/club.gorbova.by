@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { CB2_PRODUCT_ID, readCb2AccessWindow } from "../_shared/cb2-access-window.ts";
 /**
  * rules-retroapply — Universal engine for retroactively applying access_rules
@@ -106,6 +107,10 @@ interface UserAction {
 }
 
 Deno.serve(async (req) => {
+if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -298,6 +303,7 @@ Deno.serve(async (req) => {
     console.error("rules-retroapply error:", err);
     return jsonResp({ error: String(err) }, 500);
   }
+})(req);
 });
 
 function jsonResp(data: any, status = 200) {

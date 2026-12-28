@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { handleCorsPreflightRequest, jsonResponse, errorResponse } from "../_shared/cors.ts";
 import {
@@ -13,7 +14,7 @@ interface RequestBody {
   adjustment_reason?: string;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return handleCorsPreflightRequest();
   if (req.method !== "POST") return errorResponse("method_not_allowed", 405);
 
@@ -50,4 +51,4 @@ Deno.serve(async (req) => {
     }
     return errorResponse("quote_failed", 500);
   }
-});
+}));

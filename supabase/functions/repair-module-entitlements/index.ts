@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 /**
  * repair-module-entitlements — Canonical idempotent repair path
  * for historical standalone module purchases.
@@ -47,6 +48,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DANGEROUS_STATUSES = ['revoked', 'cancelled', 'manual_blocked'];
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -371,4 +376,5 @@ Deno.serve(async (req) => {
       status: 500,
     });
   }
+})(req);
 });

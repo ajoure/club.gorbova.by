@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // ai-access-status — read-only projection поверх _shared/ai-access.ts.
 // Никакой собственной бизнес-логики. Никаких маппингов product_id здесь.
 // Источник истины — _shared/ai-access.ts (resolveAiAccess + isModeAllowed + LIMITS).
@@ -12,6 +13,10 @@ const corsHeaders = {
 };
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -60,4 +65,5 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
+})(req);
 });

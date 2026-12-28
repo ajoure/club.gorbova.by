@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // autoweb-generate-occurrences
 // Sprint A (PATCH-1): материализует publishable scheduled-сессии по RRULE на occurrences_window_days вперёд.
 //
@@ -117,6 +118,10 @@ function rulesFromConfig(cfg: Record<string, any>): string[] {
 }
 
 Deno.serve(async (req) => {
+if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+return withAdminMfaGate(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -251,4 +256,5 @@ Deno.serve(async (req) => {
     console.error('[autoweb-generate-occurrences] fatal', e);
     return jsonRes({ status: 'error', message: 'Internal error' }, 500);
   }
+})(req);
 });

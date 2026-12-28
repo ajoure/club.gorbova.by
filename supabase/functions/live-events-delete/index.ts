@@ -1,3 +1,4 @@
+import { withAdminMfaGate } from '../_shared/admin-mfa-gate.ts';
 // Final follow-up sprint PATCH F6: безопасное удаление эфиров (single + bulk).
 //
 // Контракт:
@@ -57,6 +58,8 @@ function json(body: unknown, status = 200) {
 }
 
 serve(async (req) => {
+if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+return withAdminMfaGate(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return json({ success: false, error: "Method not allowed" }, 405);
 
@@ -278,4 +281,5 @@ serve(async (req) => {
       500,
     );
   }
+})(req);
 });
