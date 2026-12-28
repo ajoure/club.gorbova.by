@@ -20,6 +20,9 @@ try {
  const migration=readFileSync(new URL('../../supabase/migrations/20261228090000_admin_email_token_cleanup.sql',import.meta.url),'utf8');
  sql(migration); sql(migration);
  sql(readFileSync(new URL('./verify.sql',import.meta.url),'utf8'));
+ assert.equal(sql("SELECT has_function_privilege('fixture_default_executor','public.cleanup_admin_email_tokens_v1()','execute');").trim(),'t');
+ const inherited=run('psql',args,'SET ROLE fixture_default_executor; SELECT public.cleanup_admin_email_tokens_v1();');
+ assert.notEqual(inherited.status,0); assert.match(inherited.stderr,/permission denied/);
  const denied=run('psql',args,'SET ROLE authenticated; SELECT public.cleanup_admin_email_tokens_v1();');
  assert.notEqual(denied.status,0); assert.match(denied.stderr,/permission denied/);
  // Hold an issuer transaction between the users update and token insert.

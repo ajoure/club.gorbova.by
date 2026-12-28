@@ -34,7 +34,7 @@ BEGIN
     JOIN public.roles r ON r.id = ur.role_id
     WHERE r.code = 'super_admin'
     ORDER BY u.id
-    FOR UPDATE OF u
+    FOR NO KEY UPDATE OF u
   ) m;
 
   UPDATE auth.users AS u SET recovery_token = ''
@@ -61,23 +61,6 @@ $function$;
 ALTER FUNCTION public.cleanup_admin_email_tokens_v1() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.cleanup_admin_email_tokens_v1()
   FROM PUBLIC, anon, authenticated, service_role;
-
--- Remove any non-owner EXECUTE inherited from environment default privileges.
-DO $acl$
-DECLARE grantee_name text;
-BEGIN
-  FOR grantee_name IN
-    SELECT pg_catalog.pg_get_userbyid(a.grantee)
-    FROM pg_catalog.pg_proc p
-    CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
-    WHERE p.oid = 'public.cleanup_admin_email_tokens_v1()'::regprocedure
-      AND a.grantee <> 0 AND a.grantee <> p.proowner
-  LOOP
-    EXECUTE pg_catalog.format(
-      'REVOKE ALL ON FUNCTION public.cleanup_admin_email_tokens_v1() FROM %I', grantee_name);
-  END LOOP;
-END;
-$acl$;
 
 -- Keep an identical existing job; fail closed on a conflicting definition.
 DO $schedule$
