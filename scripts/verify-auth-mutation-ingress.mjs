@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const mutations = new Set(["signInWithPassword", "signUp", "verifyOtp", "signInWithOtp", "signInWithOAuth", "signInWithSSO", "signInAnonymously", "exchangeCodeForSession", "setSession", "refreshSession", "signOut", "updateUser"]);
+const mfaMutations = new Set(["enroll", "challenge", "verify", "challengeAndVerify", "unenroll"]);
+const mfaReaders = new Set(["listFactors", "getAuthenticatorAssuranceLevel"]);
 const readers = new Set(["getSession", "getUser", "getClaims", "onAuthStateChange", "resend", "resetPasswordForEmail"]);
 const factoryFile = "src/lib/authMutationFacade.ts";
 const canonicalClient = "src/integrations/supabase/client.ts";
@@ -68,6 +70,7 @@ export function inspectAuthSource(file, source) {
     if (member(object(node)) === "admin") {
       return member(node) === "signOut" && node.parent.arguments.length === 2 && ts.isStringLiteral(node.parent.arguments[1]) && node.parent.arguments[1].text === "local";
     }
+    if (member(object(node)) === "mfa") return mfaMutations.has(member(node));
     return mutations.has(member(node));
   };
   function visit(node) {
@@ -102,7 +105,14 @@ export function inspectAuthSource(file, source) {
       if (isAuthObject(obj)) {
         if (ts.isElementAccessExpression(node)) issue(node, "COMPUTED_AUTH_ACCESS");
         else if (mutations.has(name) && !safeFactoryCall(node)) issue(node, "RAW_AUTH_MUTATION");
-        else if (!mutations.has(name) && !readers.has(name) && name !== "admin") issue(node, "UNKNOWN_AUTH_ACCESS");
+        else if (!mutations.has(name) && !readers.has(name) && name !== "admin" && name !== "mfa") issue(node, "UNKNOWN_AUTH_ACCESS");
+      }
+      if (member(obj) === "mfa" && isAuthObject(object(obj))) {
+        if (ts.isElementAccessExpression(node) || !mfaReaders.has(name) && !safeFactoryCall(node)) issue(node, "RAW_MFA_AUTH_ACCESS");
+      }
+      if (name === "mfa" && isAuthObject(obj)) {
+        const parent = node.parent;
+        if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) issue(node, "MFA_AUTH_OBJECT_ESCAPE");
       }
       if (member(obj) === "admin" && isAuthObject(object(obj)) && !safeFactoryCall(node)) issue(node, "RAW_ADMIN_AUTH_ACCESS");
       if (isSdkAuthMember(node)) {
