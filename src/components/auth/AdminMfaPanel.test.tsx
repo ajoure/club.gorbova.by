@@ -36,3 +36,9 @@ describe("MFA panel", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument(); expect(screen.queryByText("provider-details")).not.toBeInTheDocument();
   });
 });
+
+it("lists pending own factors so an interrupted setup can be cleaned after aal2", async () => {
+  mock.read.mockResolvedValue({ allFactors: [{id:"pending",status:"unverified"}], factors: [], aal:"aal1" }); show();
+  expect(await screen.findByText("Приложение 1 — не подтверждено")).toBeInTheDocument();
+  expect(screen.getByText("Удалить")).toBeDisabled();
+});

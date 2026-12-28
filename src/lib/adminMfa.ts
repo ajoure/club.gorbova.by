@@ -6,7 +6,7 @@ export async function readMfa() {
   supabase.auth.mfa.listFactors(), supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
   ]);
   if (factors.error || assurance.error) throw new Error("MFA_UNAVAILABLE");
-  return { factors: factors.data.totp, aal: assurance.data.currentLevel };
+  return { allFactors: (factors.data.all ?? []).filter(factor => factor.factor_type === "totp"), factors: factors.data.totp, aal: assurance.data.currentLevel };
 }
 
 export async function verifyMfa(factorId: string, code: string) {

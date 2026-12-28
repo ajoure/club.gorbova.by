@@ -65,14 +65,14 @@ function MfaPanel({ challengeOnly, onVerified, signOut }: { challengeOnly: boole
     {message && <p role="status">{message}</p>}
     {!state && !error && <p role="status">Проверяем факторы…</p>}
     {state && <>
-      {!challengeOnly && <ul className="space-y-2">{state.factors.map((factor, index) => <li key={factor.id} className="flex flex-wrap items-center gap-2">
-        <span>Приложение {index + 1} — подтверждено</span>
+      {!challengeOnly && <ul className="space-y-2">{(state.allFactors ?? state.factors).map((factor, index) => <li key={factor.id} className="flex flex-wrap items-center gap-2">
+        <span>Приложение {index + 1} — {factor.status === "unverified" ? "не подтверждено" : "подтверждено"}</span>
         <Button variant="outline" disabled={busy || state.aal !== "aal2"} onClick={() => {
           if (window.confirm("Удалить этот фактор? Убедитесь, что у вас остался запасной способ входа.")) void run(async () => { await removeMfa(factor.id); await refresh(); await queryClient.invalidateQueries(); });
         }}>Удалить</Button>
       </li>)}</ul>}
       {pending ? <div className="space-y-3">
-        <p>Отсканируйте QR своим приложением или введите ключ вручную. Затем подтвердите код.</p>
+        <p>Ключ показывается один раз. Подтвердите приложение до закрытия этого шага. Отсканируйте QR своим приложением или введите ключ вручную. Затем подтвердите код.</p>
         <img src={pending.qr.startsWith("data:image/") ? pending.qr : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pending.qr)}`} alt="QR для подключения приложения" className="w-56 max-w-full" />
         <p className="text-sm">Ключ для ручного ввода:</p><code className="block break-all select-all">{pending.secret}</code>
       </div> : <>

@@ -12,7 +12,7 @@ describe("MFA read and verification boundary", () => {
   it("uses verified TOTP list, not unverified pending factors", async () => {
     mocks.list.mockResolvedValue({ data: { totp: [{ id: "synthetic-factor" }], all: [{ id: "unverified" }] } });
     mocks.assurance.mockResolvedValue({ data: { currentLevel: "aal1" } });
-    expect(await readMfa()).toEqual({ factors: [{ id: "synthetic-factor" }], aal: "aal1" });
+    expect(await readMfa()).toEqual({ allFactors: [], factors: [{ id: "synthetic-factor" }], aal: "aal1" });
   });
   it("does not dispatch invalid code", async () => {
     await expect(verifyMfa("synthetic-factor", "123")).rejects.toThrow("MFA_CODE_FORMAT");
