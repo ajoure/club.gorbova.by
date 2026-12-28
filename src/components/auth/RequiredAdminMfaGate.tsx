@@ -10,23 +10,24 @@ import { Button } from "@/components/ui/button";
 export function RequiredAdminMfaGate({ children }: { children: ReactNode }) {
   const { session, signOut } = useAuth();
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ token: string; allowed: boolean; failed: boolean; recovery?: boolean } | null>(null);
+  const [result, setResult] = useState<{ userId: string; allowed: boolean; failed: boolean; recovery?: boolean } | null>(null);
   const token = session?.access_token ?? "";
+  const userId = session?.user?.id ?? "";
   useEffect(() => {
     if (!token) return;
     let active = true;
     const check = async () => {
       const { data, error } = await supabase.rpc("admin_mfa_status");
       const status = data as { allowed?: unknown; recovery?: unknown } | null;
-      if (active) setResult({ token, allowed: !error && status?.allowed === true, recovery: status?.recovery === true, failed: !!error || typeof status?.allowed !== "boolean" });
+      if (active) setResult({ userId, allowed: !error && status?.allowed === true, recovery: status?.recovery === true, failed: !!error || typeof status?.allowed !== "boolean" });
     };
-    void check().catch(() => { if (active) setResult({ token, allowed: false, failed: true }); });
+    void check().catch(() => { if (active) setResult({ userId, allowed: false, failed: true }); });
     const refresh = () => setRevision(value => value + 1);
     window.addEventListener("focus", refresh);
     const timer = setInterval(refresh, 30000);
     return () => { active = false; clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, [token, revision]);
-  if (!result || result.token !== token) return <p role="status">Проверяем защиту входа…</p>;
+  }, [token, userId, revision]);
+  if (!result || result.userId !== userId) return <p role="status">Проверяем защиту входа…</p>;
   if (result.failed) return <div role="alert" className="space-y-3 p-4">Не удалось проверить защиту входа.
     <Button onClick={() => setRevision(value => value + 1)}>Повторить проверку</Button>
     <Button variant="outline" onClick={() => void signOut()}>Выйти</Button>
