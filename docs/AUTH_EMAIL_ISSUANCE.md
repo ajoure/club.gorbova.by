@@ -67,6 +67,10 @@ role RPC/ACLs in the managed environment, establish the actual hook routing, and
 review the limitation above. Deploy `auth-actions` and `auth-email-hook` with their
 shared dependencies. The regenerated source digest also requires
 `system-health-full-check` for its attestation. Its alert logic is unchanged.
+The repository's shared-source digest also changes. Deploy all existing
+consumers of that marker: `sales-runtime-worker`, `sales-runtime-control`,
+`telegram-webhook`, `telegram-media-worker`, and `instagram-monitor`. Their
+business source is unchanged; the deploy keeps their attestation consistent.
 No new migration, frontend change, or Publish is required by this patch.
 
 A future health notification needs privacy-safe aggregated denial counters,
