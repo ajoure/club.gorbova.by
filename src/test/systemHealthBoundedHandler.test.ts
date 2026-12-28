@@ -1,3 +1,4 @@
+import * as loginAlerts from "../../supabase/functions/system-health-full-check/admin-login-alert";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -15,11 +16,11 @@ const source = ts.transpileModule(readFileSync("supabase/functions/system-health
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const safeNames = [...PREFLIGHT_FUNCTIONS].slice(0, 172);
-function fixture(options: { savedCritical?: boolean; fetchError?: boolean; telegram?: boolean } = {}) {
+function fixture(options: { savedCritical?: boolean; fetchError?: boolean; telegram?: boolean; loginAlert?: boolean; alertFailure?: boolean; staff?: boolean } = {}) {
   vi.stubGlobal("crypto", webcrypto);
   const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
-    if (options.telegram && String(_url).startsWith("https://api.telegram.org/")) {
-      expect(init?.method).toBe("POST"); return Response.json({ ok: true });
+    if ((options.telegram || options.loginAlert) && String(_url).startsWith("https://api.telegram.org/")) {
+      expect(init?.method).toBe("POST"); return Response.json({ ok: true, result: { message_id: 42 } });
     }
     expect(init?.method).toBe("OPTIONS");
     if (options.fetchError) throw Object.assign(new Error("fixture rate limit"), { name: "RateLimitError", retryAfterMs: 60000 });
@@ -35,10 +36,23 @@ function fixture(options: { savedCritical?: boolean; fetchError?: boolean; teleg
     ] } } }] : [];
   const reads: string[] = [];
   const audits: any[] = [];
-  const rpc = vi.fn(async () => ({ data: 100, error: null }));
+  let alertClaimed = false;
+  const rpc = vi.fn(async (name: string, _args?: unknown) => {
+    if (name === 'claim_admin_login_alert_v1') {
+      if (options.alertFailure) return { data: null, error: { code: 'fixture-unavailable' } };
+      if (!options.loginAlert || alertClaimed) return { data: null, error: null };
+      alertClaimed = true;
+      return { data: { id: uuid(950), attempt_id: uuid(951), account_label: 'fixture-account',
+        occurred_at: new Date().toISOString(), address: 'fixture-address', device: 'fixture-device',
+        is_test: false, chat_id: 'fixture-owner', bot_id: uuid(952) }, error: null };
+    }
+    if (name === 'finish_admin_login_alert_v1' || name === 'has_role_v2') return { data: true, error: null };
+    return { data: 100, error: null };
+  });
   const db = { rpc, from(table: string) {
     reads.push(table); let inserted: any = null; let updated: any = null; let limit = 1; const filters: Record<string, any> = {};
     const value = () => {
+      if (table === "telegram_bots" && options.loginAlert) return { data: { bot_token_encrypted: 'fixture-alert-token' }, error: null };
       if (table === "edge_functions_registry") return { data: registry, error: null };
       if (table === "profiles" && options.telegram) return { data: { telegram_user_id: 101 }, error: null };
       if (table === "system_health_reports") {
@@ -78,9 +92,10 @@ function fixture(options: { savedCritical?: boolean; fetchError?: boolean; teleg
       serve: (fn: typeof handler) => { handler = fn; } }, require(path: string) {
       if (path.includes("supabase-js")) return { createClient: () => db };
       if (path.endsWith("/cors.ts")) return { corsHeaders: {} };
-      if (path.endsWith("/caller-user.ts")) return { getCallerUserId: async () => null };
+      if (path.endsWith("/caller-user.ts")) return { getCallerUserId: async () => options.staff ? uuid(960) : null };
       if (path.endsWith("/bepaid-credentials.ts")) return { getBepaidCredsStrict: () => { throw new Error("No candidates: credentials must not load"); }, isBepaidCredsError: () => false };
       if (path.endsWith("/payment-health-policy.ts")) return paymentPolicy;
+      if (path === "./admin-login-alert.ts") return loginAlerts;
       if (path === "./authorization.ts") return { authorizeSystemHealth };
       if (path === "./availability.ts") return availability;
       if (path === "./critical-evidence.ts") return evidence;
@@ -88,15 +103,41 @@ function fixture(options: { savedCritical?: boolean; fetchError?: boolean; teleg
       if (path === "./renewal-check.ts") return renewals;
       throw new Error(`Unknown import ${path}`);
     } });
-  const call = async (body: unknown, auth = true) => {
-    const response = await handler(new Request("https://fixture.test", { method: "POST", headers: auth ? { apikey: "fixture-service" } : {}, body: JSON.stringify(body) }));
+  const call = async (body: unknown, auth: boolean | "staff" = true) => {
+    const response = await handler(new Request("https://fixture.test", { method: "POST", headers: auth === "staff" ? { Authorization: "Bearer fixture-staff" } : auth ? { apikey: "fixture-service" } : {}, body: JSON.stringify(body) }));
     return { status: response.status, body: await response.json() };
   };
-  return { call, reports, fetcher, reads, audits, registry };
+  return { call, reports, fetcher, reads, audits, registry, rpc };
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("actual full-check handler", () => {
+  it("drains one targeted login alert on an idle internal cron tick, then does not replay", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-22T04:59:00Z"));
+    const h = fixture({ loginAlert: true });
+    expect((await h.call({ source: "cron", notify: false })).body.skipped).toBe(true);
+    expect(h.fetcher).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(h.fetcher.mock.calls[0][1]?.body));
+    expect(body.chat_id).toBe('fixture-owner');
+    expect(h.rpc).toHaveBeenCalledWith('finish_admin_login_alert_v1', expect.objectContaining({ outcome: 'sent', provider_message_id: 42 }));
+    expect((await h.call({ source: "cron", notify: false })).body.skipped).toBe(true);
+    expect(h.fetcher).toHaveBeenCalledTimes(1); expect(h.reports).toHaveLength(0);
+  });
+  it("manual and verified staff requests cannot dispatch login alerts", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-22T04:59:00Z"));
+    const h = fixture({ loginAlert: true, staff: true });
+    expect((await h.call({ source: "manual", notify: false })).status).toBe(200);
+    expect((await h.call({ source: "cron", notify: false }, "staff")).status).toBe(200);
+    expect(h.rpc.mock.calls.some(([name]) => name === 'claim_admin_login_alert_v1')).toBe(false);
+    expect(h.fetcher.mock.calls.every(([, init]) => init?.method === 'OPTIONS')).toBe(true);
+  });
+  it("login alert queue failure does not change the ordinary idle health result", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-22T04:59:00Z"));
+    const h = fixture({ alertFailure: true });
+    const result = await h.call({ source: "cron", notify: false });
+    expect(result.status).toBe(200); expect(result.body).toMatchObject({ skipped: true, sent: false });
+    expect(h.fetcher).not.toHaveBeenCalled(); expect(h.reports).toHaveLength(0);
+  });
   it("completes a172-function scan via9 server-owned predecessors, business invariants once and zero sends", async () => {
     const h = fixture(); let predecessor: string | undefined;
     for (let page = 0; page < 9; page++) {

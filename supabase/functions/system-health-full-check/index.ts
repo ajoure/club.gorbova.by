@@ -1,3 +1,4 @@
+import { dispatchAdminLoginAlerts } from "./admin-login-alert.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import {
@@ -387,6 +388,17 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: "Unknown mode" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+    // Existing authorized cron ticks also drain the independent login alert outbox.
+    // This precedes the daily-scan idle return and never runs on browser/manual checks.
+    if (source === "cron" && body.mode === undefined
+      && await authorizeSystemHealth(req, supabaseServiceKey, Deno.env.get("CRON_SECRET"), async () => false)) {
+      try {
+        const delivery = await dispatchAdminLoginAlerts(supabase);
+        if (delivery !== "idle" && delivery !== "batch_complete")
+          console.warn(`[FULL-CHECK] login alert status: ${delivery}`);
+      }
+      catch { console.warn("[FULL-CHECK] login alert worker unavailable"); }
     }
     let continuationId = body.continue_from;
     if (source === "cron" || body.mode === "continue") {

@@ -1,3 +1,4 @@
+import * as loginAlerts from "../../supabase/functions/system-health-full-check/admin-login-alert";
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -40,6 +41,7 @@ async function diagnose(flag?: boolean | string) {
       if (path.endsWith('/payment-health-policy.ts')) return policy;
       if (path.endsWith('/bepaid-credentials.ts')) return { getBepaidCredsStrict: getCredentials, isBepaidCredsError: () => false, createBepaidAuthHeader: () => 'Basic fixture' };
       if (path.endsWith('/caller-user.ts')) return { getCallerUserId: async () => { throw new Error('Service call must not impersonate staff'); } };
+      if (path === './admin-login-alert.ts') return loginAlerts;
       if (path === './authorization.ts') return { authorizeSystemHealth };
       if (path === './renewal-check.ts') return renewals;
       if (path === './availability.ts') return availability;
