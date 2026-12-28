@@ -90,3 +90,5 @@ node tests/auth-email/rate-limit-postgres.mjs
 The SQL test creates and stops its own socket-only local PostgreSQL cluster.
 Use `PG_TEST_BIN` when PostgreSQL binaries are in a different directory.
 All identities, credentials, URLs, and signatures in tests are local fixtures.
+Branch pushes skip the production webhook runtime workflow; its main,
+scheduled, release-workflow, and manual triggers keep their existing behavior.

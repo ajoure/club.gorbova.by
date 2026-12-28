@@ -30,6 +30,9 @@ env:
 
 jobs:
   runtime-smoke:
+    # Branch hardening/review must be offline. Production probes run only on
+    # main, schedules, the established release workflow or explicit dispatch.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Probe production URLs (immediate, +30s, +2m)

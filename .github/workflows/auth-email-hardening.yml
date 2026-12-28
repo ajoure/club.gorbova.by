@@ -7,6 +7,7 @@ on:
       - 'supabase/functions/_shared/auth-email-*'
       - 'tests/auth-email/**'
       - '.github/workflows/auth-email-hardening.yml'
+      - '.github/workflows/verify-webhook-runtime.yml'
 permissions:
   contents: read
 jobs:
@@ -31,3 +32,5 @@ jobs:
           supabase/functions/auth-email-hook/public-auth-confirmation_test.ts
       - name: Real PostgreSQL counter concurrency and ACL
         run: PG_TEST_BIN="$(pg_config --bindir)" node tests/auth-email/rate-limit-postgres.mjs
+      - name: Branch production-probe guard
+        run: node --test tests/auth-email/workflow-guard.test.mjs
