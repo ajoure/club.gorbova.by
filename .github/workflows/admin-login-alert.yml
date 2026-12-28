@@ -1,0 +1,51 @@
+name: Administrative login alerts
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/*_admin_login_alert.sql'
+      - 'scripts/admin-login-alert/**'
+      - '.github/workflows/admin-login-alert.yml'
+      - 'supabase/functions/system-health-full-check/**'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*_admin_login_alert.sql'
+      - 'scripts/admin-login-alert/**'
+      - '.github/workflows/admin-login-alert.yml'
+      - 'supabase/functions/system-health-full-check/**'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    name: Administrative login alerts on PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-fixture-only
+          POSTGRES_DB: admin_login_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify native SQL scope, privileges and atomicity
+        env:
+          ADMIN_LOGIN_NATIVE_TEST: '1'
+          PG_BIN: /usr/bin
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: admin_login_fixture
+        run: node scripts/admin-login-alert/test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno test --no-lock supabase/functions/system-health-full-check/admin-login-alert_test.ts

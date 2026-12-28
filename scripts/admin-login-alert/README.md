@@ -1,0 +1,9 @@
+Administrative login alerts use a postgres-only minute collector and the existing authenticated health tick. The collector reads four session metadata fields, never session credentials, and does not participate in authentication transactions.
+
+Apply the managed migration once, then activate with the verified single recipient from private operational data. Activation atomically baselines every existing administrative address/device combination. Public sources contain no recipient identifiers. Re-activation fails closed. The collector processes at most 100 new combinations per tick; dispatch processes one event per tick through the recipient's existing active bot binding.
+
+A successful Telegram response commits a message receipt. Definitive rejections retry with backoff and Telegram's retry delay. Network ambiguity or an interrupted dispatch retains the event as uncertain for reconciliation, without automatic replay. Telegram provides no idempotency key for sendMessage; unconditional retry after an ambiguous response cannot guarantee absence of duplicates. The one optional delivery check is also durable and never automatically retried after a dispatch attempt.
+
+Polling can miss sessions removed between ticks. A changed address or device stored during refresh is observed as a new combination, using the session's creation timestamp. This is metadata observation, not an assurance of complete Auth event history. With the two minute ticks, normal delivery can take about two minutes, plus backlog or retry delay.
+
+Run `node scripts/admin-login-alert/test.mjs` for a disposable PostgreSQL 17 fixture and `deno test --no-lock supabase/functions/system-health-full-check/admin-login-alert_test.ts`. CI uses a local PostgreSQL service, no production requests. The scheduler itself is a contract fixture; verify the managed job after release.
