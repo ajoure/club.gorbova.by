@@ -63,7 +63,7 @@ try {
  const count=sql('SELECT count(*) FROM admin_login_alert_known;');
  const failed=run('psql',args,'SELECT collect_admin_login_alerts_v1();');assert.notEqual(failed.status,0);
  assert.equal(sql('SELECT count(*) FROM admin_login_alert_known;'),count);
- sql("ALTER TABLE private.admin_login_alert_outbox DROP CONSTRAINT fixture_failure; DELETE FROM auth.sessions WHERE user_agent='rollback'; INSERT INTO auth.sessions(user_id,ip,user_agent) SELECT f.id,'192.0.2.10','bounded-'||n FROM fixture_users f CROSS JOIN generate_series(1,101) n WHERE f.n=1;");
+ sql("ALTER TABLE private.admin_login_alert_outbox DROP CONSTRAINT fixture_failure; DELETE FROM auth.sessions WHERE user_agent='rollback'; INSERT INTO auth.sessions(user_id,ip,user_agent) SELECT f.id,'192.0.2.10','bounded-'||seq.n FROM fixture_users f CROSS JOIN generate_series(1,101) AS seq(n) WHERE f.n=1;");
  assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'100');assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'1');assert.equal(sql('SELECT public.collect_admin_login_alerts_v1();').trim(),'0');
  console.log('PASS native PostgreSQL: baseline, role scope, address/device dedup, delayed commit timestamp, null metadata, claims, confirmed-rejection retry, receipts, uncertainty, one test, platform grants preserved with active-role authorization and atomic rollback. Scheduler is a contract fixture.');
 } finally {
