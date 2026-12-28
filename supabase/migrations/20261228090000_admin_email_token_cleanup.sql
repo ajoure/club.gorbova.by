@@ -1,3 +1,4 @@
+-- lovable-cron-fallback-reviewed: The approved role-based email token policy requires minute-level cleanup; no existing synchronous path covers it, and the indexed no-work fast path makes no external calls or writes.
 -- Periodic email token cleanup for current administrative role membership.
 -- Password credentials and existing sessions are intentionally unchanged.
 CREATE OR REPLACE FUNCTION public.cleanup_admin_email_tokens_v1()
