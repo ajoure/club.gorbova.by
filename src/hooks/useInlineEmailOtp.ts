@@ -11,13 +11,13 @@ import type { QuestionnaireJourney } from "@/lib/siteQuestionnaireJourney";
  *   email      → user types email, CTA "Продолжить"
  *     ↓ identify (silent server call — never leaks existence to UI/error)
  *   details    → ONLY for new users / users without profile.full_name.
- *                Collects first/last/phone, CTA "Получить код" → signInWithOtp.
- *   sent       → user enters 6-digit code, verifyOtp('email').
+ *                Collects first/last/phone, CTA "Получить код" → request-inline-otp.
+ *   sent       → user enters 6- or 8-digit code → verify-inline-otp → token_hash session exchange.
  *   authenticated
  *
  * Hard guarantees:
- *   - `signInWithOtp` is called ONLY from `sendCodeForCurrentEmail`, which
- *     transitions to "sent" ONLY on success. On error we stay put.
+ *   - The custom issuer transitions to "sent" ONLY on success.
+ *   - Its generator is independent of the Supabase Auth email-code setting.
  *   - `verifyCode` is the ONLY path that sets step="authenticated".
  *   - No `emailRedirectTo`, no new tab.
  */
@@ -66,7 +66,7 @@ export interface UseInlineEmailOtpReturn {
   submitDetails: (meta: InlineOtpMeta) => Promise<boolean>;
   /** Questionnaire already has contact fields; verify its email without password setup. */
   requestQuestionnaireCode: (email: string, flowId?: string, journey?: QuestionnaireJourney | null) => Promise<boolean>;
-  /** Step 3: verify 6-digit OTP; returns { userId } on success. */
+  /** Step 3: verify 6- or 8-digit OTP; returns { userId } on success. */
   verifyCode: (code: string) => Promise<{ userId: string } | null>;
   /** Resend OTP for the current email (respects cooldown). */
   resend: () => Promise<boolean>;
@@ -270,10 +270,10 @@ export function useInlineEmailOtp(): UseInlineEmailOtpReturn {
     async (code: string): Promise<{ userId: string } | null> => {
       setError(null);
       setIsVerifying(true);
-      const cleaned = (code || "").replace(/\D/g, "").slice(0, 6);
+      const cleaned = (code || "").trim();
       try {
-        if (cleaned.length !== 6) {
-          setError("Введите 6-значный код из письма.");
+        if (!/^(?:[0-9]{6}|[0-9]{8})$/.test(cleaned)) {
+          setError("Введите код из письма: 6 или 8 цифр.");
           return null;
         }
 

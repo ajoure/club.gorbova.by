@@ -23,12 +23,11 @@ describe("inline OTP six-digit contract", () => {
     expect(email.html).toContain("font-size:36px");
   });
 
-  it("keeps generation, server validation, and the form constrained to six digits", () => {
+  it("keeps the custom generator six-digit while accepting both lengths without truncation", () => {
     expect(requestSource).toContain("const code = generateOtpCode();");
-    expect(requestSource).toContain("renderInlineOtpEmail({ code, ttlMinutes: TTL_MIN })");
-    expect(verifySource).toContain('replace(/\\D/g, "").slice(0, 6)');
-    expect(verifySource).toContain("if (code.length !== 6)");
-    expect(formSource).toContain("maxLength={6}");
-    expect(formSource).toContain("<InputOTPSlot index={5} />");
+    expect(verifySource).toContain('!/^(?:[0-9]{6}|[0-9]{8})$/.test(code)');
+    expect(verifySource).not.toContain('.slice(0, 6)');
+    expect(formSource).toContain("maxLength={8}");
+    expect(formSource).toContain("<InputOTPSlot index={7}");
   });
 });

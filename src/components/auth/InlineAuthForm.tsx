@@ -261,7 +261,7 @@ export function InlineAuthForm({
           <InlineEmailOtpForm
             initialEmail={initialEmail}
             onAuthenticated={onAuthenticated}
-            contextNote="Подтвердите реальный email шестизначным кодом. Ссылку открывать не нужно."
+            contextNote="Подтвердите реальный email кодом из 6 или 8 цифр. Ссылку открывать не нужно."
             emailCtaLabel={signupCtaLabel}
             externalLoading={externalLoading}
             requirePrivacyConsent

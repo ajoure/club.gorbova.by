@@ -898,7 +898,7 @@ export default function Auth() {
                   });
                   navigate(redirectTo);
                 }}
-                contextNote="Создайте пароль и подтвердите реальный email шестизначным кодом. Ссылку из письма открывать не нужно."
+                contextNote="Создайте пароль и подтвердите реальный email кодом из 6 или 8 цифр. Ссылку из письма открывать не нужно."
                 emailCtaLabel="Продолжить"
                 requirePrivacyConsent
               />

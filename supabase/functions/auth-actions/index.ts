@@ -5,6 +5,10 @@ import { RecoveryEmail } from "../_shared/email-templates/recovery.tsx";
 import { SignupEmail } from "../_shared/email-templates/signup.tsx";
 import { sendViaYandexSmtp } from "../_shared/yandex-smtp-sender.ts";
 
+import { findAuthUserByEmail, isPrivilegedAuthUser } from "../_shared/auth-email-user.ts";
+import { reserveAuthEmail, authEmailResponse, normalizeAuthEmail } from "../_shared/auth-email-policy.ts";
+import { getClientIp } from "../_shared/inline-otp-crypto.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -53,7 +57,7 @@ async function getYandexPassword(supabase: any): Promise<string> {
       }
     }
   } catch (err) {
-    console.warn("[auth-actions] integration_instances lookup failed:", err);
+    console.warn("[auth-actions] integration_instances lookup failed:");
   }
 
   try {
@@ -64,37 +68,13 @@ async function getYandexPassword(supabase: any): Promise<string> {
       .maybeSingle();
     if (acc?.smtp_password) return acc.smtp_password;
   } catch (err) {
-    console.warn("[auth-actions] email_accounts lookup failed:", err);
+    console.warn("[auth-actions] email_accounts lookup failed:");
   }
 
   const envPwd = Deno.env.get("YANDEX_SMTP_PASSWORD") || "";
   if (envPwd) return envPwd;
 
   throw new Error("Yandex SMTP password is not configured");
-}
-
-/**
- * Locate an auth user by email using admin API. Source of truth is auth.users.
- */
-async function findAuthUserByEmail(
-  supabaseAdmin: any,
-  email: string,
-): Promise<{ id: string; email: string; email_confirmed_at: string | null } | null> {
-  const normalized = email.toLowerCase().trim();
-  const PAGE_SIZE = 1000;
-  const MAX_PAGES = 50;
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: PAGE_SIZE });
-    if (error) {
-      console.error(`[findAuthUserByEmail] listUsers page=${page} error:`, error);
-      return null;
-    }
-    const users = data?.users ?? [];
-    const found = users.find((u: any) => (u.email || "").toLowerCase() === normalized);
-    if (found) return { id: found.id, email: found.email, email_confirmed_at: found.email_confirmed_at ?? null };
-    if (users.length < PAGE_SIZE) break;
-  }
-  return null;
 }
 
 type ClaimableProfile = {
@@ -124,7 +104,7 @@ async function findClaimableLegacyProfile(
     .limit(20);
 
   if (error) {
-    console.error("[auth-actions] claimable profile lookup failed:", error);
+    console.error("[auth-actions] claimable profile lookup failed:");
     return null;
   }
 
@@ -173,7 +153,7 @@ async function logEmail(
       meta: { source: params.source },
     });
   } catch (err) {
-    console.warn("[auth-actions] email_logs insert failed", err);
+    console.warn("[auth-actions] email_logs insert failed");
   }
 }
 
@@ -181,6 +161,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: corsHeaders });
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -191,15 +173,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     });
 
     const { action, email }: AuthActionsRequest = await req.json();
-    if (!email) {
-      return new Response(JSON.stringify({ error: "Email is required" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+    const normalizedEmail = normalizeAuthEmail(email);
+    if (!normalizedEmail) {
+      return new Response(JSON.stringify({ error: "Invalid email" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-
-    const normalizedEmail = email.toLowerCase().trim();
-    console.log(`[auth-actions] action=${action} email=${normalizedEmail}`);
+    if (action !== "reset_password" && action !== "confirm_signup") {
+      return new Response(JSON.stringify({ error: "Invalid action" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    // Reserve by normalized input BEFORE looking up an account or legacy profile.
+    if (!await reserveAuthEmail(supabaseAdmin, normalizedEmail, getClientIp(req), supabaseServiceKey)) {
+      return authEmailResponse(corsHeaders);
+    }
 
     switch (action) {
       case "reset_password": {
@@ -231,9 +219,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
                 },
               });
               if (createErr) {
-                console.error("[auth-actions] createUser for legacy profile failed:", createErr);
+                console.error("[auth-actions] createUser for legacy profile failed:");
               } else if (created?.user) {
-                console.log(`[auth-actions] Auto-provisioned auth user for legacy ${normalizedEmail} → ${created.user.id}`);
                 authUser = {
                   id: created.user.id,
                   email: created.user.email || normalizedEmail,
@@ -242,33 +229,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
               }
             }
           } catch (provErr) {
-            console.warn("[auth-actions] legacy-profile auto-provision failed:", provErr);
+            console.warn("[auth-actions] legacy-profile auto-provision failed:");
           }
         }
 
         // Privacy: still return success even if no profile exists at all.
         if (!authUser) {
-          console.log(`[auth-actions] User not found — privacy-safe success for ${normalizedEmail}`);
-          return new Response(JSON.stringify({ success: true }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return authEmailResponse(corsHeaders);
         }
 
-        // Generate a real recovery link via admin API, then deliver it ourselves
-        // via Yandex SMTP. We do NOT rely on Supabase's built-in mailer because
-        // the auth-send-email hook is not wired at the project level, which
-        // caused the previous mass "не приходит письмо сброса" incident.
+        // Recovery links grant account access too. Privileged accounts recover
+        // through the owner-controlled process, never this public mail channel.
+        if (await isPrivilegedAuthUser(supabaseAdmin, authUser.id)) return authEmailResponse(corsHeaders);
+
+        // Admin-generated links bypass mail hooks; enforce policy before generation.
+        // Hook attachment is managed outside this repository and is unverified.
         const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
           type: "recovery",
           email: normalizedEmail,
           options: { redirectTo: `${SITE_URL}/auth?mode=reset` },
         });
         if (linkError || !linkData?.properties?.action_link) {
-          console.error("[auth-actions] generateLink recovery failed:", linkError);
-          return new Response(
-            JSON.stringify({ error: "Failed to generate recovery link", code: "generate_link_failed" }),
-            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-          );
+          console.error("[auth-actions] generateLink recovery failed:");
+          return authEmailResponse(corsHeaders);
         }
 
         const confirmationUrl = rewriteHostToRoot(linkData.properties.action_link);
@@ -301,34 +284,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
             text,
             source: "auth-actions:reset_password",
           });
-          console.log(`[auth-actions] Recovery email delivered via Yandex SMTP to ${normalizedEmail}`);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.error("[auth-actions] Yandex SMTP send failed:", msg);
-          return new Response(
-            JSON.stringify({ error: "Failed to send recovery email", detail: msg }),
-            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-          );
+          console.error("[auth-actions] Yandex SMTP send failed:");
+          return authEmailResponse(corsHeaders);
         }
 
-        return new Response(JSON.stringify({ success: true }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return authEmailResponse(corsHeaders);
       }
 
       case "confirm_signup": {
         const authUser = await findAuthUserByEmail(supabaseAdmin, normalizedEmail);
         if (!authUser) {
           // Privacy-safe: user does not exist. Return success without leaking info.
-          return new Response(JSON.stringify({ success: true }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return authEmailResponse(corsHeaders);
         }
+        if (await isPrivilegedAuthUser(supabaseAdmin, authUser.id)) return authEmailResponse(corsHeaders);
         if (authUser.email_confirmed_at) {
           // Already confirmed — nothing to do.
-          return new Response(JSON.stringify({ success: true, alreadyConfirmed: true }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return authEmailResponse(corsHeaders);
         }
 
         const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
@@ -337,11 +310,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           options: { redirectTo: `${SITE_URL}/auth?mode=confirmed` },
         });
         if (linkError || !linkData?.properties?.action_link) {
-          console.error("[auth-actions] generateLink signup failed:", linkError);
-          return new Response(
-            JSON.stringify({ error: "Failed to generate confirmation link", code: "generate_link_failed" }),
-            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-          );
+          console.error("[auth-actions] generateLink signup failed:");
+          return authEmailResponse(corsHeaders);
         }
         const confirmationUrl = rewriteHostToRoot(linkData.properties.action_link);
 
@@ -384,19 +354,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
             text,
             source: "auth-actions:confirm_signup",
           });
-          console.log(`[auth-actions] Signup confirmation delivered via Yandex SMTP to ${normalizedEmail}`);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.error("[auth-actions] Yandex SMTP send failed:", msg);
-          return new Response(
-            JSON.stringify({ error: "Failed to send confirmation email", detail: msg }),
-            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-          );
+          console.error("[auth-actions] Yandex SMTP send failed:");
+          return authEmailResponse(corsHeaders);
         }
 
-        return new Response(JSON.stringify({ success: true }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return authEmailResponse(corsHeaders);
       }
 
       default:
@@ -406,10 +369,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         });
     }
   } catch (error: any) {
-    console.error("[auth-actions] unexpected error:", error);
-    return new Response(JSON.stringify({ error: error?.message || "Internal error" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error("[auth-actions] unexpected error:");
+    return authEmailResponse(corsHeaders);
   }
 });

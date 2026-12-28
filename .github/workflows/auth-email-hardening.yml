@@ -1,0 +1,38 @@
+name: Auth email hardening
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/auth-actions/**'
+      - 'supabase/functions/verify-inline-otp/**'
+      - 'supabase/functions/auth-email-hook/**'
+      - 'supabase/functions/_shared/auth-email-*'
+      - 'tests/auth-email/**'
+      - '.github/workflows/auth-email-hardening.yml'
+      - '.github/workflows/verify-webhook-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  auth-email-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Handler, SDK signature and policy tests (no production access)
+        run: >-
+          deno test --no-lock --config tests/auth-email/deno.json
+          --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,YANDEX_SMTP_PASSWORD,NODE_ENV,INLINE_OTP_PEPPER
+          tests/auth-email/verify-inline_test.ts
+          tests/auth-email/actions_test.ts
+          supabase/functions/_shared/auth-email-policy_test.ts
+          supabase/functions/auth-email-hook/issuance-policy_test.ts
+          supabase/functions/auth-email-hook/public-auth-confirmation_test.ts
+      - name: Real PostgreSQL counter concurrency and ACL
+        run: PG_TEST_BIN="$(pg_config --bindir)" node tests/auth-email/rate-limit-postgres.mjs
+      - name: Branch production-probe guard
+        run: node --test tests/auth-email/workflow-guard.test.mjs
