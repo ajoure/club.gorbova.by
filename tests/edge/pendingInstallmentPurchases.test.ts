@@ -42,5 +42,17 @@ describe('current pending installment projection',()=>{
   f.payments.push({id:'payment',user_id:'owner',order_id:'child',currency:'BYN',provider:'bepaid',provider_payment_id:'receipt',status:'succeeded',amount:100,meta:{}});
   expect(selectPendingInstallments(f).some(c=>c.key.includes('repayment'))).toBe(false);
  });
+ it('shows an unopened repayment link and deduplicates it with a checkout for the order',()=>{
+  const f:any=fixture();f.providers=[];f.links=[{id:'synthetic-link',user_id:null,status:'active',current_uses:0,max_uses:1,amount:2500,currency:'BYN',created_at:'2026-06-01',meta:{repayment:{original_order_id:'summer-b'}}}];
+  f.orders.find((o:any)=>o.id==='summer-b').status='partial';
+  expect(selectPendingInstallments(f)).toMatchObject([{amount_cents:2500}]);
+  const card=JSON.stringify(selectPendingInstallments(f));expect(card).not.toContain('synthetic-link');
+  f.providers=[{id:'checkout',provider_subscription_id:'bank',user_id:'owner',order_id:'summer-b',state:'redirecting',amount_cents:2500,currency:'BYN',created_at:'2026-06-02',meta:{repayment:{payment_link_id:'synthetic-link'}}}];f.kinds.set('checkout','installment');expect(selectPendingInstallments(f)).toHaveLength(1);
+  f.providers[0].state='active';expect(selectPendingInstallments(f)).toEqual([]);
+ });
+ it.each(['expired','used','foreign','completed','invalidated','opened','monthly'])('excludes %s links',reason=>{
+  const f:any=fixture();f.providers=[];const l:any={id:'synthetic',status:'active',amount:2500,currency:'BYN',created_at:'2026-06-01',current_uses:0,max_uses:1,meta:{repayment:{original_order_id:'summer-b'}}};f.links=[l];
+  if(reason==='expired')l.expires_at='2020-01-01';if(reason==='used')l.current_uses=1;if(reason==='foreign')l.user_id='other';if(['completed','invalidated'].includes(reason))l.status=reason;if(reason==='opened')l.meta.repayment.checkout_state='ready';if(reason==='monthly')l.meta={};expect(selectPendingInstallments(f)).toEqual([]);
+ });
  it('returns only the safe card fields, never provider metadata or links',()=>{const f=fixture();f.providers.forEach(p=>{p.redirect_url='https://synthetic.invalid';p.raw_data={private:'synthetic'};});const c=selectPendingInstallments(f)[0];expect(Object.keys(c).sort()).toEqual(['amount_cents','currency','key','product_name']);expect(JSON.stringify(c)).not.toContain('synthetic.invalid');expect(JSON.stringify(c)).not.toContain('bank-');});
 });
