@@ -8,7 +8,8 @@ function fixture(){
 describe('current pending installment projection',()=>{
  it('excludes the older subsequently paid product and collapses two other orders into one card, without age cutoff',()=>{
   const f=fixture();f.providers.push({...f.providers[0],id:'spring-second',provider_subscription_id:'bank-spring-second'});f.kinds.set('spring-second','installment');
-  const cards=selectPendingInstallments(f);expect(cards).toHaveLength(1);expect(cards[0].product_name).toBe('Синтетический курс Б');expect(cards[0].amount_cents).toBe(10000);
+  f.providers[2].amount_cents=12500;
+  const cards=selectPendingInstallments(f);expect(cards).toHaveLength(1);expect(cards[0].product_name).toBe('Синтетический курс Б');expect(cards[0].amount_cents).toBe(12500);
  });
  it('allows the linked past_due purchase while excluding only a different live mandate',()=>{const f=fixture();f.providers[2].subscription_v2_id='incomplete';f.subscriptions.push({id:'incomplete',user_id:'owner',order_id:'summer-b',status:'past_due',product_id:'summer-product',tariff_id:'tariff'});expect(selectPendingInstallments(f)).toHaveLength(1);});
  it('unrelated monthly drafts do not increase the expected one-card projection',()=>{const f=fixture();for(let i=0;i<100;i++){const p={...f.providers[2],id:`monthly-${i}`};f.providers.push(p);f.kinds.set(p.id,'monthly');}expect(selectPendingInstallments(f)).toHaveLength(1);});
