@@ -1,7 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 /** Read the complete DB layer; PostgREST caps each individual response. */
-export async function listProviderSubscriptions(db: SupabaseClient, provider: string, columns: string) {
+export async function listProviderSubscriptions<Columns extends string>(db: SupabaseClient, provider: string, columns: Columns) {
   const rows = [];
   const pageSize = 500;
   for (let offset = 0; ; offset += pageSize) {
