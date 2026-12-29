@@ -24,7 +24,7 @@ export function selectPendingInstallments(input:{userId:string;providers:any[];o
   if(!o || o.is_deleted || o.deleted_at || (repayment ? ['paid','canceled','cancelled','refunded','failed'].includes(o.status) : o.status!=='pending') || !names.get(o.product_id)) continue;
   if(providers.some(a=>a.id!==p.id && a.user_id===userId && live.has(a.state) &&
     (orderId(a,ownSubs)===oid || (p.subscription_v2_id && a.subscription_v2_id===p.subscription_v2_id)) &&
-    (!repayment || (a.meta?.repayment && a.id!==p.meta.repayment.replaces_provider_row_id && a.provider_subscription_id!==p.meta.repayment.replaces_provider_subscription_id)))) continue;
+    (!repayment || ((a.meta?.repayment || ['active','trial'].includes(a.state)) && a.id!==p.meta.repayment.replaces_provider_row_id && a.provider_subscription_id!==p.meta.repayment.replaces_provider_subscription_id)))) continue;
   if(!repayment && orders.some(a=>a.user_id===userId && !a.is_deleted && a.product_id===o.product_id && a.status==='paid' && time(a.created_at)>time(o.created_at))) continue;
   if(repayment) {
    // Reuse the debt ledger's explicit parent-order/receipt proof, never product matching.
