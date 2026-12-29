@@ -308,6 +308,12 @@ export default function PaymentMethodsSettings() {
       
       await assertCardRemovalAllowed(user.id, methodId);
 
+      // Check for pending installments
+      if (pendingInstallments && pendingInstallments.length > 0) {
+        const totalPending = pendingInstallments.reduce((sum, i) => sum + Number(i.amount), 0);
+        throw new Error(`Невозможно отвязать карту: есть активная рассрочка (${pendingInstallments.length} платежей на сумму ${(totalPending / 100).toFixed(2)} BYN)`);
+      }
+      
       const method = paymentMethods?.find(m => m.id === methodId);
       const otherMethods = paymentMethods?.filter(m => m.id !== methodId) || [];
       
