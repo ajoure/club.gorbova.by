@@ -1,3 +1,4 @@
+import { subscriptionKind, selfServiceDenied } from '../_shared/subscription-self-service.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { syncEntitlement } from '../_shared/entitlement-sync.ts';
@@ -298,6 +299,11 @@ serve(async (req) => {
         status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    }
+
+    if (['cancel','change-payment-method','resume'].includes(action)) {
+      const denied = selfServiceDenied(await subscriptionKind(supabase, {subscriptionId:subscription_id,userId}));
+      if (denied) return denied;
     }
 
     switch (action) {

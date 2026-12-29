@@ -1,3 +1,4 @@
+import { subscriptionKind, selfServiceDenied } from '../_shared/subscription-self-service.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -129,6 +130,9 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
+
+    const denied = selfServiceDenied(await subscriptionKind(supabase, {subscriptionId:subscription_v2_id,userId:user.id}));
+    if (denied) return denied;
 
     // Check if already provider_managed
     if (subscription.billing_type === 'provider_managed') {

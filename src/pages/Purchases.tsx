@@ -1,3 +1,4 @@
+import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
 import { EffectiveProductAccessNote } from "@/components/purchases/EffectiveProductAccessNote";
 import { useState } from "react";
@@ -762,6 +763,7 @@ export default function Purchases() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isProcessing}>Отмена</AlertDialogCancel>
+            <SubscriptionSelfServiceControls subscriptionId={subscriptionToCancel?.id}>
             <AlertDialogAction
               onClick={handleCancelSubscription}
               disabled={isProcessing}
@@ -769,6 +771,7 @@ export default function Purchases() {
             >
               {isProcessing ? "Отмена..." : "Да, отменить подписку"}
             </AlertDialogAction>
+            </SubscriptionSelfServiceControls>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

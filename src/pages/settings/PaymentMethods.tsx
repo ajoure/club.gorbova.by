@@ -1,3 +1,4 @@
+import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -521,7 +522,8 @@ export default function PaymentMethodsSettings() {
                         <p className="text-xs text-muted-foreground">
                           <strong>bePaid подписка</strong> — работает с 3D-Secure (БЕЛКАРТ), списание каждые 30 дней
                         </p>
-                        <Button 
+                        <SubscriptionSelfServiceControls subscriptionId={sub.id}>
+<Button
                           variant="outline"
                           size="sm"
                           onClick={() => handleCreateProviderSubscription(sub.id)}
@@ -535,6 +537,7 @@ export default function PaymentMethodsSettings() {
                           )}
                           Подключить bePaid
                         </Button>
+</SubscriptionSelfServiceControls>
                       </div>
                     </div>
                   </div>
@@ -745,6 +748,7 @@ export default function PaymentMethodsSettings() {
                         </div>
                       </div>
                     </div>
+                    <SubscriptionSelfServiceControls providerId={sub.provider_subscription_id}>
                     <div className="flex gap-2">
                       {/* PATCH-4: Tooltip explaining card change process */}
                       <TooltipProvider>
@@ -802,6 +806,7 @@ export default function PaymentMethodsSettings() {
                         </AlertDialogContent>
                       </AlertDialog>
                     </div>
+                    </SubscriptionSelfServiceControls>
                   </div>
                 );
               })}

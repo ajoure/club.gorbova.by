@@ -6,7 +6,7 @@ function fixture(opts: { owned?: boolean; state?: string; bankPaid?: number; que
   const row = { provider_subscription_id: 'sbs_synthetic', user_id: 'recipient', subscription_v2_id: 'purchase',
     state: opts.state || 'redirecting', meta: { tracking_id: 'synthetic-tracking', repayment: { payment_link_id: 'synthetic-link' } } };
   const db: any = { auth: { getUser: async () => ({ data: { user: { id: 'recipient' } } }) },
-    rpc: async () => ({ data: false }), from(table: string) {
+    rpc: async () => ({ data: opts.owned !== false }), from(table: string) {
       let mutation = false;
       const filters: [string, any][] = [];
       const result = () => ({ data: table === 'payments_v2' ? (opts.payment ? [{ id: 'synthetic-payment' }] : [])
@@ -32,6 +32,7 @@ function fixture(opts: { owned?: boolean; state?: string; bankPaid?: number; que
     'npm:@supabase/supabase-js@2': { createClient: () => db },
     '../_shared/bepaid-credentials.ts': credentials,
     '../_shared/unpaid-provider-cancellation.ts': proof,
+    '../_shared/subscription-self-service.ts': load('supabase/functions/_shared/subscription-self-service.ts', {}).exports,
   }, { fetch });
   const call = (byPurchase = false) => h.handler(new Request('https://synthetic.invalid', { method: 'POST', headers: { Authorization: 'Bearer synthetic' },
     body: JSON.stringify(byPurchase ? { subscription_v2_id: 'purchase' } : { subscription_ids: ['sbs_synthetic'] }) }));
@@ -39,7 +40,7 @@ function fixture(opts: { owned?: boolean; state?: string; bankPaid?: number; que
 }
 
 describe('unpaid redirecting mandate cancellation', () => {
-  it.each([false, true])('cancels the owned mandate, keeps purchase/access untouched (lookup by purchase=%s)', async (byPurchase) => {
+  it.each([false, true])('administrator cancels the owned mandate, keeps purchase/access untouched (lookup by purchase=%s)', async (byPurchase) => {
     const f = fixture();
     const response = await f.call(byPurchase);
     expect(await response.json()).toMatchObject({ canceled: ['sbs_synthetic'], failed: [] });

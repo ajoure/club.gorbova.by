@@ -1,3 +1,4 @@
+import { subscriptionKind, selfServiceDenied } from '../_shared/subscription-self-service.ts';
 import { inspectUnpaidProviderCancellation, readUnpaidProviderState } from '../_shared/unpaid-provider-cancellation.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -112,7 +113,7 @@ Deno.serve(async (req) => {
     const hasAdminRole = hasAdmin === true || hasSuperAdmin === true;
 
     const body: CancelRequest = await req.json();
-    const source = body.source || (hasAdminRole ? 'admin_cancel' : 'user_self_cancel');
+    const source = hasAdminRole ? 'admin_cancel' : 'user_self_cancel';
     
     // Collect subscription IDs to cancel
     let subscriptionIds: string[] = [];
@@ -167,6 +168,12 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
+    }
+
+    // Preflight the entire batch before any provider request or mutation.
+    if (!hasAdminRole) for (const id of new Set(subscriptionIds)) {
+      const denied = selfServiceDenied(await subscriptionKind(supabase, {providerId:id,userId:user.id}));
+      if (denied) return denied;
     }
 
     // PATCH-P0.9.1: Strict creds
