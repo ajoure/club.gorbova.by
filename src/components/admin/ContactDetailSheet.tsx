@@ -969,7 +969,7 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
         .from("provider_subscriptions")
         .select(select)
         .or(identityFilters)
-        .in("state", ["active", "trial", "pending", "past_due", "failed_attempt"])
+        .in("state", ["active", "trial", "pending", "redirecting", "past_due", "failed_attempt"])
         .order("created_at", { ascending: false });
 
       // Discovery fallback for provider rows that were found by the bePaid list
@@ -984,7 +984,7 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
             .eq("provider", "bepaid")
             .is("user_id", null)
             .ilike("raw_data->customer->>email", normalizedEmail)
-            .in("state", ["active", "trial", "pending", "past_due", "failed_attempt"])
+            .in("state", ["active", "trial", "pending", "redirecting", "past_due", "failed_attempt"])
             .order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null });
 
@@ -2708,12 +2708,13 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                 // не должны переводить живое bePaid-автосписание в "ремонт".
                 // Зомби = провайдер реально мёртв (canceled/expired/terminated/404 в snapshot
                 // или INV-22 флаг). См. .lovable/plan.md + admin-repair-zombie-provider-subs.
-                // Карточка контакта показывает только фактически действующие
-                // рекурренты. pending/past_due/failed_attempt — неоплаченные
+                // Карточка показывает действующие рекурренты и реальные redirecting
+                // мандаты, которые можно отменить после серверной проверки. pending/past_due/failed_attempt — неоплаченные
                 // или проблемные состояния; они остаются в диагностике и
                 // списке автоплатежей, но не маскируются под действующую
                 // подписку клиента.
                 const LIVE_PROVIDER_STATES = new Set(['active', 'trial']);
+                const CANCELLABLE_PROVIDER_STATES = new Set([...LIVE_PROVIDER_STATES, 'redirecting']);
                 const DEAD_PROVIDER_SNAPSHOT_STATES = new Set([
                   'canceled', 'cancelled', 'expired', 'terminated', 'finished', 'failed',
                 ]);
@@ -2739,16 +2740,16 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                   if (psid.toLowerCase().startsWith('pending:')) return false;
                   if (sub?.provider === 'stripe' && !psid.startsWith('sub_')) return false;
                   const sv2Status = String(sub?.subscriptions_v2?.status ?? '').toLowerCase();
-                  if (sv2Status === 'pending') return false;
+                  if (sv2Status === 'pending' && sub?.state !== 'redirecting') return false;
                   return true;
                 };
                 const isHealthyProviderSub = (sub: any) => {
-                  if (!LIVE_PROVIDER_STATES.has(sub?.state)) return false;
+                  if (!CANCELLABLE_PROVIDER_STATES.has(sub?.state)) return false;
                   if (isProviderDead(sub)) return false;
                   if (!isRealProviderSubscription(sub)) return false;
                   // A bounded bePaid sbs_* is the transport for an internal
                   // installment. It belongs in «Рассрочки», not «Подписки».
-                  if (isFiniteInstallmentProviderSubscription(sub)) return false;
+                  if (isFiniteInstallmentProviderSubscription(sub) && sub.state !== 'redirecting') return false;
                   return true;
                 };
                 const healthyProviderSubs = allProviderSubs.filter(isHealthyProviderSub);
@@ -2764,6 +2765,7 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                   active: 'Активна',
                   trial: 'Пробный период',
                   pending: 'Ожидает оплаты',
+                  redirecting: 'Ожидает оплаты',
                   canceled: 'Отменена',
                   cancelled: 'Отменена',
                   expired: 'Завершена',
@@ -2792,7 +2794,7 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                       const productName = sub.subscriptions_v2?.products_v2?.name || 'Подписка';
                       const tariffName = sub.subscriptions_v2?.tariffs?.name;
                       const displayName = tariffName ? `${productName} — ${tariffName}` : productName;
-                      const isActive = LIVE_PROVIDER_STATES.has(sub.state);
+                      const isActive = CANCELLABLE_PROVIDER_STATES.has(sub.state);
                       const isBepaid = sub.provider === 'bepaid';
                       const providerLabel =
                         PROVIDER_BRAND_LABELS[String(sub.provider).toLowerCase()] ||
@@ -2874,6 +2876,9 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                                   );
                                 })()}
                               </div>
+                              {sub.state === 'redirecting' && (
+                                <p className="text-xs text-muted-foreground mt-1">Перед отменой банк проверит отсутствие оплаты. Если платёж прошёл, нужна сверка.</p>
+                              )}
                               {sub.card_last4 && (
                                 <p className="text-xs text-muted-foreground mt-0.5">
                                   {sub.card_brand?.toUpperCase()} •••• {sub.card_last4}
@@ -3733,7 +3738,7 @@ export function ContactDetailSheet({ contact, open, onOpenChange, returnTo, onOp
                                   </Button>
                                   
                                   {/* Switch to provider-managed (bePaid) button */}
-                                  {!contactProviderSubscriptions?.some((ps: any) => ps.subscription_v2_id === sub.id && ['active', 'trial', 'pending'].includes(ps.state)) && (
+                                  {!contactProviderSubscriptions?.some((ps: any) => ps.subscription_v2_id === sub.id && ['active', 'trial', 'pending', 'redirecting'].includes(ps.state)) && (
                                     <Button
                                       size="sm"
                                       variant="ghost"

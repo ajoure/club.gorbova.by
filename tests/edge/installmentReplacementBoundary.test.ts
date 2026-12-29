@@ -20,9 +20,10 @@ function fixture(){
   fingerprint:'before-atomic-cancel',checkout_state:'draft',interval_days:30}}};
  const context:any={order:{id:orderId,user_id:'buyer',profile_id:'profile'},sub:{id:'sub'},agreement:{model:'historical_manual_installment'},
   fingerprint:'changed-by-atomic-cancel',balance:{remainingMinor:86000,paidCount:1},liveProviders:[]};
+ const provider={state:'redirecting'};
  const effects:any[]=[];
  const db:any={from(table:string){let mutation:any;const result=()=>({error:null,data:table==='installment_replacement_links'?owned:
-  table==='subscriptions_v2'?{id:'sub',user_id:'buyer',order_id:orderId,status:'active',meta:{},products_v2:{name:'Synthetic'}}:table==='payment_reconcile_queue'?(mutation?[{id:'queue'}]:{status:'materialized'}):
+  table==='provider_subscriptions'?provider:table==='subscriptions_v2'?{id:'sub',user_id:'buyer',order_id:orderId,status:'active',meta:{},products_v2:{name:'Synthetic'}}:table==='payment_reconcile_queue'?(mutation?[{id:'queue'}]:{status:'materialized'}):
   table==='profiles'?{email:'synthetic@example.invalid',full_name:'Synthetic'}:table==='payment_links'?{id:linkId,meta:link.meta}:null});
   const q:any={select(){return q;},eq(){return q;},is(){return q;},in(){return q;},filter(){return q;},
    update(value:any){mutation=value;effects.push([table,value]);if(table==='payment_links'&&value.meta)link.meta=value.meta;
@@ -35,7 +36,7 @@ function fixture(){
   './bepaid-credentials.ts':{getBepaidCredsStrict:async()=>({shop_id:'1',test_mode:true}),isBepaidCredsError:()=>false,createBepaidAuthHeader:()=> 'synthetic'},
   './installment-repayment-plan.ts':{RepaymentPlanError},'./installment-repayment-context.ts':{loadInstallmentRepaymentContext:async()=>context}}, {fetch});
  const call=()=>h.exports.createExistingInstallmentCheckout({supabase:db,link,origin:'https://synthetic.invalid'});
- return{owned,link,context,db,effects,fetch,call};
+ return{owned,link,context,db,effects,fetch,call,provider};
 }
 describe('owned installment replacement checkout/webhook',()=>{
  it('creates finite historical replacement only after service ownership, binds provider once and reuses checkout',async()=>{
@@ -73,6 +74,22 @@ describe('owned installment replacement checkout/webhook',()=>{
   const f=fixture();f.fetch.mockRejectedValueOnce(Error('timeout'));
   await expect(f.call()).rejects.toThrow('repayment_provider_transport_error');expect(f.owned.state).toBe('unknown');
   await expect(f.call()).rejects.toThrow('repayment_ownership_unproven');expect(f.fetch).toHaveBeenCalledOnce();
+ });
+ it('canceled cached mandate cannot reopen or create a second form before terminal recovery',async()=>{
+  const f=fixture();await f.call();f.provider.state='canceled';
+  await expect(f.call()).rejects.toThrow('repayment_checkout_requires_review');
+  expect(f.fetch).toHaveBeenCalledOnce();
+ });
+ it('existing recovery reset yields a new form on the same link with no new purchase',async()=>{
+  const f=fixture();await f.call();const first=f.link.meta.repayment.checkout_attempt_id;
+  // Model only the existing bank_terminal RPC result; the SQL itself is covered
+  // by the native PostgreSQL replacement suite, not by this in-memory fixture.
+  Object.assign(f.owned,{provider_subscription_id:null,checkout_attempt_id:null,provider_dispatched_at:null,checkout_url:null});
+  const r=f.link.meta.repayment;for(const k of ['checkout_url','checkout_created_at','checkout_attempt_id','provider_subscription_id'])delete r[k];r.checkout_state='draft';
+  expect(await f.call()).toMatchObject({success:true,reused:false});
+  expect(f.fetch).toHaveBeenCalledTimes(2);
+  expect(f.link.meta.repayment.checkout_attempt_id).not.toBe(first);
+  expect(f.effects.some(([table])=>['orders_v2','subscriptions_v2','entitlements'].includes(table))).toBe(false);
  });
  it('routes owned receipts to the atomic original-order RPC even if editable replacement marker is removed',async()=>{
   const f=fixture();delete f.link.meta.repayment.replacement_v1;Object.assign(f.owned,{checkout_attempt_id:orderId,provider_dispatched_at:'2026-12-24T09:00:00Z'});
