@@ -1,3 +1,4 @@
+import { subscriptionKind, selfServiceDenied } from '../_shared/subscription-self-service.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { executeRevoke, type RevokeContext } from '../_shared/access-revoker.ts';
 import { writeLedgerEntry, type LedgerEntry } from '../_shared/fulfillment-executor.ts';
@@ -169,6 +170,11 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: "Subscription not found" }), {
         status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    if (!isServiceRoleCall && callerUserId) {
+      const denied = selfServiceDenied(await subscriptionKind(supabase,{subscriptionId,userId:callerUserId}));
+      if (denied) return denied;
     }
 
     // Check if it's a trial subscription

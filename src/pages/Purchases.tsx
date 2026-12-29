@@ -1,3 +1,5 @@
+import { installmentCardNotice, unknownCardNotice } from "@/lib/cardRemovalPolicy";
+import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
 import { EffectiveProductAccessNote } from "@/components/purchases/EffectiveProductAccessNote";
 import { useState } from "react";
@@ -375,9 +377,16 @@ export default function Purchases() {
     }
   };
 
-  const openCancelDialog = (sub: SubscriptionV2) => {
-    setSubscriptionToCancel(sub);
-    setCancelDialogOpen(true);
+  const openCancelDialog = async (sub: SubscriptionV2) => {
+    try {
+      const {data,error} = await supabase.functions.invoke('subscription-self-service-policy',{body:{subscription_id:sub.id}});
+      if(error || data?.kind !== 'monthly') {
+        toast.error(data?.kind === 'installment' ? installmentCardNotice : unknownCardNotice);
+        return;
+      }
+      setSubscriptionToCancel(sub);
+      setCancelDialogOpen(true);
+    } catch { toast.error(unknownCardNotice); }
   };
 
   const openSubscriptionDetail = (sub: SubscriptionV2) => {
@@ -762,6 +771,7 @@ export default function Purchases() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isProcessing}>Отмена</AlertDialogCancel>
+            <SubscriptionSelfServiceControls subscriptionId={subscriptionToCancel?.id}>
             <AlertDialogAction
               onClick={handleCancelSubscription}
               disabled={isProcessing}
@@ -769,6 +779,7 @@ export default function Purchases() {
             >
               {isProcessing ? "Отмена..." : "Да, отменить подписку"}
             </AlertDialogAction>
+            </SubscriptionSelfServiceControls>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

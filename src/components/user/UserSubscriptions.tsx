@@ -1,3 +1,4 @@
+import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
 import { EffectiveProductAccessNote } from "@/components/purchases/EffectiveProductAccessNote";
 import { useState } from "react";
@@ -217,7 +218,8 @@ export function UserSubscriptions() {
                     : "—"}
                 </span>
               </div>
-              <Button
+              <SubscriptionSelfServiceControls subscriptionId={subscription.id}>
+<Button
                 variant="outline"
                 size="sm"
                 onClick={() => handleCancelTrial(subscription)}
@@ -226,6 +228,7 @@ export function UserSubscriptions() {
                 <X className="h-4 w-4 mr-2" />
                 Отменить автосписание
               </Button>
+</SubscriptionSelfServiceControls>
             </div>
           </div>
         )}

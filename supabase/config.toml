@@ -325,3 +325,6 @@ verify_jwt = false
 # Internal CRON_SECRET/service key or verified staff role is required by the handler.
 [functions.system-health-full-check]
 verify_jwt = false
+
+[functions.subscription-self-service-policy]
+verify_jwt = false

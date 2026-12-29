@@ -1,3 +1,4 @@
+import { subscriptionKind, selfServiceDenied } from '../_shared/subscription-self-service.ts';
 // Phase 3.3 — Stripe Customer Portal Session (self-service)
 //
 // Жёсткие правила:
@@ -164,6 +165,9 @@ Deno.serve(async (req) => {
     return json({ error: 'forbidden', detail: 'not_subscription_owner' }, 403);
   }
 
+  const denied = selfServiceDenied(await subscriptionKind(supabase, {subscriptionId:subscription_v2_id,userId:auth_uid}));
+  if (denied) return denied;
+
   // provider linkage
   const { data: provRows, error: provErr } = await supabase
     .from('provider_subscriptions')
@@ -242,6 +246,26 @@ Deno.serve(async (req) => {
       subscription_v2_id, extra: { account_code, error: (e as Error).message },
     });
     return json({ error: 'manual_review', detail: 'stripe_secret_unavailable' }, 200);
+  }
+
+  // A portal is customer-wide. Inspect every remote subscription for this exact
+  // customer/account, including rows missing a local link, before creating it.
+  let cursor = '';
+  for (;;) {
+    const page = await stripeFetch<{data:Array<{id:string;status:string}>;has_more:boolean}>(
+      `/subscriptions?customer=${encodeURIComponent(stripe_customer_id)}&status=all&limit=100${cursor ? '&starting_after='+encodeURIComponent(cursor) : ''}`,
+      {secret_key:secret,method:'GET'},
+    );
+    if (!page.ok || !Array.isArray(page.data?.data)) return json({error:'По вопросам напишите в поддержку',code:'portal_policy_unknown'},403);
+    for (const remote of page.data.data) {
+      if (['canceled','incomplete_expired'].includes(remote.status)) continue;
+      const blocked = selfServiceDenied(await subscriptionKind(supabase,{providerId:remote.id,userId:auth_uid}));
+      if (blocked) return blocked;
+    }
+    if (!page.data.has_more) break;
+    const last = page.data.data.at(-1)?.id;
+    if (!last || last === cursor) return json({error:'По вопросам напишите в поддержку'},403);
+    cursor = last;
   }
 
   // POST /v1/billing_portal/sessions

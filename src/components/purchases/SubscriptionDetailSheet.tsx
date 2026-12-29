@@ -1,3 +1,4 @@
+import { SubscriptionSelfServiceControls } from "./SubscriptionSelfServiceControls";
 import { canShowBepaidCancellation } from "@/lib/subscriptionCancellation";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
 import { EffectiveProductAccessNote } from "./EffectiveProductAccessNote";
@@ -416,11 +417,13 @@ export function SubscriptionDetailSheet({
           )}
 
           {/* Phase 3.3 / 3.4 — Customer Portal: режим recovery для grace, иначе «Управлять подпиской». */}
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} showUnknown={false}>
           <StripePortalButton
             subscriptionV2Id={subscription.id}
             mode={dunning?.dunning_status === 'past_due_grace' ? 'recovery' : 'manage'}
             onProviderResolved={setIsStripeSubscription}
           />
+          </SubscriptionSelfServiceControls>
 
           {receiptPaymentId && (
             <PaymentReceiptButton
@@ -457,6 +460,7 @@ export function SubscriptionDetailSheet({
             </Button>
           )}
 
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} notice={false}>
           {isStripeSubscription === false && canShowBepaidCancellation({ status: subscription.status, isExpired: Boolean(isExpired), isCanceled, isStripe: isStripeSubscription }) && (
             <Button
               variant="ghost"
@@ -469,6 +473,8 @@ export function SubscriptionDetailSheet({
             </Button>
           )}
 
+          </SubscriptionSelfServiceControls>
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} notice={false}>
           {resumeSlotApplicable && eligibility?.resume_available && (
             <Button
               variant="outline"
@@ -503,6 +509,7 @@ export function SubscriptionDetailSheet({
             </div>
           )}
 
+          </SubscriptionSelfServiceControls>
         </div>
       </SheetContent>
     </Sheet>
