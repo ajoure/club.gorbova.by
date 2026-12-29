@@ -1,3 +1,4 @@
+import { inspectUnpaidProviderCancellation, readUnpaidProviderState } from '../_shared/unpaid-provider-cancellation.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -130,7 +131,7 @@ Deno.serve(async (req) => {
         .from('provider_subscriptions')
         .select('provider_subscription_id, user_id')
         .eq('subscription_v2_id', body.subscription_v2_id)
-        .in('state', ['active', 'trial', 'pending', 'past_due', 'failed_attempt']);
+        .in('state', ['active', 'trial', 'pending', 'redirecting', 'past_due', 'failed_attempt']);
 
       if (provSubs?.length) {
         subscriptionIds.push(...provSubs.map((s: any) => s.provider_subscription_id));
@@ -195,14 +196,24 @@ Deno.serve(async (req) => {
     for (const subId of subscriptionIds) {
       try {
         // Get local state first for determining reason_code
-        const { data: localSub } = await supabase
+        const { data: localSub, error: localReadError } = await supabase
           .from('provider_subscriptions')
           .select('state, meta')
           .eq('provider_subscription_id', subId)
           .maybeSingle();
 
-        // Call bePaid cancel API
-        const response = await fetch(`https://api.bepaid.by/subscriptions/${subId}/cancel`, {
+        if (localReadError || !localSub) {
+          result.failed.push({ id: subId, error: 'Local subscription state unavailable', reason_code: 'unknown' });
+          continue;
+        }
+
+        const unpaidRedirecting = localSub.state === 'redirecting';
+        const bankState = unpaidRedirecting
+          ? await inspectUnpaidProviderCancellation(supabase, subId, localSub.meta, authHeaderValue)
+          : null;
+        const alreadyTerminal = bankState && ['canceled', 'cancelled', 'terminated'].includes(bankState);
+        // Call bePaid cancel API only after proving an unpaid redirecting mandate.
+        const response = alreadyTerminal ? new Response(null, { status: 200 }) : await fetch(`https://api.bepaid.by/subscriptions/${subId}/cancel`, {
           method: 'POST',
           headers: {
             Authorization: authHeaderValue,
@@ -216,7 +227,11 @@ Deno.serve(async (req) => {
         let failReason: CancelFailure | null = null;
 
         if (response.ok) {
-          // Direct success from bePaid
+          // A successful HTTP response alone is insufficient to reset an unpaid form.
+          if (unpaidRedirecting && !alreadyTerminal) {
+            const confirmed = await readUnpaidProviderState(subId, authHeaderValue);
+            if (!['canceled', 'cancelled', 'terminated'].includes(confirmed)) throw new Error('redirecting_cancellation_unconfirmed');
+          }
           shouldMarkCanceled = true;
           console.log(`[bepaid-cancel-subs] Cancelled subscription ${subId}`);
         } else if (response.status === 404) {
@@ -302,7 +317,8 @@ Deno.serve(async (req) => {
             .eq('provider_subscription_id', subId);
 
           for (const linked of linkedSubs || []) {
-            if (linked.subscription_v2_id) {
+            // An unpaid checkout is a separate mandate, not cancellation of the purchase.
+            if (linked.subscription_v2_id && localSub?.state !== 'redirecting') {
               const { data: subV2 } = await supabase
                 .from('subscriptions_v2')
                 .select('meta, access_end_at')
@@ -377,8 +393,12 @@ Deno.serve(async (req) => {
       } catch (e: any) {
         result.failed.push({ 
           id: subId, 
-          error: e.message, 
-          reason_code: 'unknown' 
+          error: e.message === 'redirecting_requires_reconciliation'
+            ? 'Есть признаки оплаты или требуется сверка. Подписка не отменена.'
+            : e.message === 'redirecting_bank_proof_required' || e.message === 'redirecting_cancellation_unconfirmed'
+              ? 'Банк не подтвердил безопасную отмену. Состояние подписки нужно проверить.'
+              : e.message,
+          reason_code: 'unknown',
         });
         console.error(`[bepaid-cancel-subs] Error cancelling ${subId}:`, e.message);
       }

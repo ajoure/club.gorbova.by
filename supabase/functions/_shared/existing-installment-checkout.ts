@@ -77,7 +77,21 @@ export async function createExistingInstallmentCheckout(input: {
     return {success:true,redirect_url:proof.checkout_url,reused:true,provider_verified:true};
   }
   if(isReplacement&&reusable&&(ownership.data?.checkout_url!==reusable||Date.parse(ownership.data?.checkout_created_at)!==Date.parse(repayment.checkout_created_at)))throw new RepaymentPlanError('repayment_checkout_requires_review');
-  if (reusable) return { success: true, redirect_url: reusable, reused: true };
+  if (reusable) {
+    // Cancel does not reset a checkout. Only the existing recovery writer may
+    // clear the exact provider attempt after terminal bank proof. Never return
+    // a cached form for a mandate already canceled locally.
+    const providerId = ownership.data?.provider_subscription_id || repayment.provider_subscription_id;
+    if (repayment.payment_type === 'subscription' && providerId) {
+      const current = await supabase.from('provider_subscriptions').select('state')
+        .eq('provider', 'bepaid').eq('provider_subscription_id', providerId)
+        .eq('order_id', context.order.id).eq('user_id', link.user_id).maybeSingle();
+      if (current.error || !['pending', 'redirecting'].includes(current.data?.state)) {
+        throw new RepaymentPlanError('repayment_checkout_requires_review');
+      }
+    }
+    return { success: true, redirect_url: reusable, reused: true };
+  }
 
   const attemptId = crypto.randomUUID();
   const expectedClaim = checkoutClaimState({...link,meta:{...link.meta,repayment:{...repayment,replacement_v1:isReplacement}}});

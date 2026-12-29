@@ -209,7 +209,7 @@ export default function PaymentMethodsSettings() {
           )
         `)
         .eq("user_id", user.id)
-        .in("state", ["active", "trial"])
+        .in("state", ["active", "trial", "redirecting"])
         .order("created_at", { ascending: false });
       
       if (error) throw error;
@@ -230,7 +230,7 @@ export default function PaymentMethodsSettings() {
     // Get subscription IDs that already have active provider subscriptions
     const providerLinkedSubIds = new Set(
       providerSubscriptions
-        ?.filter((ps: any) => ['active', 'trial', 'pending'].includes(ps.state))
+        ?.filter((ps: any) => ['active', 'trial', 'pending', 'redirecting'].includes(ps.state))
         ?.map((ps: any) => ps.subscriptions_v2?.id) || []
     );
     
@@ -372,6 +372,9 @@ export default function PaymentMethodsSettings() {
         body: { subscription_ids: [providerSubId], source: 'user_self_cancel' }
       });
       if (error) throw error;
+      if (data?.error || !Array.isArray(data?.canceled) || !data.canceled.includes(providerSubId)) {
+        throw new Error(data?.error || data?.failed?.[0]?.error || 'Отмена не подтверждена. Проверьте состояние подписки.');
+      }
       return data;
     },
     onSuccess: () => {
@@ -728,6 +731,7 @@ export default function PaymentMethodsSettings() {
                       <RefreshCw className="h-8 w-8 text-muted-foreground" />
                       <div>
                         <p className="font-medium">{productName}</p>
+                        {sub.state === 'redirecting' && <p className="text-sm text-muted-foreground">Ожидает оплаты. Если платёж уже прошёл, нужна сверка.</p>}
                         <p className="text-sm text-muted-foreground">
                           {sub.card_brand?.toUpperCase() || 'Карта'} •••• {sub.card_last4 || '****'}
                         </p>
@@ -750,7 +754,7 @@ export default function PaymentMethodsSettings() {
                               variant="outline" 
                               size="sm" 
                               onClick={() => handleChangeProviderCard(sub.provider_subscription_id, subscriptionV2Id)}
-                              disabled={cancelProviderSubMutation.isPending}
+                              disabled={cancelProviderSubMutation.isPending || sub.state === 'redirecting'}
                             >
                               Изменить карту
                             </Button>
@@ -781,10 +785,10 @@ export default function PaymentMethodsSettings() {
                           <AlertDialogHeader>
                             <AlertDialogTitle>Отменить подписку?</AlertDialogTitle>
                             <AlertDialogDescription>
-                              Автоматическое продление будет отключено. 
+                              {sub.state === 'redirecting' ? 'Неоплаченная подписка будет отменена. Покупка и текущий доступ сохранятся.' : <>Автоматическое продление будет отключено.
                               Доступ сохранится до {accessEnd 
                                 ? format(new Date(accessEnd), "dd MMMM yyyy", { locale: ru })
-                                : 'окончания периода'}.
+                                : 'окончания периода'}.</>}
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>

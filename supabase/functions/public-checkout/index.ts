@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
       }
 
       let zg27InstallmentSummary = null;
-      if (link.meta?.zg27_installment && req.headers.get('Authorization')) {
+      if (link.meta?.zg27_installment && !(link.meta?.repayment && link.user_id) && req.headers.get('Authorization')) {
         await requireZg27Recipient(req, supabase, link.user_id);
         const plan = validateZg27HostedMeta(link.meta, link.product_id, link.tariff_id, link.user_id);
         zg27InstallmentSummary = { amounts_minor: plan.amounts_minor, total_minor: plan.total_minor, interval_days: plan.interval_days };
@@ -80,7 +80,15 @@ Deno.serve(async (req) => {
       const linkMetaGet = (link as any).meta || {};
       const installment = linkMetaGet.installment ?? null;
       const repayment = linkMetaGet.repayment ?? null;
-      const requiresAuth = link.product_id === ZG27_PRODUCT_ID || !!linkMetaGet.zg27_installment || (!link.user_id && linkMetaGet.auth_policy === 'required');
+      const recipientRepayment = !!repayment && !!link.user_id;
+      const requiresAuth = !recipientRepayment && (link.product_id === ZG27_PRODUCT_ID || !!linkMetaGet.zg27_installment || (!link.user_id && linkMetaGet.auth_policy === 'required'));
+      // Identity is only a saved-card ownership hint for the authenticated owner.
+      let visibleRecipientId: string | null = null;
+      const bearer = /^Bearer\s+([^\s]+)$/i.exec(req.headers.get('Authorization') ?? '');
+      if (bearer) {
+        const { data, error } = await supabase.auth.getUser(bearer[1]);
+        if (!error && data?.user?.id === link.user_id) visibleRecipientId = link.user_id;
+      }
 
       // Phase 5-C: surface allowed providers + provider_mode для UI выбора.
       // Источник истины: payment_links.meta.allowed_payment_providers (зеркалит offer.meta.acquiring
@@ -110,7 +118,7 @@ Deno.serve(async (req) => {
         access_days: tariff?.access_days || null,
         amount: link.amount,
         currency: link.currency,
-        description: link.description,
+        description: recipientRepayment ? 'Доплата по существующей рассрочке' : link.description,
         payment_type: link.payment_type,
         // Canonical: payment_links.user_id = recipient of result, NOT a payer guard.
         // UI uses these flags to decide whether to ask for email / show inline auth.
@@ -118,11 +126,11 @@ Deno.serve(async (req) => {
         requires_identity_input: !link.user_id,
         requires_auth: requiresAuth,
         // Saved-card flow ownership hint (PAY-C):
-        //   null → public link, any authenticated user can pay with their own saved card.
-        //   uuid → personal link, only owner sees the saved-card button.
-        link_user_id: link.user_id,
+        //   uuid is returned only to the authenticated recipient.
+        //   has_target_user distinguishes a hidden recipient from a public link.
+        link_user_id: visibleRecipientId,
         // Stage L: installment summary (read-only для UI, срок зафиксирован админом).
-        installment,
+        installment: recipientRepayment ? null : installment,
         zg27_installment: zg27InstallmentSummary,
         repayment: repayment ? {
           existing_installment: true,
@@ -140,7 +148,7 @@ Deno.serve(async (req) => {
         // Phase 5-C — provider_mode + allowed_payment_providers для пользовательского выбора.
         provider_mode: (link as any).provider_mode ?? 'fixed',
         allowed_payment_providers: allowedPaymentProviders ?? null,
-        composable_checkout: linkMetaGet.composable_checkout ?? null,
+        composable_checkout: recipientRepayment ? null : linkMetaGet.composable_checkout ?? null,
       });
     }
 

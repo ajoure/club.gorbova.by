@@ -73,6 +73,7 @@ interface PaymentLinkInfo {
   has_target_user: boolean;
   requires_identity_input: boolean;
   requires_auth: boolean;
+  repayment?: { existing_installment: boolean } | null;
   link_user_id: string | null;
   installment?: InstallmentInfo | null;
   zg27_installment?: { amounts_minor: number[]; total_minor: number; interval_days: number } | null;
@@ -202,7 +203,7 @@ export default function PublicPayPage() {
   const _ownsOrPublicEarly =
     !!user &&
     !!linkInfo &&
-    (linkInfo.link_user_id === null || linkInfo.link_user_id === user.id);
+    (!linkInfo.has_target_user || linkInfo.link_user_id === user.id);
   const _showSavedCardSelectorEarly =
     SAVED_CARD_PAYMENTS_ENABLED &&
     _ownsOrPublicEarly &&
@@ -467,7 +468,8 @@ export default function PublicPayPage() {
   const zg27Plan = linkInfo.zg27_installment;
   // Для installment платёжная сумма в bePaid checkout = per_payment (link.amount уже = per_payment_kopecks).
   const priceFormatted = formatPrice(zg27Plan?.amounts_minor[0] ?? linkInfo.amount, linkInfo.currency);
-  const needsIdentity = (linkInfo.requires_identity_input || linkInfo.requires_auth || isZg27) && !user;
+  const recipientRepayment = !!linkInfo.repayment && linkInfo.has_target_user;
+  const needsIdentity = (linkInfo.requires_identity_input || linkInfo.requires_auth || (isZg27 && !recipientRepayment)) && !user;
   const isSubscription = linkInfo.payment_type === 'subscription';
   const customerCreditAvailable = Number(customerCredit?.available_minor ?? 0);
   const canUseCustomerCredit = !isZg27 && !!user && (!isSubscription || isInstallment) && customerCreditAvailable > 0;
@@ -491,7 +493,7 @@ export default function PublicPayPage() {
   // PAY-D visibility: NULL OR equal — public link OR personal link of current user.
   const ownsOrPublic =
     !!user &&
-    (linkInfo.link_user_id === null || linkInfo.link_user_id === user.id);
+    (!linkInfo.has_target_user || linkInfo.link_user_id === user.id);
   // PAY-D: saved-card selector — one_time only (subscription handled by PAY-E).
   const showSavedCardSelector =
     SAVED_CARD_PAYMENTS_ENABLED &&

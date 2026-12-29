@@ -1,3 +1,4 @@
+import { listProviderSubscriptions } from '../_shared/list-provider-subscriptions.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -326,10 +327,8 @@ Deno.serve(async (req) => {
     const authString = btoa(`${credentials.shopId}:${credentials.secretKey}`);
 
     // PATCH-U3: DB-first - Load ALL provider_subscriptions as base layer
-    const { data: providerSubs } = await supabase
-      .from('provider_subscriptions')
-      .select('provider_subscription_id, subscription_v2_id, user_id, profile_id, meta, state, next_charge_at, card_brand, card_last4, amount_cents, currency, interval_days, raw_data, updated_at, created_at')
-      .eq('provider', 'bepaid');
+    const providerSubs = await listProviderSubscriptions(supabase, 'bepaid',
+      'provider_subscription_id, subscription_v2_id, user_id, profile_id, meta, state, next_charge_at, card_brand, card_last4, amount_cents, currency, interval_days, raw_data, updated_at, created_at');
 
     const providerSubsMap = new Map<string, any>();
     for (const ps of providerSubs || []) {
