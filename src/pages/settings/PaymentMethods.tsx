@@ -1,3 +1,5 @@
+import { CardRemovalControls } from "@/components/purchases/CardRemovalControls";
+import { assertCardRemovalAllowed } from "@/lib/cardRemovalPolicy";
 import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -304,12 +306,8 @@ export default function PaymentMethodsSettings() {
     mutationFn: async (methodId: string) => {
       if (!user) throw new Error("Не авторизован");
       
-      // Check for pending installments
-      if (pendingInstallments && pendingInstallments.length > 0) {
-        const totalPending = pendingInstallments.reduce((sum, i) => sum + Number(i.amount), 0);
-        throw new Error(`Невозможно отвязать карту: есть активная рассрочка (${pendingInstallments.length} платежей на сумму ${(totalPending / 100).toFixed(2)} BYN)`);
-      }
-      
+      await assertCardRemovalAllowed(user.id, methodId);
+
       const method = paymentMethods?.find(m => m.id === methodId);
       const otherMethods = paymentMethods?.filter(m => m.id !== methodId) || [];
       
@@ -650,6 +648,7 @@ export default function PaymentMethodsSettings() {
                           </Button>
                         )}
 
+                        <CardRemovalControls methodId={method.id}>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
                             <Button
@@ -688,6 +687,7 @@ export default function PaymentMethodsSettings() {
                             </AlertDialogFooter>
                           </AlertDialogContent>
                         </AlertDialog>
+                        </CardRemovalControls>
                       </div>
                     </div>
                   );

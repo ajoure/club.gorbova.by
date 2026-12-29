@@ -78,4 +78,9 @@ describe('server installment self-service policy',()=>{
   expect(r.status).toBe(403);expect((await r.json()).code).toBe('self_service_installment_blocked');expect(f.writes).toEqual([]);expect(h.effects).not.toHaveBeenCalled();
  });
 
+ it('administrator cancellation retains the supplied audit source',async()=>{
+  const f=fixture('installment',true);await f.call({subscription_ids:['synthetic-mandate'],source:'admin_cancel_unpaid_installment_draft'});
+  expect(f.writes.some(([table,value])=>table==='audit_logs' && value.meta?.source==='admin_cancel_unpaid_installment_draft')).toBe(true);
+ });
+
 });
