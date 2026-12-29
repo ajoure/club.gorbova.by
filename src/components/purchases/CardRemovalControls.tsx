@@ -4,8 +4,8 @@ import {useAuth} from '@/contexts/AuthContext';
 import {cardRemovalKind,installmentCardNotice,unknownCardNotice} from '@/lib/cardRemovalPolicy';
 export function CardRemovalControls({methodId,children}:{methodId:string;children:ReactNode}) {
   const {user}=useAuth();
-  const {data}=useQuery({queryKey:['card-removal-policy',user?.id,methodId],enabled:Boolean(user),staleTime:0,
+  const {data,isLoading,isFetching,isError}=useQuery({queryKey:['card-removal-policy',user?.id,methodId],enabled:Boolean(user),staleTime:0,
     queryFn:()=>cardRemovalKind(user!.id,methodId)});
-  if(data==='monthly' || data==='unlinked') return <>{children}</>;
+  if(!isLoading && !isFetching && !isError && (data==='monthly' || data==='unlinked')) return <>{children}</>;
   return <p className="text-sm text-muted-foreground">{data==='installment' ? installmentCardNotice : unknownCardNotice}</p>;
 }
