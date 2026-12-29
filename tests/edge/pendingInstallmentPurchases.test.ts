@@ -1,0 +1,25 @@
+import {describe,it,expect} from 'vitest';
+import {selectPendingInstallments} from '../../supabase/functions/subscription-self-service-policy/pending-installments';
+function fixture(){
+ const providers:any[]=[['spring','old','2026-03-01'],['summer-a','summer-a','2026-06-01'],['summer-b','summer-b','2026-06-20']].map(([id,order_id,created_at])=>({id,order_id,created_at,user_id:'owner',provider_subscription_id:`bank-${id}`,state:'redirecting',amount_cents:10000,currency:'BYN',meta:{}}));
+ const orders:any[]=[['old','pending','2026-03-01'],['paid-later','paid','2026-04-01'],['summer-a','pending','2026-06-01'],['summer-b','pending','2026-06-20']].map(([id,status,created_at])=>({id,status,created_at,user_id:'owner',product_id:id.startsWith('summer')?'summer-product':'spring-product',tariff_id:'tariff',is_deleted:false}));
+ return {userId:'owner',providers,orders,subscriptions:[] as any[],payments:[] as any[],products:[{id:'spring-product',name:'Синтетический курс А'},{id:'summer-product',name:'Синтетический курс Б'}],kinds:new Map(providers.map(p=>[p.id,'installment']))};
+}
+describe('current pending installment projection',()=>{
+ it('excludes the older subsequently paid product and collapses two other orders into one card, without age cutoff',()=>{
+  const f=fixture();f.providers.push({...f.providers[0],id:'spring-second',provider_subscription_id:'bank-spring-second'});f.kinds.set('spring-second','installment');
+  const cards=selectPendingInstallments(f);expect(cards).toHaveLength(1);expect(cards[0].product_name).toBe('Синтетический курс Б');expect(cards[0].amount_cents).toBe(10000);
+ });
+ it('allows the linked past_due purchase while excluding only a different live mandate',()=>{const f=fixture();f.providers[2].subscription_v2_id='incomplete';f.subscriptions.push({id:'incomplete',user_id:'owner',order_id:'summer-b',status:'past_due',product_id:'summer-product',tariff_id:'tariff'});expect(selectPendingInstallments(f)).toHaveLength(1);});
+ it('unrelated monthly drafts do not increase the expected one-card projection',()=>{const f=fixture();for(let i=0;i<100;i++){const p={...f.providers[2],id:`monthly-${i}`};f.providers.push(p);f.kinds.set(p.id,'monthly');}expect(selectPendingInstallments(f)).toHaveLength(1);});
+ it.each(['monthly','unknown'])('does not turn %s into an installment',kind=>{const f=fixture();for(const id of f.kinds.keys())f.kinds.set(id,kind);expect(selectPendingInstallments(f)).toEqual([]);});
+ it.each(['canceled','expired','active'])('does not show provider state %s',state=>{const f=fixture();f.providers.forEach(p=>p.state=state);expect(selectPendingInstallments(f)).toEqual([]);});
+ it.each(['paid','failed','canceled','refunded'])('excludes order %s',status=>{const f=fixture();f.orders.forEach(o=>o.status=status);expect(selectPendingInstallments(f)).toEqual([]);});
+ it('does not read another owner as a visible card',()=>{const f=fixture();f.providers.forEach(p=>p.user_id='other');expect(selectPendingInstallments(f)).toEqual([]);});
+ it('removes a deleted order',()=>{const f=fixture();f.orders.forEach(o=>o.is_deleted=true);expect(selectPendingInstallments(f)).toEqual([]);});
+ it.each(['canceled','expired','superseded'])('excludes linked %s subscriptions',status=>{const f=fixture();for(const p of f.providers){p.subscription_v2_id=p.id;f.subscriptions.push({id:p.id,user_id:'owner',status});}expect(selectPendingInstallments(f)).toEqual([]);});
+ it('suppresses an older pending attempt when another provider mandate is live for its order',()=>{const f=fixture();for(const p of [...f.providers])f.providers.push({...p,id:`live-${p.id}`,state:'active'});expect(selectPendingInstallments(f)).toEqual([]);});
+ it('excludes a successful payment of the attempt',()=>{const f=fixture();f.payments=f.providers.map(p=>({user_id:'owner',status:'succeeded',order_id:p.order_id,meta:{provider_subscription_id:p.provider_subscription_id}}));expect(selectPendingInstallments(f)).toEqual([]);});
+ it('old original-order receipts do not hide an unpaid repayment attempt',()=>{const f=fixture();f.providers.forEach(p=>p.meta={repayment:{payment_link_id:'synthetic-link'}});f.payments=f.providers.map(p=>({user_id:'owner',status:'succeeded',order_id:p.order_id,meta:{}}));expect(selectPendingInstallments(f)).toHaveLength(1);});
+ it('returns only the safe card fields, never provider metadata or links',()=>{const f=fixture();f.providers.forEach(p=>{p.redirect_url='https://synthetic.invalid';p.raw_data={private:'synthetic'};});const c=selectPendingInstallments(f)[0];expect(Object.keys(c).sort()).toEqual(['amount_cents','currency','key','product_name']);expect(JSON.stringify(c)).not.toContain('synthetic.invalid');expect(JSON.stringify(c)).not.toContain('bank-');});
+});
