@@ -1,3 +1,4 @@
+import {TextEncoder} from 'node:util';
 import {describe,it,expect} from 'vitest';
 import {load} from './zg27-ingress-harness';
 const policy=load('supabase/functions/_shared/subscription-self-service.ts',{}).exports;
@@ -58,6 +59,23 @@ describe('server installment self-service policy',()=>{
   expect(await policy.subscriptionKind(f.db,{providerId:'synthetic-mandate',userId:'owner'})).toBe('monthly');
   f.tables._orders_orphan_cleanup_2026_05_backup[0].snapshot.user_id='other';
   expect(await policy.subscriptionKind(f.db,{providerId:'synthetic-mandate',userId:'owner'})).toBe('unknown');
+ });
+
+ it('expired recurring provider evidence cannot turn a one-off purchase into monthly',async()=>{
+  const f=fixture('monthly');f.row.state='expired';expect(await policy.subscriptionKind(f.db,{subscriptionId:id,userId:'owner'})).toBe('unknown');
+ });
+ it('cancel-trial refuses a customer installment before mutation',async()=>{
+  const f=fixture('installment');f.sub.status='trial';f.sub.is_trial=true;
+  const auth=load('supabase/functions/_shared/service-request-auth.ts',{},{TextEncoder}).exports;
+  const h=load('supabase/functions/cancel-trial/index.ts',{'npm:@supabase/supabase-js@2':{createClient:()=>f.db},'../_shared/service-request-auth.ts':auth,'../_shared/subscription-self-service.ts':policy});
+  const r=await h.handler(new Request('https://synthetic.invalid',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({subscriptionId:id})}));expect(r.status).toBe(403);expect(f.writes).toEqual([]);expect(h.effects).not.toHaveBeenCalled();
+ });
+
+ it.each(['bepaid-create-subscription','stripe-create-customer-portal-session'])('%s refuses installment through its actual handler',async name=>{
+  const f=fixture('installment');f.tables.profiles=[{id:'owner',user_id:'owner',meta:{}}];
+  const h=load(`supabase/functions/${name}/index.ts`,{'npm:@supabase/supabase-js@2':{createClient:()=>f.db},'https://esm.sh/@supabase/supabase-js@2':{createClient:()=>f.db},'../_shared/subscription-self-service.ts':policy});
+  const r=await h.handler(new Request('https://synthetic.invalid',{method:'POST',headers:{Authorization:'Bearer synthetic'},body:JSON.stringify({subscription_v2_id:id,explicit_user_choice:true})}));
+  expect(r.status).toBe(403);expect((await r.json()).code).toBe('self_service_installment_blocked');expect(f.writes).toEqual([]);expect(h.effects).not.toHaveBeenCalled();
  });
 
 });

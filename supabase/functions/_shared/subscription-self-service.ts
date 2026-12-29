@@ -72,7 +72,7 @@ export async function subscriptionKind(db: any, input: {subscriptionId?: string;
       const offers = await rows(db.from('tariff_offers').select('*').eq('tariff_id',t.id));
       if (offers.some(recurring) && !offers.some(offerInstallment)) monthly = true;
     }
-    if (providers.some(p => p.raw_data?.plan?.infinite === true || p.meta?.provider_snapshot?.plan?.infinite === true)) monthly = true;
+    if (providers.some(p => live.includes(p.state) && (p.raw_data?.plan?.infinite === true || p.meta?.provider_snapshot?.plan?.infinite === true))) monthly = true;
     return monthly ? 'monthly' : 'unknown';
   } catch { return 'unknown'; }
 }

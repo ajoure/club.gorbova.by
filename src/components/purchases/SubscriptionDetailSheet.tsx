@@ -417,7 +417,7 @@ export function SubscriptionDetailSheet({
           )}
 
           {/* Phase 3.3 / 3.4 — Customer Portal: режим recovery для grace, иначе «Управлять подпиской». */}
-          <SubscriptionSelfServiceControls subscriptionId={subscription.id}>
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} showUnknown={false}>
           <StripePortalButton
             subscriptionV2Id={subscription.id}
             mode={dunning?.dunning_status === 'past_due_grace' ? 'recovery' : 'manage'}
@@ -460,7 +460,7 @@ export function SubscriptionDetailSheet({
             </Button>
           )}
 
-          <SubscriptionSelfServiceControls subscriptionId={subscription.id}>
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} notice={false}>
           {isStripeSubscription === false && canShowBepaidCancellation({ status: subscription.status, isExpired: Boolean(isExpired), isCanceled, isStripe: isStripeSubscription }) && (
             <Button
               variant="ghost"
@@ -474,7 +474,7 @@ export function SubscriptionDetailSheet({
           )}
 
           </SubscriptionSelfServiceControls>
-          <SubscriptionSelfServiceControls subscriptionId={subscription.id}>
+          <SubscriptionSelfServiceControls subscriptionId={subscription.id} notice={false}>
           {resumeSlotApplicable && eligibility?.resume_available && (
             <Button
               variant="outline"
