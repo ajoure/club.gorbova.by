@@ -21,6 +21,26 @@ describe('current pending installment projection',()=>{
  it.each(['canceled','expired','superseded'])('excludes linked %s subscriptions',status=>{const f=fixture();for(const p of f.providers){p.subscription_v2_id=p.id;f.subscriptions.push({id:p.id,user_id:'owner',status});}expect(selectPendingInstallments(f)).toEqual([]);});
  it('suppresses an older pending attempt when another provider mandate is live for its order',()=>{const f=fixture();for(const p of [...f.providers])f.providers.push({...p,id:`live-${p.id}`,state:'active'});expect(selectPendingInstallments(f)).toEqual([]);});
  it('excludes a successful payment of the attempt',()=>{const f=fixture();f.payments=f.providers.map(p=>({user_id:'owner',status:'succeeded',order_id:p.order_id,meta:{provider_subscription_id:p.provider_subscription_id}}));expect(selectPendingInstallments(f)).toEqual([]);});
- it('old original-order receipts do not hide an unpaid repayment attempt',()=>{const f=fixture();f.providers.forEach(p=>p.meta={repayment:{payment_link_id:'synthetic-link'}});f.payments=f.providers.map(p=>({user_id:'owner',status:'succeeded',order_id:p.order_id,meta:{}}));expect(selectPendingInstallments(f)).toHaveLength(1);});
+ it('old original-order receipts do not hide an unpaid repayment attempt',()=>{const f=fixture();f.providers.forEach(p=>p.meta={repayment:{payment_link_id:'synthetic-link'}});f.payments=f.providers.map(p=>({user_id:'owner',status:'succeeded',order_id:p.order_id,meta:{}}));expect(selectPendingInstallments(f)).toHaveLength(3);});
+ it('shows a partial repayment despite access, old receipts, old past_due mandate and later product purchase; hides it once active',()=>{
+  const f=fixture();const p=f.providers[2];p.meta={repayment:{replaces_provider_row_id:'old-mandate',replaces_provider_subscription_id:'old-bank'}};p.subscription_v2_id='purchase';
+  f.subscriptions.push({id:'purchase',user_id:'owner',status:'active'});
+  f.orders.find(o=>o.id===p.order_id).status='partial';
+  f.orders.push({...f.orders[2],id:'later-paid',status:'paid',created_at:'2026-07-01'});
+  f.providers.push({...p,id:'old-mandate',provider_subscription_id:'old-bank',state:'past_due',meta:{}});
+  f.payments.push({user_id:'owner',order_id:p.order_id,status:'succeeded',meta:{}});
+  expect(selectPendingInstallments(f).some(c=>c.key.includes('repayment'))).toBe(true);
+  p.state='active';expect(selectPendingInstallments(f)).toEqual([]);
+ });
+ it('deduplicates repayment by order, retaining distinct debts for the same product',()=>{
+  const f=fixture();f.providers.slice(1).forEach(p=>p.meta={repayment:{}});expect(selectPendingInstallments(f)).toHaveLength(2);
+ });
+ it('hides a repayment settled by a proven child-order receipt',()=>{
+  const f=fixture();const p=f.providers[2];p.meta={repayment:{}};
+  const o=f.orders.find(o=>o.id===p.order_id);Object.assign(o,{status:'partial',currency:'BYN',final_price:100,bepaid_subscription_id:'mandate'});
+  f.orders.push({...o,id:'child',status:'paid',meta:{parent_order_id:o.id,source:'bepaid_rebill',payment_flow:'bepaid_subscription_charge',materialized_from_payment_uid:'receipt'}});
+  f.payments.push({id:'payment',user_id:'owner',order_id:'child',currency:'BYN',provider:'bepaid',provider_payment_id:'receipt',status:'succeeded',amount:100,meta:{}});
+  expect(selectPendingInstallments(f).some(c=>c.key.includes('repayment'))).toBe(false);
+ });
  it('returns only the safe card fields, never provider metadata or links',()=>{const f=fixture();f.providers.forEach(p=>{p.redirect_url='https://synthetic.invalid';p.raw_data={private:'synthetic'};});const c=selectPendingInstallments(f)[0];expect(Object.keys(c).sort()).toEqual(['amount_cents','currency','key','product_name']);expect(JSON.stringify(c)).not.toContain('synthetic.invalid');expect(JSON.stringify(c)).not.toContain('bank-');});
 });

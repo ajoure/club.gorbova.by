@@ -1,5 +1,6 @@
 // Server-only projection: no provider URL, bank identifier or raw metadata reaches the browser.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import {installmentFamilyBalance} from '../_shared/installment-payment-family.ts';
 import {subscriptionKind} from '../_shared/subscription-self-service.ts';
 export interface PendingInstallmentCard { key:string; product_name:string; amount_cents:number; currency:string }
 const pending=new Set(['pending','redirecting']);
@@ -16,14 +17,22 @@ export function selectPendingInstallments(input:{userId:string;providers:any[];o
  const cards=new Map<string,{created:number;id:string;card:PendingInstallmentCard}>();
  for(const p of providers) {
   if(p.user_id!==userId || !pending.has(p.state) || kinds.get(p.id)!=='installment') continue;
-  const sub=ownSubs.get(p.subscription_v2_id);
-  if(p.subscription_v2_id && (!sub || closed.has(sub.status))) continue;
-  const oid=orderId(p,ownSubs),o=ownOrders.get(oid);
-  if(!o || o.is_deleted || o.deleted_at || o.status!=='pending' || !names.get(o.product_id)) continue;
-  if(providers.some(a=>a.id!==p.id && a.user_id===userId && live.has(a.state) &&
-    (orderId(a,ownSubs)===oid || (p.subscription_v2_id && a.subscription_v2_id===p.subscription_v2_id)))) continue;
-  if(orders.some(a=>a.user_id===userId && !a.is_deleted && a.product_id===o.product_id && a.status==='paid' && time(a.created_at)>time(o.created_at))) continue;
   const repayment=Boolean(p.meta?.repayment);
+  const sub=ownSubs.get(p.subscription_v2_id);
+  if(p.subscription_v2_id && (!sub || (!repayment && closed.has(sub.status)))) continue;
+  const oid=orderId(p,ownSubs),o=ownOrders.get(oid);
+  if(!o || o.is_deleted || o.deleted_at || (repayment ? ['paid','canceled','cancelled','refunded','failed'].includes(o.status) : o.status!=='pending') || !names.get(o.product_id)) continue;
+  if(providers.some(a=>a.id!==p.id && a.user_id===userId && live.has(a.state) &&
+    (orderId(a,ownSubs)===oid || (p.subscription_v2_id && a.subscription_v2_id===p.subscription_v2_id)) &&
+    (!repayment || (a.meta?.repayment && a.id!==p.meta.repayment.replaces_provider_row_id && a.provider_subscription_id!==p.meta.repayment.replaces_provider_subscription_id)))) continue;
+  if(!repayment && orders.some(a=>a.user_id===userId && !a.is_deleted && a.product_id===o.product_id && a.status==='paid' && time(a.created_at)>time(o.created_at))) continue;
+  if(repayment) {
+   // Reuse the debt ledger's explicit parent-order/receipt proof, never product matching.
+   try {
+    const familyOrders=[...ownOrders.values()].map(row=>({...row,payments_v2:payments.filter(pay=>pay.user_id===userId && pay.order_id===row.id)}));
+    if(installmentFamilyBalance({...o,payments_v2:payments.filter(pay=>pay.user_id===userId && pay.order_id===oid)},familyOrders,o.final_price).remainingMinor===0) continue;
+   } catch { /* An unproven settlement must not hide an unpaid checkout. */ }
+  }
   const link=p.meta?.repayment?.payment_link_id || p.meta?.payment_link_id;
   const attempt=p.meta?.checkout_attempt_id;
   if(payments.some(pay=>{
@@ -35,7 +44,7 @@ export function selectPendingInstallments(input:{userId:string;providers:any[];o
    return sameAttempt || (!repayment && pay.order_id===oid);
   })) continue;
   if(!Number.isSafeInteger(p.amount_cents) || p.amount_cents<=0 || !/^[A-Z]{3}$/.test(p.currency||'') || !Number.isFinite(time(p.created_at))) continue;
-  const key=JSON.stringify([o.product_id,o.tariff_id??null]);
+  const key=repayment ? JSON.stringify(['repayment',o.id]) : JSON.stringify([o.product_id,o.tariff_id??null]);
   const previous=cards.get(key),created=time(p.created_at);
   if(previous && (previous.created>created || (previous.created===created && previous.id>=p.id))) continue;
   cards.set(key,{created,id:p.id,card:{key,product_name:names.get(o.product_id)!,amount_cents:p.amount_cents,currency:p.currency}});
@@ -54,9 +63,9 @@ async function readAll(db:any,table:string,columns:string,userId?:string):Promis
 export async function listPendingInstallments(db:any,userId:string):Promise<PendingInstallmentCard[]> {
  const [providers,orders,subscriptions,payments,products]=await Promise.all([
   readAll(db,'provider_subscriptions','id,user_id,provider_subscription_id,order_id,subscription_v2_id,state,amount_cents,currency,created_at,meta',userId),
-  readAll(db,'orders_v2','id,user_id,product_id,tariff_id,status,is_deleted,deleted_at,created_at',userId),
+  readAll(db,'orders_v2','id,user_id,product_id,tariff_id,status,is_deleted,deleted_at,created_at,meta,currency,final_price,bepaid_subscription_id',userId),
   readAll(db,'subscriptions_v2','id,user_id,order_id,status',userId),
-  readAll(db,'payments_v2','id,user_id,order_id,status,is_deleted,meta',userId),
+  readAll(db,'payments_v2','id,user_id,order_id,status,is_deleted,meta,amount,currency,provider,provider_payment_id,refunded_amount,transaction_type',userId),
   readAll(db,'products_v2','id,name'),
  ]);
  const kinds=new Map<string,string>();
