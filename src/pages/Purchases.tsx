@@ -1,3 +1,4 @@
+import { PendingInstallmentCards, type PendingInstallmentCard } from "@/components/purchases/PendingInstallmentCards";
 import { installmentCardNotice, unknownCardNotice } from "@/lib/cardRemovalPolicy";
 import { SubscriptionSelfServiceControls } from "@/components/purchases/SubscriptionSelfServiceControls";
 import { CB2_PRODUCT_ID } from "@/lib/cb2Access";
@@ -179,6 +180,15 @@ export default function Purchases() {
   // Check Telegram link status
   const { data: telegramStatus } = useTelegramLinkStatus();
   const isTelegramLinked = telegramStatus?.status === 'active';
+
+  const pendingInstallments = useQuery({
+    queryKey:['pending-installment-purchases',user?.id],enabled:Boolean(user),staleTime:0,
+    queryFn:async()=>{
+      const {data,error}=await supabase.functions.invoke('subscription-self-service-policy',{body:{action:'pending-installments'}});
+      if(error || !Array.isArray(data?.items)) throw new Error('pending_installments_unavailable');
+      return data.items as PendingInstallmentCard[];
+    },
+  });
 
   // Fetch orders from orders_v2
   const { data: orders, isLoading: ordersLoading, isError: ordersError } = useQuery({
@@ -490,6 +500,10 @@ export default function Purchases() {
           <h1 className="text-xl sm:text-2xl font-bold text-foreground">Мои покупки</h1>
           <p className="text-sm sm:text-base text-muted-foreground">Управление подписками и история платежей</p>
         </div>
+
+        {pendingInstallments.isError
+          ? <p className="text-sm text-muted-foreground">Не удалось загрузить ожидающие оформления. Попробуйте позже.</p>
+          : <PendingInstallmentCards items={pendingInstallments.data || []} />}
 
         {/* Active Subscriptions */}
         <Card className="overflow-hidden">
