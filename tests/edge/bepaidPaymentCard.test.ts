@@ -6,12 +6,18 @@ describe('display-only bePaid card projection',()=>{
  it.each(['subscription','body','transaction'])('accepts the %s card shape without sensitive fields',source=>{
   const card={last_4:'0042',brand:'Visa',holder:'synthetic',token:'synthetic',number:'synthetic'};
   const event:any=source==='subscription'?{subscription:{card}}:source==='body'?{card}:{transaction:{credit_card:card}};
-  expect(paymentCard(event.subscription?.card,event.card,event.transaction?.credit_card)).toEqual({card_last4:'0042',card_brand:'Visa'});
+  expect(paymentCard(event.subscription?.card,event.card,event.transaction?.credit_card)).toEqual({card_last4:'0042',card_brand:'visa'});
+ });
+ it.each([['master','mastercard'],['Master','mastercard'],['mc','mastercard'],['MASTER CARD','mastercard'],['mastercard','mastercard'],['belkart','belkart'],['BELKART','belkart'],['belcard','belkart'],['БЕЛКАРТ','belkart'],['visa','visa'],['Maestro','maestro'],['Diners Club','diners club'],['New Scheme','new scheme']])('normalizes %s without dropping its scheme', (brand,expected)=>{
+  expect(paymentCard({brand})).toEqual({card_brand:expected});
+ });
+ it.each([undefined,null,'','Visa123','1234567890123456','token_secret','x'.repeat(33)])('omits an absent or unsafe brand %s',brand=>{
+  expect(paymentCard({brand})).toEqual({});
  });
  it('omits absent/invalid fields and a repeated empty event cannot erase stored card',()=>{
   const stored=paymentCard({last_4:'0042',brand:'Visa'});
   expect({...stored,...paymentCard(undefined,{last_4:'',brand:''})}).toEqual(stored);
-  expect(paymentCard({last_4:'1234567890123456',brand:'synthetic holder'})).toEqual({});
+  expect(paymentCard({last_4:'1234567890123456',brand:'unsafe123'})).toEqual({});
  });
  it.each([true,false])('writes only optional card fields through the actual rebill adapter (card=%s)',async present=>{
   let row:any;const db:any={from:()=>({insert:(r:any)=>{row=r;return{select:()=>({single:async()=>({data:{id:'synthetic'},error:null})})};}})};
@@ -25,12 +31,12 @@ describe('display-only bePaid card projection',()=>{
  });
 });
 import ts from 'typescript';
-it('repeated webhook upsert with no card preserves the existing display fields',async()=>{
+it.each([[undefined,'visa'],['master','mastercard'],['Master','mastercard'],['belkart','belkart'],['BELKART','belkart'],['New Scheme','new scheme'],['Visa123','visa']])('actual repeated webhook preserves or normalizes brand %s',async(brand,expected)=>{
  const source=readFileSync('supabase/functions/bepaid-webhook/index.ts','utf8');const start=source.indexOf('async function upsertPaymentV2(');const end=source.indexOf('\n}\n',start)+3;
  const js=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
- const stored:any={card_last4:'0042',card_brand:'Visa'};let writes=0;
+ const stored:any={card_last4:'0042',card_brand:'visa'};let writes=0;
  const db:any={from:()=>({update:(patch:any)=>{writes++;Object.assign(stored,patch);return{eq:async()=>({error:null})};}})};
  const run=new Function('paymentCard','findPaymentByProviderUid',js+';return upsertPaymentV2;')(paymentCard,async()=>({id:'synthetic'}));
- await run(db,{provider_payment_id:'synthetic',card_last4:'',card_brand:null},'synthetic');
- expect(writes).toBe(1);expect(stored).toEqual({card_last4:'0042',card_brand:'Visa'});
+ await run(db,{provider_payment_id:'synthetic',card_last4:'',card_brand:brand},'synthetic');
+ expect(writes).toBe(1);expect(stored).toEqual({card_last4:'0042',card_brand:expected});
 });
