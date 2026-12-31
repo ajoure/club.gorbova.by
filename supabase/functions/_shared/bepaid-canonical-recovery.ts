@@ -1,3 +1,4 @@
+import { paymentCard } from './bepaid-payment-card.ts';
 import { courseAccessEnd } from './course-access-window.ts';
 // Exact, provider-verified queue recovery. No legacy writes, fuzzy identity
 // matching, user creation or provider mutations. Only this module owns leases.
@@ -182,7 +183,7 @@ async function loadPlan(db: any, item: any, auth: string, fetcher: typeof fetch,
       !sameMoney(tx.amount / 100, item.amount) || tx.currency !== item.currency || !date(tx.paid_at)) {
     throw new Error('recovery_provider_payment_mismatch');
   }
-  const payment = { uid, amount: tx.amount / 100, currency: tx.currency, paid_at: new Date(tx.paid_at).toISOString() };
+  const payment = { ...paymentCard(tx.credit_card, item, item.raw_payload?.subscription?.card, item.raw_payload?.card, item.raw_payload?.transaction?.credit_card), uid, amount: tx.amount / 100, currency: tx.currency, paid_at: new Date(tx.paid_at).toISOString() };
   const refunds = await checked(db.from('payments_v2').select('amount,status,refunded_amount,meta')
     .or(`provider_payment_id.eq.${uid},meta->>parent_payment_uid.eq.${uid}`), 'refund_lookup');
   if ((refunds || []).some((row: any) => Number(row.amount) < 0 || row.status === 'refunded' || Number(row.refunded_amount) > 0)) {
@@ -445,7 +446,7 @@ async function executePlan(db: any, plan: any) {
       await checked(db.from('payments_v2').insert({ order_id: orderId, profile_id: plan.profile.id,
         user_id: plan.profile.user_id, provider: 'bepaid', provider_payment_id: plan.uid, status: 'succeeded',
         amount: plan.payment.amount, currency: plan.payment.currency, paid_at: plan.payment.paid_at,
-        is_recurring: !!plan.sbs, meta: { source: 'payments_reconcile', queue_id: plan.item.id } }), 'payment_insert');
+        ...paymentCard(plan.payment), is_recurring: !!plan.sbs, meta: { source: 'payments_reconcile', queue_id: plan.item.id } }), 'payment_insert');
     }
     if (plan.parent.status !== 'paid') {
       const updated = await checked(db.from('orders_v2').update({ status: 'paid', paid_amount: plan.payment.amount })

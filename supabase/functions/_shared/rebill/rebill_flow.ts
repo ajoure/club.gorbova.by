@@ -49,7 +49,7 @@ export interface RebillFlowInput {
     payer_type: string | null;
     meta?: Record<string, unknown> | null;
   };
-  payment: { uid: string; amount: number; paid_at: string; currency?: string | null };
+  payment: { uid: string; amount: number; paid_at: string; currency?: string | null; card_last4?: string; card_brand?: string };
   subscriptionId: string | null;
   accessPolicy?: "grant" | "suppress_post_cancel_charge";
 }
@@ -159,7 +159,7 @@ export interface RebillFlowDeps {
   insertPaymentRow: (input: {
     rebill_order_id: string;
     payment_uid: string;
-    payment: { amount: number; paid_at: string; currency?: string | null };
+    payment: { amount: number; paid_at: string; currency?: string | null; card_last4?: string; card_brand?: string };
     subscriptionId: string | null;
     userId: string | null;
     profileId: string | null;
@@ -644,7 +644,7 @@ async function ensurePaymentRepointed(
   args: {
     rebill_order_id: string;
     payment_uid: string;
-    payment: { amount: number; paid_at: string; currency?: string | null };
+    payment: { amount: number; paid_at: string; currency?: string | null; card_last4?: string; card_brand?: string };
     subscriptionId: string | null;
     userId: string | null;
     profileId: string | null;

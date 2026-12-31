@@ -1,3 +1,4 @@
+import { paymentCard } from '../_shared/bepaid-payment-card.ts';
 import { syncZg27FiniteProgress } from '../_shared/zg27-finite-progress.ts';
 import { isRepaymentQueueItem } from '../_shared/repayment-queue-guard.ts';
 import {handleBepaidFailedAttempt,failedAttemptRecoveryPatch,guardFailedAttemptRecovery,unprovenLegacyFailureRecovery} from '../_shared/bepaid-failed-attempt.ts';
@@ -109,6 +110,9 @@ async function findPaymentByProviderUid(supabase: any, provider: string, uid: st
 }
 
 async function upsertPaymentV2(supabase: any, payload: Record<string, any>, logPrefix: string): Promise<{ id: string | null; action: 'created' | 'updated' | 'error'; error?: string }> {
+  const safeCard=paymentCard(payload);
+  delete payload.card_last4; delete payload.card_brand;
+  Object.assign(payload,safeCard);
   const uid = payload.provider_payment_id;
   const provider = payload.provider || 'bepaid';
   if (!uid) { console.error(`${logPrefix} SKIP: no provider_payment_id`); return { id: null, action: 'error', error: 'missing_provider_payment_id' }; }
@@ -1816,6 +1820,7 @@ Deno.serve(async (req) => {
                 meta: (orderV2.meta || {}) as Record<string, unknown>,
               },
               payment: {
+                ...paymentCard(subscription?.card, body.card, transaction?.credit_card),
                 uid: String(transactionUid),
                 amount: transaction?.amount
                   ? transaction.amount / 100
@@ -2326,6 +2331,7 @@ Deno.serve(async (req) => {
                 meta: (orderV2.meta || {}) as Record<string, unknown>,
               },
               payment: {
+                ...paymentCard(subscription?.card, body.card, transaction?.credit_card),
                 uid: String(transactionUid),
                 amount: transaction?.amount
                   ? transaction.amount / 100
@@ -2456,8 +2462,8 @@ Deno.serve(async (req) => {
             status: 'succeeded',
             provider: 'bepaid',
             provider_payment_id: transactionUid || subscriptionId,
-            card_brand: subscription?.card?.brand || body.card?.brand || null,
-            card_last4: subscription?.card?.last_4 || body.card?.last_4 || null,
+
+            ...paymentCard(subscription?.card, body.card, transaction?.credit_card),
             paid_at: transaction?.paid_at || now.toISOString(),
             is_recurring: true,
             meta: {
@@ -3202,8 +3208,8 @@ Deno.serve(async (req) => {
               status: 'failed',
               provider: 'bepaid',
               provider_payment_id: transactionUid,
-              card_brand: subscription?.card?.brand || body.card?.brand || null,
-              card_last4: subscription?.card?.last_4 || body.card?.last_4 || null,
+
+              ...paymentCard(subscription?.card, body.card, transaction?.credit_card),
               paid_at: null,
               is_recurring: true,
               error_message: String(errMsg).slice(0, 500),
@@ -4198,6 +4204,7 @@ Deno.serve(async (req) => {
                     provider: 'bepaid', provider_payment_id: input.payment_uid,
                     transaction_type: 'Платеж',
                     status: 'paid',
+                    ...paymentCard(input.payment),
                     amount: input.payment.amount,
                     currency: input.payment.currency || 'BYN',
                     paid_at: input.payment.paid_at,
@@ -4253,7 +4260,7 @@ Deno.serve(async (req) => {
           const rebillResult = await runRebillFlow(liveDeps, {
             mode: rebillMode,
             parentOrder: linkOrder as any,
-            payment: { uid: transactionUid, amount: paymentAmount,
+            payment: { ...paymentCard(subscription?.card, body.card, transaction?.credit_card), uid: transactionUid, amount: paymentAmount,
                        paid_at: transaction?.paid_at || new Date().toISOString(),
                        currency: transaction?.currency || 'BYN' },
             subscriptionId: incomingSbs,
@@ -5367,8 +5374,8 @@ Deno.serve(async (req) => {
         status: 'succeeded',
         provider: 'bepaid',
         provider_payment_id: transactionUid,
-        card_brand: transaction?.credit_card?.brand || null,
-        card_last4: transaction?.credit_card?.last_4 || null,
+
+        ...paymentCard(subscription?.card, body.card, transaction?.credit_card),
         paid_at: transaction?.paid_at || null,
         is_recurring: false,
         origin: 'payment_link',

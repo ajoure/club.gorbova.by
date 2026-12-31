@@ -1,3 +1,4 @@
+import { paymentCard } from '../bepaid-payment-card.ts';
 // PATCH-RB1: Live deps adapter for runRebillFlow. Shared by canonical webhook and recovery paths.
 //
 // Builds a RebillFlowDeps implementation backed by the real Supabase client.
@@ -130,6 +131,7 @@ export function buildRebillDepsAdapter(supabase: SupabaseClient): RebillFlowDeps
         order_id: rebill_order_id,
         user_id: userId,
         profile_id: profileId,
+        ...paymentCard(payment),
         amount: payment.amount,
         currency: payment.currency || 'BYN',
         status: 'succeeded',
