@@ -5749,8 +5749,7 @@ Deno.serve(async (req) => {
         provider_payment_id: paymentV2.provider_payment_id || transactionUid || null,
         provider_response: sanitizeBepaidProviderPayload(body),
         error_message: transaction?.message || null,
-        card_brand: transaction?.credit_card?.brand || paymentV2.card_brand || null,
-        card_last4: transaction?.credit_card?.last_4 || paymentV2.card_last4 || null,
+        ...paymentCard(subscription?.card, body?.card, transaction?.credit_card, paymentV2),
         // Save receipt_url from webhook if available
         receipt_url: transaction?.receipt_url || paymentV2.receipt_url || null,
         // PATCH 1: Sync amount from bePaid transaction (source of truth)
@@ -7187,8 +7186,7 @@ async function createOrderFromWebhook(
     provider_payment_id: transaction.uid,
     status: 'succeeded',
     paid_at: transaction.paid_at || now.toISOString(),
-    card_brand: transaction.credit_card?.brand,
-    card_last4: transaction.credit_card?.last_4,
+    ...paymentCard(subscription?.card, body?.card, transaction?.credit_card),
     // B5: No-PII — sanitised provider_response (no raw payload with card/personal data)
     provider_response: {
       transaction_uid: transaction.uid,

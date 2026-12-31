@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {describe,it,expect,vi} from 'vitest';
 import {load} from './zg27-ingress-harness';
 import {paymentCard} from '../../supabase/functions/_shared/bepaid-payment-card';
@@ -24,4 +25,13 @@ describe('receipt-only optional card enrichment',()=>{
  it.each(['update','throw'])('does not alter receipt success on optional %s failure',async failure=>{const f=fixture('replacement',failure);f.input.body.card={last_4:'0042',brand:'belkart'};const r=await f.call();expect(r.status).toBe(200);expect(await r.json()).toMatchObject({success:true,remaining_minor:1});});
  it('does not update without card or after failed RPC',async()=>{const f=fixture();await f.call();expect(f.patches).toEqual([]);const bad=fixture('replacement','rpc');bad.input.body.card={last_4:'0042'};expect((await bad.call()).status).toBe(202);expect(bad.patches).toEqual([]);});
  it('enriches historical manual RPC receipt without changing its result',async()=>{const f=fixture('manual');f.input.transaction.credit_card={last_4:'0042',brand:'belcard'};expect((await f.call()).status).toBe(200);expect(f.rpc.mock.calls[0][0]).toBe('record_historical_manual_repayment_v1');expect(f.rows[0].card_brand).toBe('belkart');});
+});
+
+it('forwards card objects to repayment and covers orphan-link payment writes',()=>{
+ const s=readFileSync('supabase/functions/bepaid-webhook/index.ts','utf8');
+ const dispatch=s.slice(s.indexOf('const dedicated = await handleExistingInstallmentRepaymentWebhook('),s.indexOf('const dedicated = await handleExistingInstallmentRepaymentWebhook(')+350);
+ for(const field of ['body,','transaction,','subscription,'])expect(dispatch).toContain(field);
+ const orphan=s.slice(s.indexOf('async function createOrderFromWebhook('));
+ expect(orphan).toContain('...paymentCard(subscription?.card, body?.card, transaction?.credit_card)');
+ expect(s).toContain('...paymentCard(subscription?.card, body?.card, transaction?.credit_card, paymentV2)');
 });
