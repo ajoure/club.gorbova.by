@@ -1,3 +1,4 @@
+import {paymentCard} from '../../supabase/functions/_shared/bepaid-payment-card';
 import * as finiteRetry from '../../supabase/functions/_shared/installment-retry-policy';
 import * as finiteNotifications from '../../supabase/functions/_shared/charge-notification-policy';
 import * as finitePlan from '../../supabase/functions/_shared/calculate-installment-plan';
@@ -116,7 +117,7 @@ describe('hosted finite contract and verified receipt handoff', () => {
     const tx={...f.tx,credit_card:{token:''}}; const access=vi.fn(async()=>new Response(JSON.stringify({ok:true})));
     const h=loadText(`Deno.serve(async(req)=>{try{${source.slice(start,end)};return new Response('ok')}catch(e){return new Response('retry',{status:500})}})`,{}, {
       supabase:{...f.db,rpc},linkOrderV2:f.order,linkProfile:{id:'profile'},transaction:tx,transactionUid:'receipt',transactionStatus:'successful',rawTrackingId:'link:order:order',
-      paymentMethod:'card',body:{},parsedOrderId:'order',effectiveKind:'link',startTime:0,corsHeaders:{},
+      paymentMethod:'card',body:{},subscription:undefined,paymentCard,parsedOrderId:'order',effectiveKind:'link',startTime:0,corsHeaders:{},
       validateZg27HostedMeta,handoffZg27HostedReceipt,requireZg27ActivatedSubscription,extractBepaidDescription:()=>null,
       applyCrmStageOnTerminal:async()=>{},consumePaymentLinkForOrder:async()=>{},
       fetch:access,
