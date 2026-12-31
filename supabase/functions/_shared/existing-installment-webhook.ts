@@ -1,3 +1,4 @@
+import { paymentCard } from './bepaid-payment-card.ts';
 import { proveReplacementReceipt } from './installment-receipt-proof.ts';
 import { handleBepaidFailedAttempt } from './bepaid-failed-attempt.ts';
 /* eslint-disable @typescript-eslint/no-explicit-any -- bePaid webhook shapes vary by event and are runtime-validated below */
@@ -17,6 +18,17 @@ export function isExistingInstallmentRepaymentTracking(value: string | null | un
   return !!value && TRACKING.test(value);
 }
 
+// Display-only enrichment after the authoritative receipt commit. Never retry settlement here.
+async function fillReceiptCard(db: any, uid: string, card: ReturnType<typeof paymentCard>) {
+  if (!uid || !card.card_last4) return;
+  try {
+    const result = await db.from('payments_v2').update(card)
+      .eq('provider','bepaid').eq('provider_payment_id',uid)
+      .or('card_last4.is.null,card_last4.eq.');
+    if (result.error) console.warn('[REPAYMENT-CARD] optional card update failed');
+  } catch { console.warn('[REPAYMENT-CARD] optional card update failed'); }
+}
+
 export async function handleExistingInstallmentRepaymentWebhook(input: {
   supabase: SupabaseClient;
   body: any;
@@ -27,6 +39,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
   corsHeaders: Record<string, string>;
 }) {
   const { supabase, body, rawTrackingId, transaction, subscription, upsertPayment, corsHeaders } = input;
+  const card = paymentCard(subscription?.card, body?.card, transaction?.credit_card);
   const match = rawTrackingId.match(TRACKING)!;
   const [, linkId, orderId] = match;
   const subscriptionId = String(body?.id || subscription?.id || '');
@@ -77,6 +90,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
     const nextCharge=typeof renew==='string'&&Number.isFinite(Date.parse(renew))?new Date(renew).toISOString():null;
     const result=await supabase.rpc('record_installment_replacement_receipt_v1',{p_link:linkId,p_uid:receipt.uid,p_amount:receipt.amount,p_currency:receipt.currency,p_paid_at:receipt.paid_at,p_provider_subscription:subscriptionId||null,p_next_charge_at:nextCharge,p_attempt:bankAttempt});
     if(result.error)return await holdReceipt(/^replacement_[a-z_]+$/.test(result.error.message||'')?result.error.message:'replacement_receipt_requires_review',/^(P0001|22)/.test(result.error.code||'')?202:503);
+    await fillReceiptCard(supabase,receipt.uid,card);
     return response({ok:true,...result.data},200,corsHeaders);
   }
   const manual = repayment.agreement_model === 'historical_manual_installment' && !repayment.replacement_v1;
@@ -109,6 +123,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
       p_currency:transaction.currency,p_paid_at:transaction.paid_at,
     });
     if(error || data?.success!==true) return response({ok:false,status:'manual_review',reason:'historical_manual_receipt_requires_review'},202,corsHeaders);
+    await fillReceiptCard(supabase,transactionUid,card);
     return response({ok:true,status:'repayment_processed',...data},200,corsHeaders);
   }
   const succeeded = ['successful', 'settled', 'authorized'].includes(transactionStatus);
@@ -118,7 +133,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
         order_id: orderId, user_id: link.user_id, profile_id: null,
         amount: Number(transaction?.amount || 0) / 100, currency: transaction?.currency || 'BYN', status: 'failed',
         provider: 'bepaid', provider_payment_id: transactionUid, error_message: transaction?.message || transactionStatus,
-        origin: 'bepaid', is_recurring: isSubscription,
+        ...card, origin: 'bepaid', is_recurring: isSubscription,
         meta: { payment_link_id: linkId, payment_origin_detail: 'installment_repayment', repayment: true, tracking_id: rawTrackingId },
       }, '[REPAYMENT-WEBHOOK-FAILED]');
     }
@@ -155,8 +170,7 @@ export async function handleExistingInstallmentRepaymentWebhook(input: {
     order_id: orderId, user_id: order.user_id, profile_id: order.profile_id,
     amount: paidAmountMinor / 100, currency: transaction?.currency || 'BYN', status: 'succeeded',
     provider: 'bepaid', provider_payment_id: transactionUid,
-    card_brand: subscription?.card?.brand || body?.card?.brand || transaction?.credit_card?.brand || null,
-    card_last4: subscription?.card?.last_4 || body?.card?.last_4 || transaction?.credit_card?.last_4 || null,
+    ...card,
     paid_at: transaction?.paid_at || new Date().toISOString(), is_recurring: isSubscription, origin: 'bepaid',
     meta: { payment_link_id: linkId, payment_method: 'internal_installment', model: 'bepaid_finite_subscription',
       original_order_id: orderId, subscription_v2_id: sub.id, provider_subscription_id: subscriptionId || null,
